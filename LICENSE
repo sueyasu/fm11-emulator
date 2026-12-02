@@ -1,0 +1,219 @@
+MIT License
+
+Copyright (c) 2026 sueyasu
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+===============================================================================
+Third-Party Software and Font Notices
+===============================================================================
+
+The MIT license above applies to the original contributions to this project.
+Third-party components remain subject to their respective licenses. The
+following notices identify the direct dependencies and font sources used by
+FM-11 Emulator; they do not relicense those components under the project MIT
+license.
+
+1. GUI software and runtime dependencies
+---------------------------------------
+
+SDL2
+  Copyright (c) Sam Lantinga and SDL contributors.
+  License: zlib.
+  Used for host graphics, audio, input and window management.
+  https://github.com/libsdl-org/SDL
+  https://wiki.libsdl.org/SDL2/FAQLicensing
+
+Dear ImGui v1.91.9b
+  Copyright (c) 2014-2025 Omar Cornut.
+  License: MIT (the permission and warranty terms above also apply to
+  this component with its own copyright notice).
+  https://github.com/ocornut/imgui/blob/v1.91.9b/LICENSE.txt
+
+  Dear ImGui incorporates stb_textedit, stb_truetype and stb_rect_pack
+  by Sean Barrett and contributors (public domain / MIT alternative).
+  It also embeds ProggyClean, the default fallback font, by Tristan
+  Grimmer (MIT). These are part of Dear ImGui even when the application
+  normally uses system fonts. Preserve their notices from the pinned
+  upstream source, including the embedded font notice.
+  https://github.com/ocornut/imgui/blob/v1.91.9b/docs/FONTS.md
+  https://github.com/nothings/stb
+  https://github.com/bluescan/proggyfonts
+
+ImGuiFileDialog v0.6.8
+  Copyright (c) 2018-2025 Stephane Cuillerdier (aka Aiekick).
+  License: MIT (the permission and warranty terms above also apply to
+  this component with its own copyright notice).
+  https://github.com/aiekick/ImGuiFileDialog/blob/v0.6.8/LICENSE
+
+Fontconfig (optional)
+  Copyright (c) Keith Packard and other contributors.
+  License: permissive MIT-style license; see upstream COPYING for
+  the applicable copyright notices and exact terms.
+  Used to locate fonts installed on the host system.
+  https://gitlab.freedesktop.org/fontconfig/fontconfig
+
+GNU gettext (optional)
+  Copyright Free Software Foundation, Inc. and contributors.
+  The libintl runtime library is LGPL-licensed; the msgfmt build tool
+  is GPL-licensed. On systems providing gettext in the C library,
+  the applicable C library license applies to that implementation.
+  https://www.gnu.org/software/gettext/manual/html_node/Licenses.html
+
+X.Org libX11 (optional)
+  Copyright the X Consortium and respective contributors.
+  License: permissive X11/MIT-style licenses; individual notices
+  are listed in upstream COPYING.
+  https://gitlab.freedesktop.org/xorg/lib/libx11
+
+Wayland client library (optional)
+  Copyright Kristian Hogsberg and other contributors.
+  License: MIT-style; see upstream COPYING.
+  https://gitlab.freedesktop.org/wayland/wayland
+
+OpenGL and the platform C/C++ runtime are provided by the host or by
+the selected distribution libraries. Their licensing depends on the
+actual implementations used. Fonts selected through Fontconfig are
+host-provided and remain subject to their individual licenses.
+
+2. Compatible guest font ROMs
+----------------------------
+
+The compatible font ROM generator is original project code under MIT.
+Its output contains converted and in some cases modified glyph data
+from the following third-party fonts. The font data retain their
+respective upstream terms, including when embedded in a display ROM.
+
+Shinonome Font Family (東雲フォント)
+  The Electronic Font Open Laboratory (/efont/), 2001, and the
+  authors identified in the upstream AUTHORS file.
+  Inputs: shnm8x16r.bdf and shnmk16.bdf.
+  Used for ANK and JIS Kanji glyphs, including the modified digit zero
+  and glyph adjustments required by the FM-11 ROM representation.
+  License: effective public domain. The upstream authors declare
+  non-exercise of their rights in recognition of Japanese copyright
+  law. Modification, format conversion, embedding and redistribution
+  are permitted without warranty.
+  https://github.com/code4fukui/shinonome-font/blob/main/LICENSE
+  https://github.com/code4fukui/shinonome-font/blob/main/AUTHORS
+
+UNSCII
+  Created by Viznut.
+  Input: unscii-16.hex (the regular, non-full variant).
+  Used as an additional source of ANK bitmap glyphs.
+  License: Public Domain (regular variant, as stated by upstream).
+  The GPL-covered unscii-16-full variant and other Unifont-derived
+  files are not inputs to the intended compatible ROM build.
+  https://viznut.fi/unscii/
+  https://github.com/viznut/unscii
+
+k8x12
+  Copyright (C) 2015-2021 Num Kadoma (Little Limit, littlelimit.net).
+  Input: k8x12 Unicode BDF.
+  Used as an additional source of compact Japanese bitmap glyphs.
+  License: upstream permissive font license allowing use, copying,
+  redistribution and modification, including commercial use,
+  without warranty. This is not the SIL Open Font License.
+  https://littlelimit.net/k8x12.htm
+  https://littlelimit.net/font.htm
+
+Keep the original font authors' copyright, attribution and license
+notices from the actual input archives with distributed font ROMs.
+The font generation instructions are in roms/compatible/FONTS.md.
+No original Fujitsu ROM data are required by the compatible font
+generator.
+
+3. External tools and development references
+--------------------------------------------
+
+MAME unidasm
+  Optional external disassembler, invoked through tools/disassemble.py.
+  MAME as a whole is licensed under GPL-2.0-or-later; many individual
+  source files, including src/tools/unidasm.cpp, are BSD-3-Clause.
+  The optional tools/mame/unidasm-nec80.patch modifies that upstream
+  file; retain its upstream copyright and license when applying it.
+  The external unidasm tool and MAME device framework are not linked into
+the emulator; the separately licensed CPU adaptation is described in
+section 6. A redistributed unidasm
+  executable must comply with the licenses of its actual sources.
+  https://docs.mamedev.org/license.html
+  https://github.com/mamedev/mame
+
+NASM (BSD-2-Clause), LWTOOLS/lwasm, CMake, Python and compiler
+toolchains are external build or development tools. They are not
+embedded merely by using them to build or test this project.
+See each tool's own license if redistributing the tool itself.
+
+The original FM-11 emulator's Sim09 and SimZ80 CPU implementations
+have been removed from the current tree. Other inherited material and
+historical revisions remain subject to their original authors' rights.
+Remaining provenance review and replacement must be completed before
+redistribution of a verified new source or binary release. This notice
+does not grant rights not granted by the original authors.
+
+4. Distribution of binary packages
+-----------------------------------
+
+This is a direct-component inventory. The packaging workflow records
+actual payload hashes, package versions and collected notices separately. The precise versions and transitive dependencies depend on the build host and packaging process.
+
+Original Fujitsu firmware, operating systems and applications obtained
+separately by the user are not licensed by this project. All product
+names and trademarks belong to their respective owners.
+
+5. Z80 CPU core
+---------------
+
+floooh/chips z80.h, Copyright (c) 2021 Andre Weissflog.
+License: zlib/libpng. Based on upstream source at commit 0949766ad765c7e1303d6539300f95d6515a2294.
+https://github.com/floooh/chips/blob/0949766ad765c7e1303d6539300f95d6515a2294/chips/z80.h
+The complete license notice is retained in third_party/chips/z80.h.
+Locally modified for NMOS Q latch and repeat-block flags.
+
+6. MC6809/HD6309 CPU core
+------------------------
+
+MAME m6809/hd6309 CPU files, individually BSD-3-Clause, pinned at
+824aea80301f1f13802a9b32c36d37f4fbdc85e4.
+Copyright holders are identified in the retained upstream file headers
+and third_party/mame6x09/LICENSE. The complete BSD-3-Clause terms must
+accompany source and binary distributions. The untouched upstream
+reference files are retained in third_party/mame6x09/upstream; the
+modified standalone decoder and helpers in standalone are built and
+linked as fm11_6x09. The MAME device framework is not linked.
+Local adaptations include execution scheduling, interrupt/wait handling,
+TFM restart, arithmetic flags and timing, and indexed timing.
+Local FM-11 integration code is original project code under MIT.
+This is not a license grant for unrelated MAME files.
+
+7. Optional MAME disassembler patch and external test inputs
+-----------------------------------------------------------
+
+  tools/mame/unidasm-nec80.patch includes context from MAME's
+  src/tools/unidasm.cpp (BSD-3-Clause; current upstream copyright
+  holder Aaron Giles). Preserve the upstream copyright notice and
+  BSD-3-Clause conditions. See third_party/mame6x09/LICENSE for the
+  BSD-3-Clause terms; attribution for this patch context is Aaron Giles,
+  not the 6x09 authors. Exact historical patch base remains to be verified.
+  https://github.com/mamedev/mame/blob/master/src/tools/unidasm.cpp
+
+  SingleStepTests/8088, SingleStepTests/v20 and SingleStepTests/z80
+  are external MIT-licensed test datasets and are not vendored here.
+  External 8080 diagnostic COM files are not licensed by this project.

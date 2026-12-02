@@ -1,0 +1,258 @@
+#include "Machine.h"
+#include "Main6809Board.h"
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+using Bytes=std::vector<BYTE>;
+void le16(Bytes& out,std::size_t off,unsigned x) {
+    out.at(off)=BYTE(x);out.at(off+1)=BYTE(x>>8);
+}
+void le32(Bytes& out,std::size_t off,std::uint32_t x) {
+    for(unsigned i=0;i<4;++i)out.at(off+i)=BYTE(x>>(8*i));
+}
+Bytes make2d() {
+    Bytes bytes(40u*2*16*256);
+    // Infinite BRA, recognizable as the disk IPL entry.
+    bytes[0]=0x20;bytes[1]=0xfe;
+    for(unsigned i=2;i<512;++i)bytes[i]=BYTE(i^0x5a);
+    return bytes;
+}
+Bytes make2hdD88() {
+    // Native FM-11 boot track: 26*128 FM; subsequent tracks 26*256 MFM.
+    Bytes out(0x2b0);
+    out[0x1b]=0x20;
+    unsigned cursor=0x2b0;
+    for(unsigned t=0;t<77*2;++t) {
+        le32(out,0x20+t*4,cursor);
+        for(unsigned sec=1;sec<=26;++sec) {
+            const unsigned n=t==0?0:1;
+            const unsigned len=t==0?128:256;
+            out.resize(cursor+16+len);
+            out[cursor]=BYTE(t/2);
+            out[cursor+1]=BYTE(t%2);
+            out[cursor+2]=BYTE(sec);
+            out[cursor+3]=BYTE(n);
+            le16(out,cursor+4,26);
+            le16(out,cursor+14,len);
+            if(t==0 && sec<=4) {
+                for(unsigned i=0;i<len;++i) {
+                    const unsigned offset=(sec-1)*128+i;
+                    out[cursor+16+i]=offset==0?0x20:
+                        offset==1?0xfe:BYTE(offset^0x3c);
+                }
+            }
+            cursor+=16+len;
+        }
+    }
+    le32(out,0x1c,cursor);
+    return out;
+}
+Bytes makeHdd() {
+    Bytes bytes(256*64);
+    bytes[0]=0x20;bytes[1]=0xfe;
+    for(unsigned i=2;i<512;++i)bytes[i]=BYTE(i^0xa5);
+    return bytes;
+}
+// Exercise the fixed stock-ROM ABI through guest instructions, not HLE.
+bool legacyFloppy(const Main6809Board::BootRomImage& rom,bool hd,bool timed) {
+    Machine machine;
+    auto board=std::make_unique<Main6809Board>(CpuType::MC6809);
+    auto* card=board.get();
+    card->loadBootRom(rom);
+    machine.addBoard(std::move(board));
+    machine.systemBoard().setBootDip(hd?0xbf:0xdf);
+    card->setBootDip(hd?0xbf:0xdf);
+    // Use the normal boot path, then a tiny disk IPL that calls ROM ABI.
+    const BYTE code[]={
+        0x8e,0x04,0x40, // LDX #0440
+        0xbd,0x50,BYTE(hd?0x0f:0x09), // JSR restore
+        0x25,0x0e, // BCS fail (0416)
+        0xbd,0x50,BYTE(hd?0x0c:0x06), // JSR read
+        0x25,0x09, // BCS fail
+        0x11,0x83,0x01,0x00, // CMPU #256
+        0x26,0x03, // BNE fail
+        0x7e,0x04,0x20, // JMP pass
+        0x20,0xfe // fail loop
+    };
+    Bytes raw=hd?Bytes(77u*2*26*256):Bytes(40u*2*16*256);
+    // For 2HD use native mixed-sector D88: C0/H0 is 128 bytes/sector.
+    // Keep the synthetic IPL and parameter block in the first sector.
+    std::copy(std::begin(code),std::end(code),raw.begin());
+    raw[0x20]=0x20;raw[0x21]=0xfe;
+    raw[0x42]=0x08;raw[0x43]=0x00; // DMA destination
+    raw[0x44]=1;raw[0x45]=2;raw[0x46]=1; // cylinder 1, sector 2, side 1
+    const unsigned sectors=hd?26:16;
+    const unsigned offset=(3*sectors+1)*256;
+    for(unsigned i=0;i<256;++i)raw[offset+i]=BYTE(i^0xa7);
+    if(hd) {
+        auto disk=make2hdD88();
+        // D88 header is 0x2b0; first track contains 26 short sectors.
+        // The next tracks contain 26 full-size sectors each.
+        std::copy_n(raw.begin(),128,disk.begin()+0x2b0+16);
+        const auto target=0x2b0+26*(16+128)+2*26*(16+256)+(16+256)+16;
+        std::copy_n(raw.begin()+offset,256,disk.begin()+target);
+        machine.systemBoard().floppyDevice()->loadD882hd(disk);
+    } else machine.systemBoard().floppyDevice()->load2d(raw);
+    machine.reset();
+    card->setCpuClockHz(2000000);
+    machine.systemBoard().floppyDevice()->enableSeekTiming(timed);
+    machine.writeDisplayMemory(0xafe0,1);
+    bool wasHalted=false;
+    for(unsigned i=0;i<1500000;++i) {
+        machine.executeOne();
+        const bool halted=machine.displayHalted();
+        if(wasHalted && !halted)machine.writeDisplayMemory(0xafe0,1);
+        wasHalted=halted;
+        if(card->cpu().pc()==0x0420) {
+            for(unsigned j=0;j<256;++j)
+                if(card->readCpu(0x0800+j)!=BYTE(j^0xa7))return false;
+            return true;
+        }
+    }
+    std::cerr<<"Legacy floppy ABI failed: hd="<<hd<<" timed="<<timed
+             <<" PC="<<std::hex<<card->cpu().pc()<<std::dec<<"\n";
+    return false;
+}
+bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
+          unsigned media,unsigned caseNumber,unsigned installed=0,bool timed=false) {
+    Machine machine;
+    auto board=std::make_unique<Main6809Board>(cpuType);
+    auto* card=board.get();
+    card->loadBootRom(rom);
+    machine.addBoard(std::move(board));
+    machine.systemBoard().setBootDip(BYTE(dipsw));
+    card->setBootDip(BYTE(dipsw));
+    if(!installed)installed=1u<<media;
+    if(installed&1)machine.systemBoard().floppyDevice()->load2d(make2d());
+    if(installed&2)machine.systemBoard().floppyDevice()->loadD882hd(make2hdD88());
+    if(installed&4)machine.systemBoard().hddDevice()->load(makeHdd());
+    machine.reset();
+    card->setCpuClockHz(2000000);
+    machine.systemBoard().floppyDevice()->enableSeekTiming(timed);
+    // Simulate the display ROM mailbox endpoint without proprietary ROM bytes.
+    const std::array<BYTE,5> expectedChars{{0x1b,'G',7,0x16,0x0b}};
+    unsigned chars=0;
+    bool handoff=false;
+    bool wasHalted=false;
+    machine.writeDisplayMemory(0xafe0,1);
+    if(machine.systemBoard().displayControl()!=0) {
+        std::cerr<<"Unexpected display control after reset\n";
+        return false;
+    }
+    auto& core=card->cpu();
+    // A valid IPL starts with BRA $-2 (20 FE). It must only be reached
+    // after all IPL sectors have been DMA-transferred.
+    for(unsigned i=0;i<1500000;++i) {
+        machine.executeOne();
+        const bool halted=machine.displayHalted();
+        if(wasHalted && !halted) {
+            if(chars<expectedChars.size()) {
+                if(machine.displaySharedByte(2)!=0x12 ||
+                   machine.displaySharedByte(3)!=expectedChars[chars]) {
+                    std::cerr<<"Unexpected display initialization command\n";
+                    return false;
+                }
+                ++chars;
+                // Model nonzero stock subsystem result-block residue,
+                // including the final CHARACTER OUT argument at +3.
+                if(chars==expectedChars.size()) {
+                    for(unsigned j=4;j<0x33;++j)
+                        machine.writeDisplayMemory(0x9f80+j,0xaa);
+                }
+            } else {
+                if(handoff || machine.displaySharedByte(0)!=0x80 ||
+                   machine.displaySharedByte(2)!=0) {
+                    std::cerr<<"Unexpected display handoff\n";
+                    return false;
+                }
+                for(unsigned j=3;j<0x33;++j)
+                    if(machine.displaySharedByte(j)!=0) {
+                        std::cerr<<"Uncleared subsystem result block\n";
+                        return false;
+                    }
+                handoff=true;
+            }
+            machine.writeDisplayMemory(0xafe0,1);
+        }
+        wasHalted=halted;
+        if(chars<expectedChars.size() && machine.systemBoard().displayControl()!=0) {
+            std::cerr<<"Display enabled before initialization completed\n";
+            return false;
+        }
+        if(core.pc()==0x0400 || core.pc()==0x0402) {
+            if(card->readCpu(0x0400)!=0x20 ||
+               card->readCpu(0x0401)!=0xfe)break;
+            bool payloadOkay=true;
+            for(unsigned j=2;j<512;++j) {
+                const BYTE expected=media==0?BYTE(j^0x5a):
+                    media==1?BYTE(j^0x3c):BYTE(j^0xa5);
+                if(card->readCpu(0x0400+j)!=expected) {
+                    payloadOkay=false;break;
+                }
+            }
+            if(payloadOkay) {
+                const BYTE expectedDevice=media==0?0x20:media==1?0x40:0x80;
+                if(card->readCpu(0xffea)!=expectedDevice) {
+                    std::cerr<<"Incorrect boot-device byte at FFEA\n";
+                    return false;
+                }
+                // Match the stock 6809 ROM display control exactly.
+                if(!handoff || chars!=expectedChars.size() || machine.systemBoard().displayControl()!=0xf3) {
+                    std::cerr<<"Boot IPL reached without stock FDA0=F3h display setup\n";
+                    return false;
+                }
+                return true;
+            }
+            break;
+        }
+    }
+    std::cerr<<"compatible boot ROM failed case "<<caseNumber
+             <<" CPU="<<int(cpuType)<<" media="<<media
+             <<" timed="<<timed<<" DIP="<<std::hex<<dipsw
+             <<" PC="<<core.pc()<<std::dec<<"\n";
+    return false;
+}
+}
+int main(int argc,char** argv) {
+    if(argc!=2)return 2;
+    std::ifstream f(argv[1],std::ios::binary);
+    if(!f)return 3;
+    Bytes bytes(std::istreambuf_iterator<char>{f},std::istreambuf_iterator<char>{});
+    if(bytes.size()!=Main6809Board::kBootRomSize) {
+        std::cerr<<"ROM must be 4096 bytes\n";
+        return 4;
+    }
+    Main6809Board::BootRomImage rom{};
+    std::copy(bytes.begin(),bytes.end(),rom.begin());
+    if(rom[0xffe]!=0x50 || rom[0xfff]!=0x00) {
+        std::cerr<<"Incorrect reset vector\n";
+        return 5;
+    }
+    for(bool hd:{false,true})for(bool timed:{false,true})
+        if(!legacyFloppy(rom,hd,timed))return 6;
+    unsigned count=0;
+    for(auto cpu:{CpuType::MC6809,CpuType::HD6309}) {
+        if(!boot(rom,cpu,0xdf,0,++count))return 10+count; // 2D only
+        if(!boot(rom,cpu,0xbf,1,++count))return 10+count; // 2HD only
+        if(!boot(rom,cpu,0x7f,2,++count))return 10+count; // HDD only
+        if(!boot(rom,cpu,0x1f,2,++count,7))return 10+count; // all present: HDD wins
+        if(!boot(rom,cpu,0x1f,1,++count,3))return 10+count; // HDD absent: 2HD wins
+        if(!boot(rom,cpu,0x1f,0,++count,1))return 10+count; // HDD and 2HD absent
+        if(!boot(rom,cpu,0x9f,1,++count,7))return 10+count; // HDD disabled
+        if(!boot(rom,cpu,0x5f,2,++count,7))return 10+count; // 2HD disabled
+        if(!boot(rom,cpu,0xdf,0,++count,7))return 10+count; // HDD and 2HD disabled
+        if(!boot(rom,cpu,0xdf,0,++count,1,true))return 10+count; // timed 2D
+        if(!boot(rom,cpu,0xbf,1,++count,2,true))return 10+count; // timed 2HD
+        if(!boot(rom,cpu,0x1f,1,++count,3,true))return 10+count; // timed priority
+    }
+    return 0;
+}

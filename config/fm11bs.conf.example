@@ -1,0 +1,82 @@
+# FM-11 BS: 8088 main CPU, 6809 display subsystem only.
+
+# Boot ROM device search switches (FD23, active-low).
+# Enabled devices are tried in hardware priority: HDD, 2HD, then 2D.
+# This affects boot eligibility, not whether media are mounted.
+[DIPSW]
+main_cpu = 8088
+2D_FDD = true
+2HD_FDD = false
+HDD = false
+
+# Installed RAM of the FM-11 main CPU, in 128 KiB increments.
+# Valid: 128, 256, 384, 512, 640, 768, 896, 1024 (default).
+[memory]
+ram_kib = 1024
+
+# Main/optional CPU runtime multiplier: 0 (unlimited), 1..20.
+[main_cpu]
+speed = 0
+
+[main_6809]
+installed = false
+cpu = 6809
+clock_hz = 2000000
+rom = external/roms/boot6809.bin
+
+[main_8088]
+installed = true
+cpu = 8088
+clock_hz = 8000000
+rom = external/roms/boot8088.bin
+
+[optional_cpu]
+type = none
+clock_hz = 4000000
+
+[display_cpu]
+# auto follows main speed; 0 requests unlimited, 1..20 is explicit.
+speed = auto
+# auto and 0 both mean no speed ceiling, regardless of ROM or idle mode.
+speed_limit = auto
+# off = no emulator idle detection; auto = compatible ROM metadata only;
+# heuristic = experimental repeated-state suspension for stock ROMs.
+idle = auto
+# Choose 6809 or 6309 independently of the installed main CPU.
+cpu = 6809
+clock_hz = 2000000
+rom = external/roms/display6809.bin
+ank_rom = external/roms/ank.bin
+
+# Initial SDL window height (not a physical DIP switch).
+[display]
+height = 400
+
+# 2D Mini-FDC: up to four independent physical drives.
+# Raw 320 KiB images and 2D D88 containers are accepted.
+[floppy_2d]
+# drive0 = /path/to/system.d88
+# drive1 = /path/to/data.d88
+# drive2 = /path/to/other.d88
+# drive3 = /path/to/backup.d88
+
+# 2HD FDC: up to four independent physical drives.
+# Native 77x2x26x256 raw or mixed 128/256-byte D88, plus legacy 8x1024 images.
+[floppy_2hd]
+# drive0 = /path/to/disk0.2hd
+# drive1 = /path/to/disk1.2hd
+# drive2 = /path/to/disk2.2hd
+# drive3 = /path/to/disk3.2hd
+
+# MDC HDD controller: one 256-byte-record RAW image.
+[hdd]
+# image = /path/to/m2233b.img
+
+# Host GUI only; font family/style names, not paths. Sizes in pixels.
+[frontend]
+font_family = auto
+font_style = auto
+font_size = 19
+ja_font_family = auto
+ja_font_style = auto
+ja_font_size = 19

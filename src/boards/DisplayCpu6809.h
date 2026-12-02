@@ -1,0 +1,106 @@
+#pragma once
+#include "DisplaySubsystem.h"
+#include "Cpu6x09.h"
+#include <cstdint>
+#include <atomic>
+#include <functional>
+#include <utility>
+
+// The display CPU is a separate MC6809 with its own address space, not
+// another main CPU card. All memory cycles reach the display subsystem.
+class DisplayCpu6809 final : public Cpu6x09 {
+public:
+    explicit DisplayCpu6809(DisplaySubsystem& display):Cpu6x09(false),display_(display) {}
+    BYTE read(WORD address) override {
+        const BYTE value=display_.readMemory(address);
+        if(idleTraceEnabled_) {
+            // AFE0 and plain memory are side-effect-free for reads.
+            // All other device reads are conservatively excluded.
+            if(address>=0xa000 && address<0xb000 && address!=0xafe0)
+                idleTraceUnsafe_=true;
+            idleTraceReads_^=(std::uint64_t(address)<<8)|value;
+            idleTraceReads_*=1099511628211ULL;
+        }
+        if(memoryAccessObserver_)memoryAccessObserver_(address,false,value);
+        return value;
+    }
+    void write(WORD address,BYTE value) override {
+        if(idleTraceEnabled_)idleTraceUnsafe_=true;
+        display_.writeMemory(address,value);
+        if(memoryAccessObserver_)memoryAccessObserver_(address,true,value);
+    }
+    void setMemoryAccessObserver(std::function<void(WORD,bool,BYTE)> fn) {
+        memoryAccessObserver_=std::move(fn);
+    }
+    void set6309Enabled(bool enabled) {selectModel(enabled);}
+    bool is6309Enabled() const {return isEnhanced();}
+    void resetCpu() {
+        resetEngine();
+        nmiPhaseNs_=0;
+        nmiPending_=false;
+        interruptActivity_=0;
+    }
+    void setInstructionObserver(std::function<void(std::uint16_t)> fn) {instructionObserver_=std::move(fn);}
+    // Exactly one timebase owner: deterministic scheduler or realtime
+    // timer worker. Reset only after both workers are quiescent.
+    // Only the mask and pending latch cross threads.
+    static constexpr std::uint64_t nmiPeriodNs=20000000;
+    bool advanceNmiTime(std::uint64_t ns) {
+        const auto sum=nmiPhaseNs_+ns%nmiPeriodNs;
+        const auto ticks=ns/nmiPeriodNs+sum/nmiPeriodNs;
+        nmiPhaseNs_=sum%nmiPeriodNs;
+        // Reset masks the source until the first AFE0 write. Hardware
+        // HALT delays delivery, but does not stop the periodic source.
+        // MC6809/MC6809E Programming Manual 1.11.10.1 and 1.11.13:
+        // NMI is edge-sensitive and latched during HALT, not a FIFO.
+        // Coalesce all unserviced edges while retaining source phase.
+        if(ticks && !display_.nmiMask())
+            return !nmiPending_.exchange(true,std::memory_order_acq_rel);
+        return false;
+    }
+    // Called only by the current timebase owner, like advanceNmiTime.
+    std::uint64_t nextNmiEventNanoseconds() const {
+        return nmiPeriodNs-nmiPhaseNs_;
+    }
+    // CPU-owner-only activity counter: interrupt handlers can return
+    // to the idle BRA without executing a foreground scan.
+    std::uint64_t interruptActivity() const {return interruptActivity_;}
+    bool nmiPending() const {return nmiPending_.load(std::memory_order_acquire);}
+    bool executeOne() {
+        if(display_.haltRequested())return false;
+        setInterruptLines(display_.subIrqPending(),display_.subFirqPending());
+        // Most instructions have no pending NMI. Avoid a locked RMW in
+        // that case; the exchange still atomically consumes a pending edge.
+        if(nmiPending_.load(std::memory_order_acquire) && !display_.nmiMask() &&
+           nmiPending_.exchange(false,std::memory_order_acq_rel)) {
+            display_.processKeyCode();
+            latchNmi();
+        }
+        if(instructionObserver_ && atBoundary())instructionObserver_(programCounter());
+        display_.beginCpuInstruction(programCounter());
+        fm11::Six09Step result;
+        try {
+            result=stepEngine();
+        } catch(...) {
+            display_.endCpuInstruction();
+            throw;
+        }
+        if(result.interrupt)++interruptActivity_;
+        display_.endCpuInstruction();
+        return result.cycles!=0;
+    }
+    void enableIdleTrace(bool enabled) {idleTraceEnabled_=enabled;}
+    void beginIdleTrace() {idleTraceUnsafe_=false;idleTraceReads_=14695981039346656037ULL;}
+    bool idleTraceUnsafe() const {return idleTraceUnsafe_;}
+    std::uint64_t idleTraceReads() const {return idleTraceReads_;}
+    std::uint16_t pc() const {return programCounter();}
+private:
+    bool idleTraceEnabled_=false,idleTraceUnsafe_=false;
+    std::uint64_t idleTraceReads_=0;
+    std::uint64_t nmiPhaseNs_=0;
+    std::uint64_t interruptActivity_=0;
+    std::atomic<bool> nmiPending_{false};
+    DisplaySubsystem& display_;
+    std::function<void(WORD,bool,BYTE)> memoryAccessObserver_;
+    std::function<void(std::uint16_t)> instructionObserver_;
+};

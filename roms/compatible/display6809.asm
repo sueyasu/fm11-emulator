@@ -1,0 +1,8042 @@
+* Independent minimal FM-11 Display Sub System firmware.
+* Public mailbox ABI only; private state is deliberately different.
+        org     $b000
+ctl     equ     $afe0
+firqreg equ     $afe4
+keyreg  equ     $afec
+crtc    equ     $afee
+mail    equ     $9f80
+col     equ     $9000
+row     equ     $9001
+attr    equ     $9002
+state   equ     $9003
+start   equ     $9004
+cursor  equ     $9006
+tmpx    equ     $9008
+head    equ     $9009
+tail    equ     $900a
+shadow  equ     $900b
+fifo    equ     $9100
+gpattern equ    $9180      * rotating line mask, zero bits transparent
+gstyled equ     $9182      * 15h shape 3/4
+fastleft equ    $9183
+fastright equ   $9185
+fasttop equ     $9187
+fastbottom equ  $9189
+fastwidth equ   $918b      * byte count in span
+fastlm equ      $918c
+fastrm equ      $918d
+fastmask equ    $918e
+fastctl equ     $918f
+fastop equ      $9190
+fastrow equ     $9191
+fastaddr equ    $9193
+fastn equ       $9195
+fastplanes equ  $9196
+fastplane equ   $9197
+fastsel equ     $9198
+lineaddr equ    $9199
+linebits equ    $919b
+linepending equ $919c
+linebit equ     $919e
+linecount equ   $919f
+line_cache_valid equ $91a1 * generated draw kernel is initialized
+line_cache_mask equ $91a2  * active planes (page independent)
+line_cache_color equ $91a3
+line_cache_mode equ $91a4
+blk_tailn equ $91a5       * number of valid bits in last row byte
+blk_resn equ $91a6        * reservoir bit count (0..15)
+blk_unitn equ $91a7       * current row unit width
+blk_predn equ $91a8       * selected-color predicate count
+lineydelta equ  $91a9
+gline2 equ      $91ab      * 36h inclusive connected radial line
+paintrowkey equ $91ac
+paintrowbase equ $91ae
+paintpredend equ $91b0
+paintpred equ   $91b2      * up to eight triples, ends at 91c9
+painttilebase equ $91ca
+painttileend equ $91cc
+painttilemask equ $91ce
+painttileold equ $91cf
+symfast equ     $91d0
+symshift equ    $91d1
+symtail equ     $91d2
+symaddr equ     $91d3
+symrows equ     $91d5
+symrun equ      $91d7
+symlimit equ    $91d9
+symfastend equ  $91db
+page_starts equ $91dc      * four 16-bit graphics origins, reset to zero
+timer_state equ $91e4      * 17-byte stock 3Dh/3Eh state layout
+timer_lock equ $91f5       * FF during foreground snapshot/update
+timer_pending equ $91f6    * deferred NMI ticks
+timer_events equ $91f7     * pending event bits 10h/20h/40h
+clock_flags equ $91f8      * bit0 enabled, bit1 redraw pending
+clock_attr equ $91f9
+clock_col equ $91fa
+clock_row equ $91fb
+pf_left equ $91fc          * remaining expanded PF characters
+pf_ptr equ $91fd           * next expanded character
+* Persistent PF and console state in real private RAM.
+pf_table equ $9200         * ten 16-byte slots, length/IRQ + 15 chars
+pf_irq_fifo equ $92a0      * 32 pending raw PF codes (31 usable)
+pf_irq_head equ $92c0
+pf_irq_tail equ $92c1
+ct_first equ $92c2        * rectangle left, top
+ct_last equ $92c4         * rectangle right, bottom
+ct_pos equ $92c6          * current column, row
+ct_pair equ $92c8         * nonzero: attribute/character pair
+ct_attr equ $92c9
+ct_half equ $92ca         * next byte is character in pair mode
+end_mode equ $92cb
+end_cmd equ $92cc
+end_pending equ $92cd     * command, result; zero command = empty
+region_top equ $92d0
+region_end equ $92d1      * exclusive bottom, excludes reserved row
+region_res equ $92d2      * raw last-row reservation flag
+region_lo equ $92d3       * selected erase interval
+region_hi equ $92d4
+region_rbytes equ $92d5   * graphics bytes per text row
+kanji_jis equ $92d7       * original JIS for current draw
+ct_jis equ $92d9          * pending JIS for block records
+ct_kattr equ $92db        * saved first-half attribute
+copy_delta equ $92dc     * signed column,row displacement
+copy_step equ $92de      * cells traversed by current operation
+copy_meta equ $92df      * source pending flag
+copy_saved equ $92e0     * saved source text word
+kbd_init_ticks equ $92e2   * startup timeout, 50 Hz NMI countdown
+private_end equ $92e3
+* Compatible firmware uses the emulator's existing A000..AFDF
+* backing RAM. This table is NOT physical FM-11 RAM. Keep it away
+* from graphics VRAM (both pages may be displayed), external fonts,
+* PF/scratch state and AFE0..AFFF hardware registers.
+kcodes equ $a100          * 1000 three-byte records, A100..ACB7
+kcodes_end equ $acb8
+
+kcount  equ     $900e
+kcode   equ     $9010
+kpos    equ     $9012
+kaddr   equ     $9014
+kleft   equ     $9016
+kright  equ     $9017
+krow    equ     $9018
+kcol    equ     $9019
+sjmode  equ     $901a       * FFh enables Shift-JIS interpretation
+sjlead  equ     $901b       * pending lead byte, zero when idle
+maprow  equ     $901c       * physical metadata row at logical row zero
+oldcur  equ     $901d       * last programmed text VRAM address
+curshape equ    $901f       * pending ESC . start raster/mode
+tabmode equ     $9020       * custom horizontal tab mode
+tabmap equ     $9021       * 80 columns, MSB first
+curend  equ     $902b       * saved CRTC R11
+conflags equ    $902c       * stock console flags (16-bit)
+strmore equ     $902e       * command 03h awaits a 64h continuation
+reqflags equ    $902f       * mailbox +1 flags before acknowledgement
+eventbusy equ   $9030       * outstanding SUB EVENT awaiting FD04 ACK
+kdrawmode equ   $9031       * $80: direct JIS command, 0: stream glyph
+keyalloc equ    $9032       * stock 2Eh allocation byte
+editlen equ     $9033
+editpos equ     $9034
+editorg equ     $9035       * column,row of editable field
+editold equ     $9037
+editstatus equ  $9038       * last interactive input termination
+activegfx equ   $9039       * 21h page bits 3..4, plane mask 0..2
+displaygfx equ  $903a       * 22h page bits and 400-line flag
+erasemask equ   $903b       * last 25h mask
+ncols   equ     $903c
+nrows   equ     $903d
+lastcol equ     $903e
+lastrow equ     $903f
+rowbytes equ    $9040
+gx      equ     $9042
+gy      equ     $9044
+gxend   equ     $9046
+gyend   equ     $9048
+gdx     equ     $904a
+gdy     equ     $904c
+gsx     equ     $904e
+gsy     equ     $9050
+gerr    equ     $9052
+ge2     equ     $9054
+gcolor  equ     $9056
+gmode   equ     $9057
+gmask   equ     $9058
+gplane  equ     $9059
+gselect equ     $905a
+gn      equ     $905b
+gkind   equ     $905c
+gfirstx equ     $905d
+gfirsty equ     $905f
+gskip   equ     $9061       * skip shared vertex on subsequent segments
+paintmask equ   $9062
+paintsp equ     $9063
+paintleft equ   $9065
+paintright equ  $9067
+painty  equ     $9069
+paintscan equ   $906b
+paintrun equ    $906d
+paintside equ   $906e
+paintheight equ $906f
+painttile_len equ $9071    * zero for solid, 1..36 for tile
+paintcache equ  $9072       * aligned x,y key
+paintcachey equ $9074
+paintbits equ   $9076       * boundary bitmap for eight pixels
+paintp0 equ     $9077
+paintp1 equ     $9078
+paintp2 equ     $9079
+paintmatch equ  $907a
+paintindex equ  $907b
+painttile_ptr equ $907c
+paintwrite equ  $907e     * solid write control / tile edge mask
+painttile_changed equ $907f
+blk_kind equ    $9080       * 1 GET, 2 PUT, 0 idle
+blk_mask equ    $9081
+blk_plane equ   $9082
+blk_select equ  $9083
+blk_width equ   $9084
+blk_cols equ    $9085
+blk_height equ  $9086
+blk_rows equ    $9088
+blk_base equ    $908a
+blk_row equ     $908c
+blk_addr equ    $908e
+blk_ptr equ     $9090
+blk_count equ   $9092
+blk_mode equ    $9093
+blk_data equ    $9094
+blk_shift equ   $9095
+blk_tail equ    $9096
+blk_valid equ   $9097
+blk_bits equ    $9098
+blk_temp equ    $9099
+blk_old equ     $909a
+blk_part equ    $909b
+blk_keep equ    $909c
+blk_format equ  $909d       * 0 planar, 1 color-selection bitmap
+blk_colors equ  $909e       * GET color-set bitmap / PUT color
+blk_op equ      $909f       * original mask PUT operation
+blk_source equ  $90a0
+blk_p0 equ      $90a1
+blk_p1 equ      $90a2
+blk_p2 equ      $90a3
+blk_match equ   $90a4
+blk_result equ  $90a5
+blk_index equ   $90a6
+blk_resword equ $90a7     * independent two-byte stream reservoir
+blk_rowbyte equ $90a9
+blk_rown equ    $90aa
+blk_wire equ    $90ab
+blk_wiren equ   $90ac
+symptr equ      $90ad
+symcount equ    $90af
+symx equ        $90b0
+symy equ        $90b2
+symrow equ      $90b4
+symglyph equ    $90b6
+symbitn equ     $90b8
+symtype equ     $90b9
+symwidth equ    $90ba
+symheight equ   $90bb
+symfont equ     $90bc
+symstep equ     $90be
+symflags equ    $90bf
+symsx equ       $90c0
+symsy equ       $90c1
+symdx equ       $90c2
+symdy equ       $90c4
+symrx equ       $90c6
+symry equ       $90c8
+sympx equ       $90ca
+sympy equ       $90cc
+symrepX equ     $90ce
+symrepY equ     $90cf
+symrowidx equ   $90d0
+symadvx equ     $90d2
+symadvy equ     $90d4
+symrowbyte equ  $90d6
+symdouble equ   $90d7
+extflag equ     $90d8
+extptr equ      $90d9
+extsave equ     $90db       * AFE1,AFE3,AFE8,AFE9
+extbuf equ      $90df       * 32 bytes, ends at 90fe
+* RAM-5 private RAM layout. All limits are exclusive.
+* 9000..91FF DP, raw FIFO, graphics/timer scratch
+* 9200..92E1 persistent PF / console state
+* 92E2..92FF free
+* 9300..94FF executable drawing workspace (persistent kernel cache)
+* 9500..9DFF shared foreground workspace (2304 bytes)
+* 9E00..9E0F S-stack guard, 9E10..9F5F descending S stack
+* 9F60..9F7F reserved; 9F80..9FFF shared mailbox
+draw_ram equ    $9300
+draw_ram_end equ $9500
+* Three 12-byte plane fragments plus RTS; rest reserved.
+draw_code_end equ draw_ram+37
+* Mutually exclusive foreground users. Dispatch abandons pending
+* block state on a non-64h command. Neither interrupt handler
+* accesses these buffers; blocking editor only services events.
+* PAINT calls fast_rectangle, not styled_horizontal or block GET.
+work_area equ   $9500
+work_end equ    $9e00
+editbuf equ     work_area   * 80 bytes, single-row editor
+editbuf_end equ editbuf+128
+span_masks equ  work_area   * 80 bytes, styled horizontal line
+span_masks_end equ span_masks+80
+blk_pred equ    work_area   * up to 8 triples, MASK GET/CONTINUE
+blk_pred_end equ blk_pred+24
+blk_get_eof equ blk_pred_end
+change_table_buf equ work_area  * 8-byte color lookup
+copy_row_buf equ work_area      * at most 80 bytes per graphics row
+paintstack equ  work_area       * 576 four-byte X,Y seeds
+paintlimit equ  work_end
+stack_guard equ $9e00
+stack_bottom equ $9e10
+stack_top equ   $9f60
+stack_guard_word equ $a55a
+        setdp   $90
+
+reset
+        orcc    #$50
+        lds     #stack_top
+        ifdef   NATIVE6309
+        ldmd    #$01       * native mode, short FIRQ frame
+        endc
+        lda     #$90
+        tfr     a,dp
+        ldx     #$9000
+        ifdef   NATIVE6309
+        ldq     #0
+reset_ram
+        stq     ,x
+        stq     4,x
+        leax    8,x
+        cmpx    #$9f80
+        blo     reset_ram
+        else
+        ldd     #0
+reset_ram
+        std     ,x++
+        cmpx    #$9f80
+        blo     reset_ram
+        endc
+* Persistent PF/console variables are included in reset_ram.
+* Sentinel for regression/debugger inspection, not a runtime stack trap.
+        ldx     #stack_guard
+        ldd     #stack_guard_word
+reset_guard
+        std     ,x++
+        cmpx    #stack_bottom
+        blo     reset_guard
+        ldd     #0
+        ldx     #kcodes
+reset_kcodes
+        std     ,x++
+        cmpx    #kcodes_end
+        blo     reset_kcodes
+        std     mail
+        clr     mail+2
+        lda     #7
+        sta     attr
+        sta     activegfx
+        sta     $afe1
+        lda     #$47
+        sta     $afe2
+        clr     $afe3
+        clr     $afe8
+        clr     $afe9
+        clr     $afea
+        clr     $afeb
+        lda     #$47
+        sta     displaygfx
+        lda     #$47
+        sta     $afe6
+        lda     #$02
+        sta     shadow
+        sta     ctl
+* Clear all three graphics planes with one write per address.
+        ldx     #0
+        ifdef   NATIVE6309
+        ldq     #0
+reset_gfx
+        stq     ,x
+        stq     4,x
+        stq     8,x
+        stq     12,x
+        leax    16,x
+        cmpx    #$8000
+        blo     reset_gfx
+        else
+        ldd     #0
+reset_gfx
+        std     ,x++
+        std     ,x++
+        std     ,x++
+        std     ,x++
+        cmpx    #$8000
+        blo     reset_gfx
+        endc
+        lda     #1
+        sta     conflags+1    * stock bit 0 permits cursor display
+        ldd     #$400f
+        sta     curshape
+        stb     curend
+        ldx     #crtc_init
+        clra
+reset_crtc
+        sta     crtc
+        ldb     ,x+
+        stb     crtc+1
+        inca
+        cmpa    #16
+        blo     reset_crtc
+        lda     #80
+        ldb     #25
+        lbsr    geometry_store
+        lbsr    clear_all
+        ldd     #$ffff
+        std     oldcur
+        lbsr    update_cursor
+* Stock keyboard recognition: AFEC/AFED must return $0050.
+* Keep FIRQ masked while waiting, so the ordinary key FIFO cannot see
+* the recognition response. The first NMI may occur AFTER drawing init
+* at high emulation speeds. Count 100 actual NMI ticks, not CPU loops.
+        lda     #100
+        sta     kbd_init_ticks
+* Clear prior recognition error records (shared RAM survives reset).
+        ldx     #mail+3
+reset_key_clear
+        lda     ,x
+        anda    #$bf
+        sta     ,x
+        clr     $0d,x
+        leax    $10,x
+        cmpx    #mail+$23
+        bls     reset_key_clear
+reset_key_wait
+        lda     firqreg
+        bita    #1
+        beq     reset_key_timeout
+        ldd     keyreg
+        cmpd    #$0050
+        beq     reset_ready
+* Stock $0051..$0053 report keyboard self-test failures 1..3.
+        cmpd    #$0051
+        blo     reset_key_other
+        cmpd    #$0053
+        bhi     reset_key_other
+        subb    #$50
+        bra     reset_key_error
+reset_key_other
+* Preserve other early make events; ignore release events as in FIRQ.
+        bita    #2
+        bne     reset_key_timeout
+        lbsr    queue_key
+reset_key_timeout
+        tst     kbd_init_ticks
+        bne     reset_key_wait
+        ldb     #$ff
+reset_key_error
+* Match stock CA3D: three shared status records, bit 6 and error byte.
+* Missing keyboard does not prevent READY or further console commands.
+        ldx     #mail+3
+reset_key_report
+        lda     ,x
+        ora     #$40
+        sta     ,x
+        stb     $0d,x
+        leax    $10,x
+        cmpx    #mail+$23
+        bls     reset_key_report
+reset_ready
+        clr     kbd_init_ticks
+        andcc   #$af
+ready
+        lda     shadow
+        ora     #1
+        sta     shadow
+        sta     ctl
+wait_cmd
+* AFE0 bit 0 reflects the main-side FD05 latch, including a HALT
+* without a command (stock 6809 IPL handoff). Reassert READY in that case.
+        lda     mail+2
+        bne     dispatch_cmd
+        lda     ctl
+        bita    #1
+        bne     wait_events
+* HALT may have arrived between the command and control reads. Recheck
+* the mailbox before publishing READY for an empty HALT transaction.
+        lda     mail+2
+        bne     dispatch_cmd
+        bra     ready
+wait_events
+* Service the asynchronous console outside FIRQ: never wait for the
+* main CPU inside the interrupt handler or overwrite an unacked event.
+        tst     eventbusy
+        bne     wait_service
+        tst     end_pending
+        bne     wait_service
+        tst     timer_events
+        bne     wait_service
+        lda     pf_irq_head
+        cmpa    pf_irq_tail
+        bne     wait_service
+        lda     conflags
+        bita    #$10
+        beq     idle_wait
+wait_service
+        lbsr    service_key_event
+idle_wait
+* An ordinary BRA on real hardware. The optional realtime host worker
+* may park here after two complete idle scans with no new wake event.
+        bra     wait_cmd
+dispatch_cmd
+        sta     end_cmd
+        ldb     shadow
+        andb    #$fe
+        stb     shadow
+        stb     ctl
+        clr     mail
+        ldb     mail+1
+        stb     reqflags
+        clr     mail+1
+* Any non-continuation request abandons a pending block transfer.
+        cmpa    #$64
+        beq     dispatch_continue
+        clr     blk_kind
+        clr     strmore
+dispatch_continue
+        cmpa    #$01
+        lbeq    cmd_console_init
+        cmpa    #$02
+        lbeq    cmd_erase_console
+        cmpa    #$0d
+        lbeq    cmd_erase2
+        cmpa    #$10
+        lbeq    cmd_copy_console
+        cmpa    #$15
+        lbeq    cmd_linegfx
+        cmpa    #$36
+        lbeq    cmd_line2gfx
+        cmpa    #$16
+        lbeq    cmd_connectgfx
+        cmpa    #$17
+        lbeq    cmd_pointgfx
+        cmpa    #$18
+        lbeq    cmd_paintgfx
+        cmpa    #$1a
+        lbeq    cmd_change_color
+        cmpa    #$1f
+        lbeq    cmd_graphics_cursor
+        cmpa    #$20
+        lbeq    cmd_character_line
+        cmpa    #$33
+        lbeq    cmd_copy_graphics
+        cmpa    #$1b
+        lbeq    cmd_mask_get
+        cmpa    #$1c
+        lbeq    cmd_mask_put
+        cmpa    #$1d
+        lbeq    cmd_block_get
+        cmpa    #$1e
+        lbeq    cmd_block_put
+        cmpa    #$23
+        lbeq    cmd_composite_get
+        cmpa    #$21
+        lbeq    cmd_activegfx
+        cmpa    #$22
+        lbeq    cmd_displaygfx
+        cmpa    #$25
+        lbeq    cmd_erasegfx
+        cmpa    #$26
+        lbeq    cmd_gfx_origin
+        cmpa    #$03
+        lbeq    cmd_string
+        cmpa    #$04
+        lbeq    cmd_line_input
+        cmpa    #$05
+        lbeq    cmd_read_line
+        cmpa    #$06
+        lbeq    cmd_text_get
+        cmpa    #$08
+        lbeq    cmd_text_get
+        cmpa    #$07
+        lbeq    cmd_text_put
+        cmpa    #$09
+        lbeq    cmd_text_put
+        cmpa    #$11
+        lbeq    cmd_end_mode
+        cmpa    #$13
+        lbeq    cmd_lightpen
+        cmpa    #$64
+        lbeq    cmd_string_continue
+        cmpa    #$0a
+        lbeq    cmd_console_params
+        cmpa    #$0b
+        lbeq    cmd_tabs
+        cmpa    #$0c
+        lbeq    cmd_conflags
+        cmpa    #$0e
+        lbeq    cmd_flag_clear
+        cmpa    #$0f
+        lbeq    cmd_flag_set
+        cmpa    #$12
+        lbeq    cmd_out
+        cmpa    #$24
+        lbeq    cmd_graphics_status
+        cmpa    #$19
+        lbeq    cmd_ank_symbol
+        cmpa    #$27
+        lbeq    cmd_kanji_symbol
+        cmpa    #$28
+        lbeq    cmd_read_font
+        cmpa    #$35
+        lbeq    cmd_define_font
+        cmpa    #$34
+        lbeq    cmd_kanji
+        cmpa    #$37
+        lbeq    cmd_sjis
+        cmpa    #$29
+        lbeq    cmd_cooked
+        cmpa    #$2a
+        lbeq    cmd_pf_define
+        cmpa    #$2b
+        lbeq    cmd_pf_read
+        cmpa    #$2c
+        lbeq    cmd_pf_irq
+        cmpa    #$2d
+        lbeq    cmd_key
+        cmpa    #$2e
+        lbeq    cmd_keyalloc
+        cmpa    #$3d
+        lbeq    cmd_timer_set
+        cmpa    #$3e
+        lbeq    cmd_timer_read
+        cmpa    #$3f
+        lbeq    cmd_test
+        cmpa    #$7f
+        lbeq    cmd_call_machine
+        cmpa    #$40
+        lbeq    cmd_clock
+        lda     #$46
+        sta     mail
+        lbra    done
+* Timer request: fixed layout, not a packed list of selected
+* fields. +3 mask, +4 control, +5..+20 four groups of four bytes.
+* Lock against the NMI (I/F masks alone cannot exclude NMI).
+* Deferred ticks are applied on the next unlocked NMI.
+cmd_timer_set
+        pshs    cc
+        orcc    #$50
+        com     timer_lock
+        ldx     #mail+4
+        ldy     #timer_state
+        lda     mail+3
+        bita    #1
+        beq     timer_set_groups
+        ldb     ,x
+        stb     ,y
+timer_set_groups
+        leax    1,x
+        leay    1,y
+        lsra
+        anda    #$0f
+        ora     #$10
+timer_set_next
+        lsra
+        bcc     timer_set_skip
+        ldb     ,x
+        stb     ,y
+        ldb     1,x
+        stb     1,y
+        ldb     2,x
+        stb     2,y
+        ldb     3,x
+        stb     3,y
+timer_set_skip
+        leax    4,x
+        leay    4,y
+        cmpa    #1
+        bne     timer_set_next
+        clr     timer_lock
+        puls    cc
+        lbra    done
+* E4D4: copy the entire state to +4, leaving +3 untouched.
+cmd_timer_read
+        com     timer_lock
+        ldx     #timer_state
+        ldy     #mail+4
+        ldb     #17
+timer_read_next
+        lda     ,x+
+        sta     ,y+
+        decb
+        bne     timer_read_next
+        clr     timer_lock
+        lbra    done
+
+* Stock D032..D056: +3 enable (nonzero), +4 attr & 3F,
+* +5 column, +6 row; out of range coordinates become zero.
+* Enabling sets flag 1, not 3; first draw at next seconds carry.
+cmd_clock
+        com     timer_lock
+        lda     mail+3
+        bne     clock_enable
+        clr     clock_flags
+        bra     clock_command_done
+clock_enable
+        lda     #1
+        sta     clock_flags
+        lda     mail+4
+        anda    #$3f
+        sta     clock_attr
+        ldd     mail+5
+        cmpa    ncols
+        blo     clock_col_ok
+        clra
+clock_col_ok
+        sta     clock_col
+        cmpb    #25
+        blo     clock_row_ok
+        clrb
+clock_row_ok
+        stb     clock_row
+clock_command_done
+        clr     timer_lock
+        lbra    done
+
+* Called from NMI, including while 04h/29h waits for input.
+* Use the stock text-ring layout and retain bit 7
+* of each attribute. No console cursor/parser/attribute changes.
+service_clock
+        com     timer_lock
+        lda     clock_flags
+        anda    #$fd
+        sta     clock_flags
+        lda     clock_row
+        ldb     ncols
+        mul
+        addb    clock_col
+        adca    #0
+        lslb
+        rola
+        addd    start
+        anda    #$0f
+        ora     #$80
+        tfr     d,x
+        lda     timer_state+1
+        bsr     clock_digits
+        lda     #$3a
+        bsr     clock_cell
+        lda     timer_state+2
+        bsr     clock_digits
+        lda     #$3a
+        bsr     clock_cell
+        lda     timer_state+3
+        bsr     clock_digits
+        clr     timer_lock
+        rts
+clock_digits
+        ldb     #$30
+clock_div10
+        cmpa    #10
+        blo     clock_digits_write
+        suba    #10
+        incb
+        bra     clock_div10
+clock_digits_write
+        pshs    a
+        tfr     b,a
+        bsr     clock_cell
+        puls    a
+        ora     #$30
+clock_cell
+        ldb     1,x
+        bitb    #$40
+        beq     clock_cell_normal
+        tst     ,x
+        bne     clock_cell_normal
+        leax    2,x
+        bra     clock_cell_wrap
+clock_cell_normal
+        ldb     clock_attr
+        tst     1,x
+        bpl     clock_cell_store
+        orb     #$80
+clock_cell_store
+        std     ,x++
+clock_cell_wrap
+        cmpx    #$9000
+        blo     clock_cell_done
+        ldx     #$8000
+clock_cell_done
+        rts
+
+* Stock CA65: CALL MACHINE executes inline sub-CPU instructions
+* starting at mailbox +3. Guest routine must return via RTS and
+* preserve firmware state needed after return (including DP).
+cmd_call_machine
+        jsr     mail+3
+        lbra    done
+
+* Stock FF5C..FF9A: TEST interprets a stream beginning at +11.
+* 90 ends, 91 copies source/destination/count (BE words),
+* 92 jumps to a new stream address, 93 calls a machine routine.
+* The signed BMI after SUBA #90 is reproduced verbatim.
+cmd_test
+        ldx     #mail+11
+test_next
+        lda     ,x+
+        suba    #$90
+        bmi     test_done
+        beq     test_done
+        deca
+        beq     test_copy
+        deca
+        beq     test_jump
+        deca
+        beq     test_call
+        lda     #$46
+        sta     mail
+test_done
+        lbra    done
+test_jump
+        ldx     ,x
+        bra     test_next
+test_call
+        ldu     ,x++
+        pshs    x
+        jsr     ,u
+        puls    x
+        bra     test_next
+test_copy
+        ldy     ,x++
+        ldu     ,x++
+        ldd     ,x++
+        beq     test_next
+        pshs    x
+        tfr     d,x
+test_copy_loop
+        lda     ,y+
+        sta     ,u+
+        leax    -1,x
+        bne     test_copy_loop
+        puls    x
+        bra     test_next
+
+* Stock 0Ch sets the two console flag bytes; 0Eh/0Fh clear/set
+* a bit numbered from the low byte (0..15). Low bit 0 enables cursor.
+* High bit 3 controls AFE0 bit 4. Other flags are retained, although
+* the alternate console control table and other effects are not yet implemented.
+cmd_conflags
+        ldd     mail+3
+        std     conflags
+        bra     flags_apply
+cmd_flag_clear
+        lbsr    flag_mask
+        bcs     flags_bad
+        coma
+        comb
+        anda    conflags
+        andb    conflags+1
+        std     conflags
+        bra     flags_apply
+cmd_flag_set
+        lbsr    flag_mask
+        bcs     flags_bad
+        ora     conflags
+        orb     conflags+1
+        std     conflags
+flags_apply
+        lbsr    apply_cursor_shape
+        lda     shadow
+        anda    #$ef
+        ldb     conflags
+        bitb    #8
+        beq     flags_shadow
+        ora     #$10
+flags_shadow
+        sta     shadow
+        sta     ctl
+        lbra    done
+flags_bad
+        lda     #$46
+        sta     mail
+        lbra    done
+flag_mask
+        lda     mail+3
+        cmpa    #16
+        bhs     flag_bad_index
+        tfr     a,b
+        ldx     #flag_masks
+        lslb
+        ldd     b,x
+        andcc   #$fe
+        rts
+flag_bad_index
+        orcc    #1
+        rts
+flag_masks
+        fdb     $0001,$0002,$0004,$0008,$0010,$0020,$0040,$0080
+        fdb     $0100,$0200,$0400,$0800,$1000,$2000,$4000,$8000
+cmd_out
+        lda     mail+3
+        lbsr    output
+        lbsr    update_cursor
+        lbra    done
+* Stock 03h counted character stream. Mailbox +1 bit 7 announces
+* another block (64h); +3 is count and +4..+7Fh are payload.
+* The CP/M-80 BIOS sends 124-byte blocks, then 64h for the remainder.
+* Preserve parser state across blocks, including incomplete ESC sequences.
+* 64h CONTINUE is accepted only in an outstanding transfer.
+* Stock CAECh..CAFFh rejects other commands during a continuation;
+* compatible supported transfers use the saved block/stream state.
+cmd_string_continue
+        lda     blk_kind
+        cmpa    #1
+        lbeq    block_get_chunk
+        cmpa    #2
+        lbeq    block_put_continue
+        cmpa    #3
+        lbeq    text_get_chunk
+        cmpa    #4
+        lbeq    text_put_continue
+        tst     strmore
+        lbne    cmd_string
+        lda     #$46
+        sta     mail
+        lbra    done
+* 06/08 GET character block, 07/09 PUT character block.
+* DE D4..DF1C: two inclusive (column,row) pairs; normalize endpoints.
+* This subset accepts in-screen coordinates only. ANK pair wire
+* format is attribute then character. Stock Kanji records have an
+* additional byte and are not supported by this initial implementation.
+text_block_setup
+        lda     end_cmd
+        cmpa    #8
+        blo     text_block_plain
+        lda     #1
+        bra     text_block_kind
+text_block_plain
+        clra
+text_block_kind
+        sta     ct_pair
+        clr     ct_half
+        ldd     mail+3
+        cmpa    ncols
+        bhs     text_block_bad
+        cmpb    nrows
+        bhs     text_block_bad
+        std     ct_first
+        ldd     mail+5
+        cmpa    ncols
+        bhs     text_block_bad
+        cmpb    nrows
+        bhs     text_block_bad
+        std     ct_last
+        cmpa    ct_first
+        bhs     text_block_x
+        ldb     ct_first
+        sta     ct_first
+        stb     ct_last
+text_block_x
+        lda     ct_last+1
+        cmpa    ct_first+1
+        bhs     text_block_y
+        ldb     ct_first+1
+        sta     ct_first+1
+        stb     ct_last+1
+text_block_y
+        ldd     ct_first
+        std     ct_pos
+        rts
+text_block_bad
+        leas    2,s
+        lbra    block_bad
+* Resolve ring position without changing console cursor.
+text_block_address
+        lda     ct_pos+1
+        ldb     ncols
+        mul
+        addb    ct_pos
+        adca    #0
+        lslb
+        rola
+        addd    start
+        anda    #$0f
+        ora     #$80
+        tfr     d,x
+        rts
+text_block_advance
+        lda     ct_pos
+        cmpa    ct_last
+        bhs     text_block_row
+        inc     ct_pos
+        rts
+text_block_row
+        lda     ct_first
+        sta     ct_pos
+        lda     ct_pos+1
+        cmpa    ct_last+1
+        bhs     text_block_end
+        inc     ct_pos+1
+        rts
+text_block_end
+        clr     blk_kind
+        rts
+cmd_text_get
+        lbsr    text_block_setup
+        lda     #3
+        sta     blk_kind
+text_get_chunk
+        ldy     #mail+4
+        clr     mail+3
+text_get_loop
+        tst     ct_pair
+        lbeq     text_get_ank
+        lda     ct_half
+        cmpa    #2
+        lbhs    text_get_jis_tail
+        tst     ct_half
+        lbne     text_get_ank
+        ldd     ct_pos
+        sta     kcol
+        stb     krow
+        lbsr    kanji_cell
+        anda    #3
+        cmpa    #1
+        lbne     text_get_ank
+        lda     ncols
+        cmpa    #40
+        beq     text_get_jis_read
+        lda     ct_pos
+        cmpa    ct_last
+        lbhs     text_get_ank
+text_get_jis_read
+        lbsr    kanji_code_read
+        std     ct_jis
+        lda     ct_kattr
+        ora     #$40
+        ldb     #2
+        stb     ct_half
+        lbra    text_get_store
+text_get_ank
+        lbsr    text_block_address
+        tst     ct_pair
+        lbeq     text_get_char
+        tst     ct_half
+        lbne     text_get_char
+        lda     1,x
+        bita    #$40
+        beq     text_get_ank_attr
+        tst     ,x
+        lbne    block_bad
+        clra
+text_get_ank_attr
+        inc     ct_half
+        lbra     text_get_store
+text_get_jis_tail
+        cmpa    #2
+        lbne     text_get_jis_attr2
+        lda     ct_jis
+        inc     ct_half
+        lbra    text_get_store
+text_get_jis_attr2
+        cmpa    #3
+        lbne     text_get_jis_low
+        lda     ct_kattr
+        inc     ct_half
+        lbra    text_get_store
+text_get_jis_low
+        lda     ncols
+        cmpa    #40
+        beq     text_get_jis_finish
+        lbsr    text_block_advance
+text_get_jis_finish
+        lda     ct_jis+1
+        lbra    text_get_advance
+text_get_char
+        lda     ,x
+        lbne     text_get_nonblank
+        lda     #$20
+text_get_nonblank
+text_get_advance
+        clr     ct_half
+        pshs    a
+        lbsr    text_block_advance
+        puls    a
+text_get_store
+        sta     ,y+
+        inc     mail+3
+        tst     blk_kind
+        lbeq    done
+        lda     mail+3
+        cmpa    #124
+        lblo     text_get_loop
+        lbra    text_more
+cmd_text_put
+        lbsr    text_block_setup
+        lda     #4
+        sta     blk_kind
+        lda     mail+7
+        anda    #$3f
+        sta     ct_attr
+        lda     mail+8
+        cmpa    #119
+        lbhi    block_bad
+        ldy     #mail+9
+        lbra     text_put_begin
+text_put_continue
+        lda     mail+3
+        cmpa    #124
+        lbhi    block_bad
+        ldy     #mail+4
+text_put_begin
+        sta     blk_count
+text_put_loop
+        tst     blk_count
+        lbeq     text_put_end
+        tst     blk_kind
+        lbeq    block_bad
+        lda     ,y+
+        tst     ct_pair
+        lbeq     text_put_char
+        ldb     ct_half
+        cmpb    #2
+        lbhs    text_put_jis_tail
+        tstb
+        lbne     text_put_char
+        bita    #$40
+        lbeq     text_put_ank_attr
+        ldb     ncols
+        cmpb    #40
+        beq     text_put_jis_header
+        ldb     ct_pos
+        cmpb    ct_last
+        lbhs    block_bad
+text_put_jis_header
+        anda    #$3f
+        sta     ct_kattr
+        lda     #2
+        sta     ct_half
+        lbra    text_put_next
+text_put_ank_attr
+        sta     ct_attr
+        inc     ct_half
+        lbra     text_put_next
+text_put_jis_tail
+        cmpb    #2
+        lbne     text_put_jis_attr2
+        sta     ct_jis
+        inc     ct_half
+        lbra    text_put_next
+text_put_jis_attr2
+        cmpb    #3
+        lbne     text_put_jis_low
+        inc     ct_half
+        lbra    text_put_next
+text_put_jis_low
+        sta     ct_jis+1
+        pshs    y
+        ldd     col
+        pshs    d
+        lda     attr
+        pshs    a
+        ldd     ct_pos
+        std     col
+        lda     ct_kattr
+        sta     attr
+        ldd     ct_jis
+        std     kanji_jis
+        lbsr    font_select_jis
+        lbcs     text_put_jis_bad
+        clr     kdrawmode
+        lbsr    draw_kanji
+        puls    a
+        sta     attr
+        puls    d
+        std     col
+        puls    y
+        lda     ncols
+        cmpa    #40
+        beq     text_put_jis_finish
+        lbsr    text_block_advance
+text_put_jis_finish
+        clr     ct_half
+        lbsr    text_block_advance
+        lbra    text_put_next
+text_put_jis_bad
+        puls    a
+        sta     attr
+        puls    d
+        std     col
+        puls    y
+        lbra    block_bad
+text_put_char
+        pshs    a,y
+* Retire console-owned Kanji before replacing the cell.
+        ldd     ct_pos
+        sta     kcol
+        stb     krow
+        ldd     kcount
+        lbeq     text_put_clean
+        ldd     col
+        pshs    d
+        ldd     ct_pos
+        std     col
+        lbsr    erase_at_cursor
+        puls    d
+        std     col
+text_put_clean
+        lbsr    text_block_address
+        puls    a,y
+        ldb     ct_attr
+        std     ,x
+        clr     ct_half
+        lbsr    text_block_advance
+text_put_next
+        dec     blk_count
+        lbra     text_put_loop
+text_put_end
+        tst     blk_kind
+        lbeq    done
+        lda     reqflags
+        bita    #$80
+        lbeq    block_bad
+text_more
+        lda     #$80
+        sta     mail+1
+        lbra    done
+
+* D026 stores the command-end mode byte. Nonzero requests event
+* 01h, with original command and result in FD21/22.
+cmd_end_mode
+        lda     mail+3
+        sta     end_mode
+        lbra    done
+
+* No emulated light pen: stock E3B1 idle result is zero,
+* with +4/+5 untouched. Do not consume a keyboard key as a pen event.
+cmd_lightpen
+        clr     mail+3
+        lbra    done
+
+cmd_string
+        lda     reqflags
+        anda    #$80
+        sta     strmore
+        ldb     mail+3
+        beq     string_done
+        cmpb    #124
+        bls     string_count_ok
+        ldb     #124
+string_count_ok
+        ldx     #mail+4
+string_loop
+        lda     ,x+
+        pshs    b,x
+        lbsr    output
+        puls    b,x
+        decb
+        bne     string_loop
+string_done
+        lbsr    update_cursor
+        lbra    done
+* 0Ah stock DE58: query console parameters. F-BASIC LOCATE at D621
+* calls E80C, which requests 0Ah and reads the returned column,row;
+* D69D skips emitting 12h if the returned position equals the target.
+* Do not modify the cursor, parser state or the reserved byte at +6.
+cmd_console_params
+        ldd     col
+        std     mail+3
+        lda     attr
+        sta     mail+5
+        ldd     ncols
+        std     mail+7
+        lda     region_top
+        ldb     region_end
+        subb    region_top
+        std     mail+9
+        lda     region_res
+        sta     mail+11
+        ldd     conflags
+        std     mail+12
+        lbra    done
+* Stock 0Bh copies exactly ten bytes to its horizontal tab bitmap.
+* The custom-tab enable flag is controlled separately by ESC 1/2/3.
+cmd_tabs
+        ldx     #mail+3
+        ldu     #tabmap
+        ldb     #10
+tabs_copy
+        lda     ,x+
+        sta     ,u+
+        decb
+        bne     tabs_copy
+        lbra    done
+* 29h normal character input: ordinary character in high byte,
+* low byte 1 if available; 8000h if no key. 2Dh returns raw flags/code.
+* Support the ordinary-character polling and wait modes used by CP/M.
+* 04h interactive line input, ANK subset. Stock D753 outputs initial
+* counted stream before saving cursor; DC00/DC17 return termination,
+* count and screen data. F-BASIC copies +4 bytes from +5 onward.
+* Keep an editable byte buffer; no code in RAM. Maximum one reply.
+cmd_line_input
+        lda     reqflags
+        bita    #$80
+        lbne    cooked_denied   * multi-block prompt not supported yet
+        lda     mail+3
+        cmpa    #124
+        lbhi    cooked_denied
+        tfr     a,b
+        ldx     #mail+4
+edit_prompt
+        tstb
+        beq     edit_begin
+        lda     ,x+
+        pshs    b,x
+        lbsr    output
+        puls    b,x
+        decb
+        bra     edit_prompt
+edit_begin
+        tst     keyalloc
+        lbne    cooked_denied
+        lda     conflags
+        bita    #$10
+        lbne    cooked_denied
+        ldd     col
+        std     editorg
+        clr     editlen
+        clr     editpos
+        lbsr    update_cursor
+edit_wait
+        lbsr    service_blocked_events
+        lbsr    cooked_dequeue
+        tsta
+        lbne     edit_wait
+        cmpb    #$0d
+        lbeq    edit_finish
+        cmpb    #$03
+        lbeq    edit_break
+        cmpb    #$08
+        lbeq     edit_backspace
+        cmpb    #$7f
+        lbeq     edit_backspace
+        cmpb    #$1d
+        lbeq     edit_left
+        cmpb    #$1c
+        lbeq     edit_right
+        cmpb    #$20
+        lblo     edit_wait
+* Limit the initial implementation to the current physical screen
+* row; avoid moving the field origin when hardware scrolls.
+        lda     editpos
+        adda    editorg
+        cmpa    lastcol
+        lbhs     edit_wait
+        ldx     #editbuf
+        lda     editpos
+        stb     a,x
+        inc     editpos
+        lda     editpos
+        cmpa    editlen
+        lbls     edit_redraw
+        sta     editlen
+        lbra     edit_redraw
+edit_left
+        tst     editpos
+        lbeq     edit_wait
+        dec     editpos
+        lbra     edit_cursor
+edit_right
+        lda     editpos
+        cmpa    editlen
+        lbhs     edit_wait
+        inc     editpos
+        lbra     edit_cursor
+edit_backspace
+        tst     editpos
+        lbeq     edit_wait
+        dec     editpos
+        dec     editlen
+        ldx     #editbuf
+        ldb     editpos
+        leax    b,x
+        lda     editlen
+        suba    editpos
+        beq     edit_backspace_blank
+edit_shift
+        ldb     1,x
+        stb     ,x+
+        deca
+        bne     edit_shift
+edit_backspace_blank
+        lda     editlen
+        adda    editorg
+        sta     col
+        lda     editorg+1
+        sta     row
+        lbsr    cell_address
+        clra
+        ldb     attr
+        std     ,x
+edit_redraw
+        ldd     editorg
+        std     col
+        ldx     #editbuf
+        ldb     editlen
+edit_redraw_loop
+        tstb
+        lbeq     edit_cursor
+        lda     ,x+
+        pshs    b,x
+        lbsr    printable
+        puls    b,x
+        decb
+        bra     edit_redraw_loop
+edit_cursor
+        lda     editorg
+        adda    editpos
+        sta     col
+        lda     editorg+1
+        sta     row
+        lbsr    update_cursor
+        lbra    edit_wait
+edit_break
+        lda     #1
+        bra     edit_reply
+edit_finish
+        clra
+edit_reply
+        sta     editstatus
+        sta     mail+3
+        lbsr    edit_encode
+        lbra    edit_reply_done
+* Shared 04h/05h reply encoder; origin and buffer supplied by caller.
+edit_encode
+* Stock DC6F initializes the reply with a three-byte position
+* sequence. The live F-BASIC trace at DD09 confirms that the
+* following screen text begins at mailbox +8, not +5.
+        lda     #$12
+        sta     mail+5
+        lda     editorg+1
+        sta     mail+6
+        lda     editorg
+        sta     mail+7
+        ldb     editlen
+        addb    #3
+        stb     mail+4
+        ldb     editlen
+        ldx     #editbuf
+        ldu     #mail+8
+edit_copy
+        tstb
+        beq     edit_encode_done
+        lda     ,x+
+        sta     ,u+
+        decb
+        bra     edit_copy
+edit_encode_done
+        rts
+edit_reply_done
+        lda     editorg+1
+        sta     row
+        clr     col
+        lbsr    linefeed
+        lbsr    update_cursor
+        lbra    done
+
+* 05h stock DC17 enters the same screen extraction path without
+* waiting for a key. Single physical ANK row subset: read the row
+* under the cursor, preserve its position, strip trailing blank cells.
+* The shared 04h encoder emits the coordinate prefix for nonempty rows.
+cmd_read_line
+        lda     editstatus
+        sta     mail+3
+        ldd     col
+        pshs    d
+        clr     col
+        ldd     col
+        std     editorg
+        clr     editlen
+        clr     editpos
+read_line_loop
+        lbsr    cell_address
+        lda     ,x
+        bne     read_line_nonzero
+        lda     #$20
+read_line_nonzero
+        ldx     #editbuf
+        ldb     col
+        sta     b,x
+        cmpa    #$20
+        beq     read_line_next
+        incb
+        stb     editlen
+read_line_next
+        inc     col
+        lda     col
+        cmpa    ncols
+        blo     read_line_loop
+        puls    d
+        std     col
+        tst     editlen
+        beq     read_line_empty
+        lbsr    edit_encode
+        lbra    done
+read_line_empty
+        clr     mail+4
+        lbra    done
+
+* E421/E46B: PF number 1..10, length 0..15, fixed slot.
+* Preserve the interrupt bit when replacing a definition.
+pf_slot
+        decb
+        cmpb    #9
+        bhi     pf_slot_bad
+        lda     #16
+        mul
+        ldx     #pf_table
+        leax    d,x
+        andcc   #$fe
+        rts
+pf_slot_bad
+        orcc    #1
+        rts
+cmd_pf_define
+        ldb     mail+3
+        bsr     pf_slot
+        lbcs    cooked_denied
+        lda     mail+4
+        cmpa    #15
+        lbhi    cooked_denied
+        pshs    cc
+        orcc    #$40
+        ldb     ,x
+        andb    #$80
+        pshs    b
+        ora     ,s+
+        sta     ,x+
+        ldy     #mail+5
+        ldb     #15
+        lda     mail+4
+pf_define_loop
+        tsta
+        beq     pf_define_zero
+        pshs    a
+        lda     ,y+
+        sta     ,x+
+        puls    a
+        deca
+        bra     pf_define_next
+pf_define_zero
+        clr     ,x+
+pf_define_next
+        decb
+        bne     pf_define_loop
+        clr     pf_left
+        puls    cc
+        lbra    done
+cmd_pf_read
+        ldb     mail+3
+        bsr     pf_slot
+        lbcs    cooked_denied
+* Stock E47E overwrites +3 with length, then returns the fixed
+* slot's data including zero padding.
+        lda     ,x+
+        anda    #$7f
+        sta     mail+3
+        ldy     #mail+4
+        ldb     #15
+pf_read_loop
+        lda     ,x+
+        sta     ,y+
+        decb
+        bne     pf_read_loop
+        lbra    done
+cmd_pf_irq
+        pshs    cc
+        orcc    #$40
+        ldd     mail+3
+        ldx     #pf_table
+        ldy     #10
+pf_irq_loop
+        lsra
+        rorb
+        bcc     pf_irq_clear
+        pshs    a
+        lda     ,x
+        ora     #$80
+        bra     pf_irq_store
+pf_irq_clear
+        pshs    a
+        lda     ,x
+        anda    #$7f
+pf_irq_store
+        sta     ,x
+        puls    a
+        leax    16,x
+        leay    -1,y
+        bne     pf_irq_loop
+        clr     pf_left
+        puls    cc
+        lbra    done
+
+* Consume one expanded character, or one ordinary FIFO entry.
+* Raw 2Dh continues to use dequeue_key without translating PF.
+cooked_dequeue
+        tst     pf_left
+        bne     pf_expand_next
+cooked_dequeue_raw
+        lbsr    dequeue_key
+        cmpa    #$80
+        beq     cooked_dequeue_done
+        tsta
+        beq     cooked_dequeue_done
+        cmpa    #1
+        bne     cooked_dequeue_raw
+        bitb    #$10
+        bne     cooked_dequeue_special
+        andb    #$0f
+        cmpb    #1
+        blo     cooked_dequeue_raw
+        cmpb    #10
+        bhi     cooked_dequeue_raw
+        lbsr    pf_slot
+        lda     ,x+
+        bita    #$80
+        bne     cooked_dequeue_raw
+        anda    #$7f
+        beq     cooked_dequeue_raw
+        sta     pf_left
+        stx     pf_ptr
+        bra     pf_expand_next
+cooked_dequeue_special
+        lbsr    cooked_special
+        bcs     cooked_dequeue_raw
+        rts
+pf_expand_next
+        ldx     pf_ptr
+        ldb     ,x+
+        stx     pf_ptr
+        dec     pf_left
+        clra
+cooked_dequeue_done
+        rts
+
+* Stock E310..E323: index = (raw >> 5)*10 + (raw & 0F).
+* Only the documented 10..19,30..39,50..59 groups are valid.
+* CE0D/CE15 select C880/C89E according to console flag 8.
+* Return raw-style D=00xx (carry clear), or carry set for invalid.
+* Preserve U: cooked status uses it as the character count.
+cooked_special
+        cmpb    #$59
+        bhi     cooked_special_bad
+        tfr     b,a
+        anda    #$0f
+        cmpa    #9
+        bhi     cooked_special_bad
+        pshs    a
+        lsrb
+        lsrb
+        lsrb
+        lsrb
+        lsrb
+        lda     #10
+        mul
+        addb    ,s+
+        ldx     #special_native
+        lda     conflags
+        bita    #1
+        beq     cooked_special_get
+        ldx     #special_alternate
+cooked_special_get
+        ldb     b,x
+        clra
+        andcc   #$fe
+        rts
+cooked_special_bad
+        orcc    #1
+        rts
+special_native
+        fcb     $12,$0c,$05,$11,$7f,$0b,$1e,$1f,$1d,$1c
+        fcb     $12,$15,$05,$11,$7f,$01,$19,$1a,$02,$06
+        fcb     $12,$16,$05,$11,$7f,$0b,$1e,$1f,$1d,$1c
+special_alternate
+        fcb     $12,$1a,$18,$11,$7f,$1e,$0b,$0a,$08,$0c
+        fcb     $12,$15,$18,$11,$7f,$1e,$0b,$0a,$08,$0c
+        fcb     $12,$16,$18,$11,$7f,$1e,$0b,$0a,$08,$0c
+
+cmd_cooked
+* Stock E228 calls E239 before examining any mode bits.
+        tst     keyalloc
+        lbne    cooked_denied
+        lda     conflags
+        bita    #$10
+        lbne    cooked_denied
+        lda     mail+3
+        bita    #$04
+        lbne    cooked_status
+        pshs    a
+        bita    #$02
+        beq     cooked_poll
+        orcc    #$40
+        lda     tail
+        sta     head
+        clr     pf_left
+        andcc   #$bf
+cooked_poll
+        lbsr    service_blocked_events
+        lbsr    cooked_dequeue
+        cmpa    #$80
+        bne     cooked_ready
+        lda     ,s
+        bita    #1
+        bne     cooked_poll
+        ldd     #$8000
+        bra     cooked_store
+cooked_ready
+* cooked_dequeue returns ordinary/translated/expanded characters as 00xx.
+        tsta
+        bne     cooked_poll
+        tfr     b,a
+        ldb     #1
+cooked_store
+        leas    1,s
+        std     mail+3
+        lbra    done
+* Stock E228: bit 2 selects status/peek; bit 0 selects count.
+* Bit 1 is ignored in this mode (not a request to flush).
+* Count/peek ordinary and translated special keys, plus PF expansions.
+cooked_status
+        pshs    a
+        orcc    #$40
+        lda     head
+        ldb     tail
+        pshs    b
+        clra
+        ldb     pf_left
+        tfr     d,u
+        tstb
+        lbeq     cooked_status_start
+        lda     1,s
+        bita    #1
+        lbne     cooked_status_start
+        ldx     pf_ptr
+        lda     ,x
+        ldb     #1
+        lbra     cooked_status_store
+cooked_status_start
+        lda     head
+cooked_status_loop
+        cmpa    ,s
+        lbeq     cooked_status_end
+        pshs    a
+        ldx     #fifo
+        lsla
+        leax    a,x
+        ldd     ,x
+        tsta
+        lbeq     cooked_status_char
+        cmpa    #1
+        lbne     cooked_status_next
+        bitb    #$10
+        lbne     cooked_status_special
+        andb    #$0f
+        cmpb    #1
+        lblo     cooked_status_next
+        cmpb    #10
+        lbhi     cooked_status_next
+        lbsr    pf_slot
+        lda     ,x+
+        bita    #$80
+        lbne     cooked_status_next
+        tsta
+        lbeq     cooked_status_next
+        ldb     2,s
+        bitb    #1
+        lbeq     cooked_status_pf_peek
+        leau    a,u
+        lbra     cooked_status_next
+cooked_status_pf_peek
+        ldb     ,x
+        lbra     cooked_status_char
+cooked_status_special
+        lbsr    cooked_special
+        lbcs     cooked_status_next
+cooked_status_char
+        lda     2,s
+        bita    #1
+        lbne     cooked_status_count
+        tfr     b,a
+        ldb     #1
+        leas    1,s
+        lbra     cooked_status_store
+cooked_status_count
+        leau    1,u
+cooked_status_next
+        puls    a
+        inca
+        anda    #$3f
+        lbra     cooked_status_loop
+cooked_status_end
+        lda     1,s
+        bita    #1
+        lbeq     cooked_status_empty
+        tfr     u,d
+        lbra     cooked_status_store
+cooked_status_empty
+        ldd     #$8000
+cooked_status_store
+        leas    2,s
+        andcc   #$bf
+        std     mail+3
+        lbra    done
+cooked_denied
+* Stock CB20 returns 46h without writing the argument/result bytes.
+        lda     #$46
+        sta     mail
+        lbra    done
+cmd_keyalloc
+        lda     mail+3
+        sta     keyalloc
+        lbra    done
+cmd_key
+        lbsr    dequeue_key
+        std     mail+3
+        lbra    done
+dequeue_key
+        orcc    #$40
+        lda     head
+        cmpa    tail
+        beq     no_key
+        ldx     #fifo
+        lsla
+        leax    a,x
+        ldd     ,x
+        pshs    d
+        inc     head
+        lda     head
+        anda    #$3f
+        sta     head
+        puls    d
+        bra     key_done
+no_key
+        ldd     #$8000
+key_done
+        andcc   #$bf
+        rts
+done
+        tst     end_mode
+        beq     done_ready
+* Like stock CA88, queue a completion before READY. If the preceding
+* completion is still pending, service ACKs rather than overwrite it.
+done_end_wait
+        tst     end_pending
+        beq     done_end_queue
+        lbsr    service_key_event
+        bra     done_end_wait
+done_end_queue
+        lda     end_cmd
+        ldb     mail
+        tst     mail+1
+        bpl     done_end_store
+        ldd     #$6400
+done_end_store
+        std     end_pending
+done_ready
+        clr     mail+2
+        lbra     ready
+
+* Parser state 0 normal, 1 ESC, 2 attribute, 3 X, 4 Y.
+* States 5 and 6 consume the two ESC . cursor shape arguments.
+* State 7 consumes the native 11h attribute argument.
+* States 8/9 consume ESC = row+20h,column+20h.
+output
+        ldb     state
+        lbeq    stream_byte
+        clr     state
+        cmpb    #1
+        lbeq    escape
+        cmpb    #2
+        lbeq    set_attr
+        cmpb    #3
+        lbeq    set_x
+        cmpb    #5
+        lbeq    shape_first
+        cmpb    #6
+        lbeq    shape_last
+        cmpb    #7
+        lbeq    native_attr
+        cmpb    #8
+        beq     esc_position_row
+        cmpb    #9
+        beq     esc_position_col
+        cmpa    nrows
+        lbhs     output_ret
+        ldb     tmpx
+        cmpb    ncols
+        lbhs     output_ret
+        sta     row
+        stb     col
+        rts
+esc_position_row
+        suba    #$20
+        sta     tmpx
+        lda     #9
+        sta     state
+        rts
+esc_position_col
+        suba    #$20
+        cmpa    ncols
+        bhs     output_ret
+        ldb     tmpx
+        cmpb    nrows
+        bhs     output_ret
+        sta     col
+        stb     row
+        rts
+set_x
+        sta     tmpx
+        lda     #4
+        sta     state
+        rts
+set_attr
+        anda    #$3f
+        sta     attr
+output_ret
+        rts
+* Stock D2C6: 11h calls E7FF just like ESC G, then marks the
+* current text cell's attribute bit 7 (stock field boundary).
+native_attr
+        lbsr    set_attr
+        lbsr    cell_address
+        lda     1,x
+        bita    #$40
+        bne     output_ret
+        ora     #$80
+        sta     1,x
+        rts
+native_attr_begin
+* The alternate stock control table maps 11h to a no-op.
+        lda     conflags
+        bita    #1
+        bne     output_ret
+        lda     #7
+        sta     state
+        rts
+escape
+        cmpa    #'G
+        bne     esc_t
+        lda     #2
+        sta     state
+        rts
+esc_t
+        cmpa    #'=
+        bne     esc_other
+        lda     #8
+        sta     state
+        rts
+esc_other
+        cmpa    #$2e
+        beq     shape_begin
+        cmpa    #'1
+        lbeq    tab_set
+        cmpa    #'2
+        lbeq    tab_clear
+        cmpa    #'3
+        lbeq    tab_default
+        cmpa    #'T
+        lbeq    erase_line
+        cmpa    #'Y
+        lbeq    erase_end
+        cmpa    #'*
+        lbeq    clear_all
+        rts
+shape_begin
+        lda     #5
+        sta     state
+        rts
+shape_first
+        anda    #$7f
+        sta     curshape
+        lda     #6
+        sta     state
+        rts
+shape_last
+        anda    #$1f
+        sta     curend
+* Stock CD3E: keep requested R10/R11 separately from effective
+* hardware values. Hiding a cursor forces R10=20h, not merely
+* setting bit 5 of the requested blinking mode.
+apply_cursor_shape
+        ldb     curshape
+        lda     conflags+1
+        bita    #1
+        bne     cursor_shape_visible
+        ldb     #$20
+cursor_shape_visible
+        lda     #10
+        std     crtc
+        lda     #11
+        ldb     curend
+        std     crtc
+        rts
+* Only normal stream bytes are candidates for Shift-JIS.
+* Native ESC and position argument states take precedence.
+stream_byte
+        tst     sjmode
+        lbeq    normal
+        ldb     sjlead
+        lbne    sj_trail
+sj_new
+        cmpa    #$81
+        lblo    normal
+        cmpa    #$9f
+        lbls    sj_save
+        cmpa    #$e0
+        lblo    normal
+        cmpa    #$ef
+        lbhi    normal
+sj_save
+        sta     sjlead
+        rts
+sj_trail
+        clr     sjlead
+        cmpa    #$40
+        lblo    sj_new
+        cmpa    #$fc
+        lbhi    sj_new
+        cmpa    #$7f
+        lbeq    sj_new
+* A=trail, B=lead. Convert to JIS row and column.
+        exg     a,b
+        cmpa    #$e0
+        blo     sj_low_lead
+        suba    #$c1
+        bra     sj_row
+sj_low_lead
+        suba    #$81
+sj_row
+        lsla
+        adda    #$21
+        cmpb    #$9f
+        blo     sj_odd_row
+        inca
+        subb    #$7e
+        lbra    sj_draw
+sj_odd_row
+        cmpb    #$7f
+        blo     sj_odd_low
+        decb
+sj_odd_low
+        subb    #$1f
+sj_draw
+        std     kcode
+* Validate before wrapping, then select the source after any scroll.
+        pshs    d
+        lbsr    ext_offset
+        puls    d
+        bcc     sj_valid
+        lbsr    jis_selector
+        lbcs    output_ret
+sj_valid
+* In 40-column mode one cell is already 16 pixels wide.
+        lda     ncols
+        cmpa    #40
+        beq     sj_fits
+        lda     col
+        cmpa    lastcol
+        blo     sj_fits
+        clr     col
+        lbsr    linefeed
+sj_fits
+        ldd     kcode
+        std     kanji_jis
+        lbsr    font_select_jis
+        lbcs    output_ret
+        clr     kdrawmode
+        lbsr    draw_kanji
+        lda     col
+        inca
+        ldb     ncols
+        cmpb    #40
+        beq     sj_check_advance
+        inca
+sj_check_advance
+        cmpa    ncols
+        lblo    sj_advance
+        clr     col
+        lbra    linefeed
+sj_advance
+        sta     col
+        rts
+
+normal
+        cmpa    #$20
+        lbhs     printable
+        ldb     conflags
+        bitb    #1
+        beq     normal_native
+        cmpa    #$0b
+        lbeq    up
+        cmpa    #$0c
+        beq     alternate_next
+        cmpa    #$1a
+        lbeq    clear_all
+        cmpa    #$1e
+        lbeq    home
+        cmpa    #$12
+        lbeq    output_ret
+        cmpa    #$1c
+        lbeq    output_ret
+        cmpa    #$1d
+        lbeq    output_ret
+        cmpa    #$1f
+        lbeq    output_ret
+        bra     normal_native
+alternate_next
+        inc     col
+        lda     col
+        cmpa    ncols
+        lblo    output_ret
+        clr     col
+        lbra    down
+normal_native
+        cmpa    #$08
+        lbeq     left
+        cmpa    #$09
+        lbeq     tab
+        cmpa    #$0a
+        lbeq    linefeed
+        cmpa    #$0b
+        lbeq     home
+        cmpa    #$0c
+        lbeq    clear_all
+        cmpa    #$0d
+        lbeq     carriage
+        cmpa    #$11
+        lbeq     native_attr_begin
+        cmpa    #$12
+        lbeq     position
+        cmpa    #$16
+        lbeq    clear_all
+        cmpa    #$1b
+        lbeq     begin_esc
+        cmpa    #$1c
+        lbeq     right
+        cmpa    #$1d
+        lbeq     left
+        cmpa    #$1e
+        lbeq     up
+        cmpa    #$1f
+        lbeq     down
+        rts
+printable
+        pshs    a
+        ldd     kcount
+        beq     print_clean
+* Japanese CP/M-86 writes command 34h, then two transparent
+* ANK cells to advance the cursor. Do not erase a directly drawn
+* glyph for its normal/reverse placeholder. Stream glyphs remain
+* owned by the stream console and are erased on ordinary overwrite.
+        lda     row
+        sta     krow
+        lda     col
+        sta     kcol
+        lbsr    kanji_cell
+        bita    #$80
+        beq     print_erase
+        lda     ,s
+        cmpa    #$20
+        beq     print_consume
+        cmpa    #$87
+        bne     print_erase
+print_consume
+        lda     1,x
+        anda    #$ef
+        sta     1,x
+        leas    1,s
+        bra     print_advance
+print_erase
+        lbsr    erase_at_cursor
+print_clean
+        lbsr    cell_address
+        puls    a
+        ldb     attr
+        std     ,x
+        bra     print_advance
+print_advance
+        inc     col
+        lda     col
+        cmpa    ncols
+        lblo     output_ret
+        clr     col
+        lbra    linefeed
+position
+        lda     #3
+        sta     state
+        rts
+begin_esc
+        lda     #1
+        sta     state
+        rts
+home
+        lda     region_top
+        sta     row
+carriage
+        clr     col
+        rts
+left
+        dec     col
+        bpl     move_ret
+        lda     lastcol
+        sta     col
+        rts
+right
+        inc     col
+        lda     col
+        cmpa    ncols
+        blo     move_ret
+        clr     col
+        rts
+up
+        dec     row
+        bpl     move_ret
+        lda     lastrow
+        sta     row
+        rts
+down
+        inc     row
+        lda     row
+        cmpa    nrows
+        blo     move_ret
+        clr     row
+move_ret
+        rts
+tab_set
+        tst     tabmode
+        bne     tab_set_bit
+        inc     tabmode
+        ldx     #tabmap
+        ldb     #10
+tab_clear_all
+        clr     ,x+
+        decb
+        bne     tab_clear_all
+tab_set_bit
+        lda     col
+        bsr     tab_bit
+        ora     ,x
+        sta     ,x
+        rts
+tab_clear
+        lda     col
+        bsr     tab_bit
+        coma
+        anda    ,x
+        sta     ,x
+        rts
+tab_default
+        clr     tabmode
+        rts
+* A=column, returns X=bitmap byte, A=MSB-first mask.
+tab_bit
+        tfr     a,b
+        lsrb
+        lsrb
+        lsrb
+        ldx     #tabmap
+        leax    b,x
+        anda    #7
+        pshs    x
+        ldx     #tab_masks
+        lda     a,x
+        puls    x,pc
+tab_masks
+        fcb     $80,$40,$20,$10,$08,$04,$02,$01
+tab
+        tst     tabmode
+        beq     tab_regular
+        lda     col
+tab_scan
+        inca
+        cmpa    ncols
+        bhs     tab_wrap
+        pshs    a
+        bsr     tab_bit
+        bita    ,x
+        puls    a
+        bne     tab_store
+        bra     tab_scan
+tab_wrap
+        clra
+        bra     tab_store
+tab_regular
+        lda     col
+        adda    #8
+        anda    #$f8
+        cmpa    ncols
+        blo     tab_store
+        clra
+tab_store
+        sta     col
+        rts
+
+* CRTC addresses are TWO text cells per unit, not one.
+* start is a byte offset into the 4 KiB text ring.
+cell_address
+        lda     row
+        ldb     ncols
+        mul
+        lslb
+        rola
+        addd    start
+        ifdef   NATIVE6309
+        clre
+        ldf     col
+        addr    w,d
+        addr    w,d
+        else
+        addb    col
+        adca    #0
+        addb    col
+        adca    #0
+        endc
+        anda    #$0f
+        ora     #$80
+        tfr     d,x
+        rts
+update_cursor
+        lbsr    cell_address
+        cmpx    oldcur
+        beq     cursor_unchanged
+        stx     oldcur
+        tfr     x,d
+        anda    #$0f
+        bitb    #2
+        beq     even_cursor
+        pshs    d
+        lda     shadow
+        ora     #$20
+        bra     cursor_bit
+even_cursor
+        pshs    d
+        lda     shadow
+        anda    #$df
+cursor_bit
+        sta     shadow
+        sta     ctl
+        puls    d
+        lsra
+        rorb
+        lsra
+        rorb
+        pshs    b
+* A is high address byte; write index then data.
+        tfr     a,b
+        lda     #14
+        std     crtc
+        puls    b
+        lda     #15
+        std     crtc
+cursor_unchanged
+        rts
+update_start
+        ldd     start
+        lsra
+        rorb
+        lsra
+        rorb
+        pshs    b
+        tfr     a,b
+        lda     #12
+        std     crtc
+        puls    b
+        lda     #13
+        std     crtc
+        rts
+linefeed
+        lda     row
+        cmpa    region_top
+        blo     linefeed_physical
+        inca
+        cmpa    region_end
+        beq     scroll
+        blo     linefeed_store
+        deca
+linefeed_physical
+        inca
+        cmpa    nrows
+        blo     linefeed_store
+        clra
+linefeed_store
+        sta     row
+        rts
+scroll
+        tst     region_top
+        bne     scroll_region
+        lda     region_end
+        cmpa    nrows
+        bne     scroll_region
+        lbsr    scroll_kanji
+        ldd     start
+        addd    rowbytes
+        anda    #$0f
+        std     start
+        pshs    a
+        lda     col
+        pshs    a
+        clr     col
+        lbsr    erase_line
+        puls    a
+        sta     col
+        puls    a
+        lbra    update_start
+
+* Partial-region scroll: preserve the text ring origin. Move
+* rows upwards in logical order, resolving each cell with wrap.
+* Existing tracked Kanji in the moved region are retired; their
+* raster copy is not implemented. Outside glyphs remain intact.
+scroll_region
+        pshs    d,x,y,u
+        ldd     ct_pos
+        pshs    d
+        ldd     copy_delta
+        pshs    d
+        lda     ct_pair
+        pshs    a
+        ldd     #$00ff
+        std     copy_delta
+        lda     #3
+        sta     ct_pair
+        lda     region_top
+        inca
+        sta     ct_pos+1
+scroll_region_row
+        lda     ct_pos+1
+        cmpa    region_end
+        bhs     scroll_region_blank
+        clr     ct_pos
+scroll_region_cell
+        lbsr    copy_console_one
+        lda     ct_pos
+        adda    copy_step
+        sta     ct_pos
+        cmpa    ncols
+        blo     scroll_region_cell
+        inc     ct_pos+1
+        bra     scroll_region_row
+scroll_region_blank
+        lda     col
+        pshs    a
+        clr     col
+        lbsr    erase_line
+        puls    a
+        sta     col
+        puls    a
+        sta     ct_pair
+        puls    d
+        std     copy_delta
+        puls    d
+        std     ct_pos
+        puls    d,x,y,u,pc
+
+clear_all
+        lbsr    clear_kanji
+        lda     region_top
+        sta     row
+        clr     col
+        ldd     #0
+        std     start
+        ldx     #$8000
+        ldy     #2048
+        lbsr    blank_cells
+        lbra    update_start
+erase_line
+        ldd     kcount
+        beq     erase_line_text
+        pshs    a,b
+        lda     row
+        sta     krow
+        lda     col
+        sta     kcol
+        ldb     ncols
+        subb    col
+        clra
+        lbsr    erase_range
+        puls    a,b
+erase_line_text
+        lbsr    cell_address
+        ldb     ncols
+        subb    col
+        clra
+        tfr     d,y
+        lbra    blank_cells
+erase_end
+        ldd     kcount
+        beq     erase_end_text
+        lda     row
+        sta     krow
+        lda     col
+        sta     kcol
+        lda     nrows
+        suba    row
+        ldb     ncols
+        mul
+        subb    col
+        sbca    #0
+        lbsr    erase_range
+erase_end_text
+        lbsr    cell_address
+        pshs    x
+        lda     nrows
+        suba    row
+        ldb     ncols
+        mul
+        subb    col
+        sbca    #0
+        tfr     d,y
+        puls    x
+blank_cells
+        clra
+        ldb     attr
+        ifdef   NATIVE6309
+* Pair identical character/attribute words in Q. Use 4-byte stores
+* only when both cells are inside the text ring; handle odd tail.
+        tfr     d,w
+blank_pair
+        cmpy    #2
+        blo     blank_single
+        cmpx    #$8ffe
+        bhs     blank_single
+        stq     ,x
+        leax    4,x
+        leay    -2,y
+        cmpx    #$9000
+        blo     blank_pair_next
+        ldx     #$8000
+blank_pair_next
+        cmpy    #0
+        bne     blank_pair
+        rts
+blank_single
+        std     ,x++
+        cmpx    #$9000
+        blo     blank_single_next
+        ldx     #$8000
+blank_single_next
+        leay    -1,y
+        bne     blank_pair
+        rts
+        else
+blank_loop
+        std     ,x++
+        cmpx    #$9000
+        blo     blank_next
+        ldx     #$8000
+blank_next
+        leay    -1,y
+        bne     blank_loop
+        rts
+        endc
+
+
+* 24h: graphics status. Stock D10B copies AFE6 verbatim into +3.
+* Japanese CP/M-86 loader tests bit 5 (Kanji ROM) and bit 6
+* (400-line mode) here. Do not infer these from the main FDA0 mask.
+* Remaining fields describe this firmware's fixed graphics configuration:
+* page 0, all three planes, 400-line mode, origin zero, full viewport.
+* +6 is left untouched by the stock routine.
+* 02h full console erase (stock CEEF, +3=0, +4 attribute).
+* Other erase modes select regions and are not yet implemented.
+* 01h geometry subset. Stock CC7E selects 40/80 columns and
+* 20/25 rows from +4/+5. Preserve existing attribute and flag state.
+* A=columns, B=rows. Clear old geometry before switching.
+cmd_console_init
+* CC7E: clear requested by +9. Preserve existing screen for a
+* region-only change; geometry changes retain the legacy clear.
+        lda     mail+4
+        cmpa    #40
+        beq     console_cols_ok
+        lda     #80
+console_cols_ok
+        ldb     mail+5
+        cmpb    #20
+        beq     console_rows_ok
+        ldb     #25
+console_rows_ok
+        pshs    d
+        cmpa    ncols
+        bne     console_geometry_change
+        cmpb    nrows
+        bne     console_geometry_change
+        tst     mail+9
+        beq     console_same_geometry
+console_geometry_change
+        lbsr    clear_all
+        puls    d
+        lbsr    geometry_store
+        ldb     ncols
+        lsrb
+        lda     #1
+        std     crtc
+        lda     #6
+        ldb     nrows
+        std     crtc
+* R9 remains 15; 20 rows display 320 active text rasters.
+* Exact stock 20-row vertical timing still needs comparison.
+        lbsr    clear_all
+        bra     console_region_set
+console_same_geometry
+        leas    2,s
+console_region_set
+        lda     mail+8
+        sta     region_res
+        ldb     nrows
+        tsta
+        beq     console_region_limit
+        decb
+console_region_limit
+        lda     mail+6
+        pshs    b
+        cmpa    ,s
+        blo     console_region_top
+        lda     ,s
+        deca
+console_region_top
+        sta     region_top
+        adda    mail+7
+        bcs     console_region_max
+        cmpa    region_top
+        bls     console_region_max
+        cmpa    ,s
+        bls     console_region_end
+console_region_max
+        lda     ,s
+console_region_end
+        leas    1,s
+        sta     region_end
+        lda     region_top
+        sta     row
+        clr     col
+        tst     mail+9
+        beq     console_region_cursor
+        lda     mail+3
+        lbsr    set_attr
+* Clear again with the requested attribute; clear_all homes to region.
+        lbsr    clear_all
+console_region_cursor
+        ldd     #$ffff
+        std     oldcur
+        lbsr    update_cursor
+        lbra    done
+geometry_store
+        sta     ncols
+        stb     nrows
+        stb     region_end
+        clr     region_top
+        clr     region_res
+        deca
+        decb
+        sta     lastcol
+        stb     lastrow
+        clra
+        ldb     ncols
+        lslb
+        std     rowbytes
+        rts
+
+* CEEF/CF81: mode 0 all, 1 console region, 2 above, 3 below.
+cmd_erase_console
+        lda     mail+4
+        bra     erase_console_common
+cmd_erase2
+        lda     mail+5
+erase_console_common
+        lbsr    set_attr
+        lda     mail+3
+        cmpa    #3
+        lbhi    cooked_denied
+        clr     region_lo
+        ldb     nrows
+        stb     region_hi
+        tsta
+        beq     erase_console_all
+        cmpa    #1
+        bne     erase_console_outer
+        ldd     region_top
+        std     region_lo
+        bra     erase_console_range
+erase_console_outer
+        cmpa    #2
+        bne     erase_console_below
+        lda     region_top
+        sta     region_hi
+        bra     erase_console_range
+erase_console_below
+        lda     region_end
+        sta     region_lo
+        bra     erase_console_range
+erase_console_all
+        lbsr    clear_all
+        bra     erase_console_cursor
+erase_console_range
+        lda     region_hi
+        suba    region_lo
+        lbeq    done
+        ldb     ncols
+        mul
+        pshs    d
+* Retire only glyphs within the selected rows, preserving ring origins.
+        clr     kcol
+        lda     region_lo
+        sta     krow
+        puls    d
+        pshs    d
+        lbsr    erase_range
+        ldd     col
+        pshs    d
+        clr     col
+        lda     region_lo
+        sta     row
+        lbsr    cell_address
+        ldy     2,s
+        lbsr    blank_cells
+        puls    d
+        std     col
+        leas    2,s
+        lda     mail+3
+        cmpa    #1
+        bne     erase_console_cursor
+        clr     col
+        lda     region_top
+        sta     row
+erase_console_cursor
+        lbsr    update_cursor
+        lda     end_cmd
+        cmpa    #$0d
+        lbne    done
+        lda     activegfx
+        anda    #7
+        lbeq    done
+* 80 graphics bytes per raster, 8/10 or 16/20 rasters per row.
+        ldd     #640
+        lda     nrows
+        cmpa    #20
+        bne     erase2_25
+        ldd     #800
+        bra     erase2_mode
+erase2_25
+        ldd     #640
+erase2_mode
+        pshs    d
+        lda     displaygfx
+        bita    #$40
+        beq     erase2_200
+        puls    d
+        lslb
+        rola
+        bra     erase2_size
+erase2_200
+        puls    d
+erase2_size
+        std     region_rbytes
+        lda     region_lo
+        bsr     region_graphics_offset
+        tfr     d,x
+        lda     region_hi
+        bsr     region_graphics_offset
+        pshs    x
+        subd    ,s++
+        tfr     d,y
+        lda     mail+4
+        lbsr    kanji_plane_control
+        lda     #$ff
+erase2_loop
+        sta     ,x+
+        leay    -1,y
+        bne     erase2_loop
+        lbra    done
+* A row number -> D byte offset, preserves X.
+region_graphics_offset
+        pshs    a
+        ldd     #0
+        tst     ,s
+        beq     region_graphics_done
+region_graphics_loop
+        addd    region_rbytes
+        dec     ,s
+        bne     region_graphics_loop
+region_graphics_done
+        leas    1,s
+        rts
+
+* DFDC: source rectangle +3..6, signed delta X/Y at +7/+8,
+* low two bits of +9 select character/attribute/both.
+* Initial ANK implementation rejects Kanji and out-of-range
+* destinations before making changes. Copy in memmove order.
+cmd_copy_console
+        lda     mail+9
+        anda    #3
+        lbeq    cooked_denied
+        sta     ct_pair
+        lbsr    text_block_setup
+* text_block_setup derives ct_pair from command number; restore mode.
+        lda     mail+9
+        anda    #3
+        sta     ct_pair
+        ldd     mail+7
+        std     copy_delta
+        lda     ct_first
+        adda    mail+7
+        cmpa    ncols
+        lbhs    cooked_denied
+        lda     ct_last
+        adda    mail+7
+        cmpa    ncols
+        lbhs    cooked_denied
+        lda     ct_first+1
+        adda    mail+8
+        cmpa    nrows
+        lbhs    cooked_denied
+        lda     ct_last+1
+        adda    mail+8
+        cmpa    nrows
+        lbhs    cooked_denied
+* No-op copies must not erase their own glyphs.
+        ldd     copy_delta
+        lbeq    done
+* Reject split glyphs before modifying the rectangle. Attribute-only
+* operations on existing glyphs remain unsupported.
+        ldd     kcount
+        lbeq     copy_console_begin
+        lda     ct_pair
+        cmpa    #3
+        lbne    cooked_denied
+        lda     ct_first+1
+        sta     krow
+copy_preflight_row
+        lda     ct_first
+        sta     kcol
+        lbsr    kanji_cell
+        anda    #3
+        cmpa    #2
+        lbeq    cooked_denied
+        lda     ncols
+        cmpa    #40
+        lbeq     copy_preflight_next
+        lda     ct_last
+        sta     kcol
+        lbsr    kanji_cell
+        anda    #3
+        cmpa    #1
+        lbeq    cooked_denied
+copy_preflight_next
+        lda     krow
+        cmpa    ct_last+1
+        lbeq     copy_console_begin
+        inc     krow
+        lbra     copy_preflight_row
+copy_console_begin
+* Choose descending columns/rows for positive displacement.
+        lda     ct_first+1
+        tst     copy_delta+1
+        lble     copy_console_y
+        lda     ct_last+1
+copy_console_y
+        sta     ct_pos+1
+copy_console_row
+        lda     ct_first
+        tst     copy_delta
+        lble     copy_console_x
+        lda     ct_last
+copy_console_x
+        sta     ct_pos
+copy_console_cell
+        lbsr    copy_console_one
+copy_console_next
+        lda     ct_pos
+        tst     copy_delta
+        lble     copy_console_forward
+        cmpa    ct_first
+        lbeq     copy_console_nextrow
+        dec     ct_pos
+        dec     copy_step
+        lbne     copy_console_next
+        lbra     copy_console_cell
+copy_console_forward
+        cmpa    ct_last
+        lbeq     copy_console_nextrow
+        inc     ct_pos
+        dec     copy_step
+        lbne     copy_console_next
+        lbra     copy_console_cell
+
+copy_console_nextrow
+        lda     ct_pos+1
+        tst     copy_delta+1
+        lble     copy_console_down
+        cmpa    ct_first+1
+        lbeq    done
+        dec     ct_pos+1
+        lbra    copy_console_row
+copy_console_down
+        cmpa    ct_last+1
+        lbeq    done
+        inc     ct_pos+1
+        lbra    copy_console_row
+
+* One logical source cell (or complete glyph) to translated destination.
+* A positive X traversal starts at the right half; normalize to lead.
+* Source code/attribute are read before destination is erased.
+copy_console_one
+        lda     #1
+        sta     copy_step
+        ldd     kcount
+        lbeq    copy_ank
+        ldd     ct_pos
+        sta     kcol
+        stb     krow
+        lbsr    kanji_cell
+        anda    #3
+        lbeq    copy_ank
+        cmpa    #2
+        lbne     copy_jis_lead
+        dec     kcol
+copy_jis_lead
+        lbsr    kanji_cell
+        anda    #$80
+        sta     copy_meta
+        lbsr    kanji_code_read
+        std     kanji_jis
+        ldd     col
+        pshs    d
+        lda     attr
+        pshs    a
+        lda     kcol
+        adda    copy_delta
+        ldb     krow
+        addb    copy_delta+1
+        std     col
+        lda     ct_kattr
+        sta     attr
+        ldd     kanji_jis
+        lbsr    font_select_jis
+        lbcs     copy_jis_restore
+        lda     copy_meta
+        sta     kdrawmode
+        lbsr    draw_kanji
+copy_jis_restore
+        puls    a
+        sta     attr
+        puls    d
+        std     col
+        lda     ncols
+        cmpa    #40
+        lbeq     copy_jis_done
+        inc     copy_step
+copy_jis_done
+        rts
+copy_ank
+        lbsr    text_block_address
+        ldd     ,x
+        std     copy_saved
+        ldd     ct_pos
+        pshs    d
+        adda    copy_delta
+        addb    copy_delta+1
+        std     ct_pos
+        sta     kcol
+        stb     krow
+        lda     ct_pair
+        bita    #1
+        lbeq     copy_ank_dest
+        lbsr    erase_one
+copy_ank_dest
+        lbsr    text_block_address
+        ldd     copy_saved
+        pshs    a
+        lda     ct_pair
+        bita    #2
+        lbeq     copy_ank_char
+        stb     1,x
+copy_ank_char
+        bita    #1
+        puls    a
+        lbeq     copy_ank_done
+        sta     ,x
+copy_ank_done
+        puls    d
+        std     ct_pos
+        rts
+
+* 21h stock D0AD: page bits 3..4 to AFE3, plane mask in bits 0..2.
+* Keep the software selection independently of transient glyph writes.
+* 15h line: color/mode at +3/+4, two big-endian (x,y) pairs
+* at +5..+12, shape at +13. 16h: same header, count at +5
+* then vertices. 17h: count at +3, records x,y,color,mode.
+* Independent Bresenham implementation; shared RAM drawing kernel.
+* ED91: rectangle +3..10, count +11 (<=8), old/new color
+* pairs +12 onward. Identity entries for colors not listed; last
+* duplicate wins. Read all selected bits before changing a pixel.
+cmd_change_color
+        lda     mail+11
+        lbeq    done
+        cmpa    #8
+        lbhi    gfx_bad
+        sta     blk_count
+        ldx     #change_table_buf
+        clra
+change_identity
+        sta     ,x+
+        inca
+        cmpa    #8
+        blo     change_identity
+        ldx     #mail+12
+        ldy     #change_table_buf
+change_table
+        ldd     ,x++
+        anda    #7
+        andb    #7
+        stb     a,y
+        dec     blk_count
+        bne     change_table
+        ldx     #mail+3
+        lbsr    gfx_read_start
+        lbsr    gfx_read_end
+        ldd     gx
+        cmpd    gxend
+        bls     change_x_ok
+        ldx     gxend
+        std     gxend
+        stx     gx
+change_x_ok
+        ldd     gy
+        cmpd    gyend
+        bls     change_y_ok
+        ldx     gyend
+        std     gyend
+        stx     gy
+change_y_ok
+        ldd     gx
+        std     gfirstx
+        clr     gmode
+change_row
+        ldd     gfirstx
+        std     gx
+change_pixel
+        lbsr    gfx_address
+        clrb
+        lda     activegfx
+        bita    #1
+        beq     change_plane1
+        lda     #$38
+        sta     $afe1
+        lda     ,x
+        bita    gmask
+        beq     change_plane1
+        orb     #1
+change_plane1
+        lda     activegfx
+        bita    #2
+        beq     change_plane2
+        lda     #$78
+        sta     $afe1
+        lda     ,x
+        bita    gmask
+        beq     change_plane2
+        orb     #2
+change_plane2
+        lda     activegfx
+        bita    #4
+        beq     change_replace
+        lda     #$b8
+        sta     $afe1
+        lda     ,x
+        bita    gmask
+        beq     change_replace
+        orb     #4
+change_replace
+        ldx     #change_table_buf
+        lda     b,x
+        pshs    b
+        cmpa    ,s+
+        beq     change_next
+        sta     gcolor
+        lbsr    gfx_pixel
+change_next
+        ldd     gx
+        cmpd    gxend
+        beq     change_next_row
+        addd    #1
+        std     gx
+        lbra    change_pixel
+change_next_row
+        ldd     gy
+        cmpd    gyend
+        lbeq    done
+        addd    #1
+        std     gy
+        lbra    change_row
+
+* E998: source page/planes +3, byte offset +4, width in bytes +6,
+* height in rasters +8, destination page/planes +10, byte offset +11.
+* Initial subset: in-range non-wrapping rectangles; copy common
+* planes through an 80-byte scratch row. Reverse row traversal for
+* overlapping same-page destinations above the source address.
+cmd_copy_graphics
+        ldd     mail+6
+        lbeq    done
+        cmpd    #80
+        lbhi    gfx_bad
+        stb     blk_width
+        ldd     mail+8
+        lbeq    done
+        std     blk_rows
+        lda     displaygfx
+        bita    #$40
+        beq     copy_gfx_200
+        ldd     #32000
+        bra     copy_gfx_limit
+copy_gfx_200
+        ldd     #16000
+copy_gfx_limit
+        std     gxend
+        ldd     mail+8
+        cmpd    #400
+        lbhi    gfx_bad
+        subd    #1
+        std     gy
+        ldd     #0
+        ldx     gy
+        beq     copy_gfx_span
+copy_gfx_span_loop
+        addd    #80
+        leax    -1,x
+        bne     copy_gfx_span_loop
+copy_gfx_span
+        std     gyend
+        addb    blk_width
+        adca    #0
+        std     gx
+        addd    mail+4
+        lbcs    gfx_bad
+        cmpd    gxend
+        lbhi    gfx_bad
+        ldd     gx
+        addd    mail+11
+        lbcs    gfx_bad
+        cmpd    gxend
+        lbhi    gfx_bad
+        lda     mail+3
+        anda    mail+10
+        anda    #7
+        lbeq    done
+        sta     blk_mask
+        lda     $afe1
+        sta     extsave
+        lda     $afe3
+        sta     extsave+1
+        ldd     $afe8
+        std     extsave+2
+        ldd     #0
+        std     $afe8
+        ldd     mail+4
+        std     blk_base
+        ldd     mail+11
+        std     blk_addr
+        ldd     #80
+        std     gsy
+        lda     mail+3
+        eora    mail+10
+        bita    #$18
+        bne     copy_gfx_begin
+        ldd     blk_addr
+        cmpd    blk_base
+        bls     copy_gfx_begin
+        addd    gyend
+        std     blk_addr
+        ldd     blk_base
+        addd    gyend
+        std     blk_base
+        ldd     #-80
+        std     gsy
+copy_gfx_begin
+        lda     #1
+        sta     blk_plane
+        lda     #$38
+        sta     blk_select
+copy_gfx_plane
+        lda     blk_mask
+        bita    blk_plane
+        beq     copy_gfx_next_plane
+        lda     mail+3
+        anda    #$18
+        sta     $afe3
+        lda     blk_select
+        sta     $afe1
+        ldx     blk_base
+        ldy     #copy_row_buf
+        ldb     blk_width
+copy_gfx_read
+        lda     ,x+
+        sta     ,y+
+        decb
+        bne     copy_gfx_read
+        lda     mail+10
+        anda    #$18
+        sta     $afe3
+        lda     blk_select
+        ora     blk_plane
+        sta     $afe1
+        ldx     blk_addr
+        ldy     #copy_row_buf
+        ldb     blk_width
+copy_gfx_write
+        lda     ,y+
+        sta     ,x+
+        decb
+        bne     copy_gfx_write
+copy_gfx_next_plane
+        lsl     blk_plane
+        lda     blk_select
+        adda    #$40
+        sta     blk_select
+        lda     blk_plane
+        cmpa    #8
+        blo     copy_gfx_plane
+        ldd     blk_rows
+        subd    #1
+        std     blk_rows
+        beq     copy_gfx_done
+        ldd     blk_base
+        addd    gsy
+        std     blk_base
+        ldd     blk_addr
+        addd    gsy
+        std     blk_addr
+        lbra    copy_gfx_begin
+copy_gfx_done
+        lbsr    ext_unmap
+        lbra    done
+
+* EE1D: low bytes of coordinate words +5..12 are text cells.
+* +3 attribute, +4 character, +13 low two bits shape (0 line,
+* 1 outline, 2 filled rectangle); bit2 writes the attribute and
+* bit3 requests removal of console-owned Kanji.
+cmd_character_line
+        lda     mail+6
+        cmpa    ncols
+        lbhs    cooked_denied
+        sta     ct_pos
+        sta     ct_first
+        lda     mail+8
+        cmpa    nrows
+        lbhs    cooked_denied
+        sta     ct_pos+1
+        sta     ct_first+1
+        lda     mail+10
+        cmpa    ncols
+        lbhs    cooked_denied
+        sta     ct_last
+        lda     mail+12
+        cmpa    nrows
+        lbhs    cooked_denied
+        sta     ct_last+1
+        lda     mail+13
+        anda    #3
+        sta     gkind
+        cmpa    #2
+        lbhi    cooked_denied
+        tsta
+        lbne     char_line_box
+* Bresenham in text-cell coordinates. Signed error fits 16 bits.
+        ldd     #1
+        std     gsx
+        std     gsy
+        lda     ct_last
+        suba    ct_first
+        lbpl     char_line_dx
+        nega
+        ldx     #-1
+        stx     gsx
+char_line_dx
+        tfr     a,b
+        clra
+        std     gdx
+        lda     ct_last+1
+        suba    ct_first+1
+        lbpl     char_line_dy
+        nega
+        ldx     #-1
+        stx     gsy
+char_line_dy
+        tfr     a,b
+        clra
+        std     gdy
+        ldd     gdx
+        subd    gdy
+        std     gerr
+char_line_loop
+        lbsr    char_line_cell
+        ldd     ct_pos
+        cmpd    ct_last
+        lbeq    done
+        ldd     gerr
+        lslb
+        rola
+        std     ge2
+        ldd     #0
+        subd    gdy
+        cmpd    ge2
+        lbgt     char_line_step_y
+        ldd     gerr
+        subd    gdy
+        std     gerr
+        lda     ct_pos
+        adda    gsx+1
+        sta     ct_pos
+char_line_step_y
+        ldd     ge2
+        cmpd    gdx
+        lbgt     char_line_loop
+        ldd     gerr
+        addd    gdx
+        std     gerr
+        lda     ct_pos+1
+        adda    gsy+1
+        sta     ct_pos+1
+        lbra     char_line_loop
+char_line_box
+        lda     ct_first
+        cmpa    ct_last
+        lbls     char_box_x
+        ldb     ct_last
+        stb     ct_first
+        sta     ct_last
+char_box_x
+        lda     ct_first+1
+        cmpa    ct_last+1
+        lbls     char_box_y
+        ldb     ct_last+1
+        stb     ct_first+1
+        sta     ct_last+1
+char_box_y
+        ldd     ct_first
+        std     ct_pos
+char_box_loop
+        lda     gkind
+        cmpa    #2
+        lbeq     char_box_draw
+        lda     ct_pos
+        cmpa    ct_first
+        lbeq     char_box_draw
+        cmpa    ct_last
+        lbeq     char_box_draw
+        lda     ct_pos+1
+        cmpa    ct_first+1
+        lbeq     char_box_draw
+        cmpa    ct_last+1
+        lbne     char_box_next
+char_box_draw
+        lbsr    char_line_cell
+char_box_next
+        lda     ct_pos
+        cmpa    ct_last
+        lbeq     char_box_nextrow
+        inc     ct_pos
+        lbra     char_box_loop
+char_box_nextrow
+        lda     ct_pos+1
+        cmpa    ct_last+1
+        lbeq    done
+        inc     ct_pos+1
+        lda     ct_first
+        sta     ct_pos
+        lbra     char_box_loop
+char_line_cell
+        ldd     ct_pos
+        sta     kcol
+        stb     krow
+        lbsr    erase_one
+char_line_store
+        lbsr    text_block_address
+        lda     mail+4
+        sta     ,x
+        lda     mail+13
+        bita    #4
+        lbeq     char_line_return
+        lda     1,x
+        anda    #$c0
+        ldb     mail+3
+        andb    #$3f
+        pshs    b
+        ora     ,s+
+        sta     1,x
+char_line_return
+        rts
+
+* B003 -> BD1F: color +3, coordinate count +4 (1..10),
+* initial X/Y +5/+7. Return +3=0 and BE coordinate pairs +4.
+* Initial compatible subset: arrow/shift-arrow movement, digits
+* select step 1..10, CR accepts; Ctrl-C cancels. XOR marker removed
+* before each movement or exit. Keep coordinates separate from
+* gfx_line/pixel scratch. 200-line clipping follows active mode.
+cmd_graphics_cursor
+        tst     keyalloc
+        lbne    cooked_denied
+        lda     conflags
+        bita    #$10
+        lbne    cooked_denied
+        lda     mail+4
+        lbeq     cursor_gfx_bad
+        cmpa    #10
+        lbhi     cursor_gfx_bad
+        sta     blk_count
+        lda     mail+3
+        anda    #7
+        sta     ct_attr
+        ldd     mail+5
+        std     gfirstx
+        ldd     mail+7
+        std     gfirsty
+        ldx     #gfirstx
+        lbsr    gfx_clamp
+        ldd     #1
+        std     copy_delta
+        ldx     #mail+4
+        stx     blk_ptr
+        lbsr    cursor_gfx_marker
+cursor_gfx_wait
+        lbsr    service_blocked_events
+        lbsr    cooked_dequeue
+        tsta
+        lbne     cursor_gfx_wait
+        cmpb    #$0d
+        lbeq     cursor_gfx_accept
+        cmpb    #3
+        lbeq     cursor_gfx_cancel
+        cmpb    #'0
+        lblo     cursor_gfx_direction
+        cmpb    #'9
+        lbhi     cursor_gfx_direction
+        subb    #'0
+        lbne     cursor_gfx_step
+        ldb     #10
+cursor_gfx_step
+        clra
+        std     copy_delta
+        lbra     cursor_gfx_wait
+cursor_gfx_direction
+        cmpb    #$1c
+        lbeq     cursor_gfx_right
+        cmpb    #$1d
+        lbeq     cursor_gfx_left
+        cmpb    #$1e
+        lbeq     cursor_gfx_up
+        cmpb    #$1f
+        lbeq     cursor_gfx_down
+        cmpb    #6
+        lbeq     cursor_gfx_right
+        cmpb    #2
+        lbeq     cursor_gfx_left
+        cmpb    #$19
+        lbeq     cursor_gfx_up
+        cmpb    #$1a
+        lbeq     cursor_gfx_down
+        lbra     cursor_gfx_wait
+cursor_gfx_right
+        lbsr    cursor_gfx_marker
+        ldd     gfirstx
+        addd    copy_delta
+        std     gfirstx
+        lbra     cursor_gfx_move
+cursor_gfx_left
+        lbsr    cursor_gfx_marker
+        ldd     gfirstx
+        subd    copy_delta
+        std     gfirstx
+        lbra     cursor_gfx_move
+cursor_gfx_up
+        lbsr    cursor_gfx_marker
+        ldd     gfirsty
+        subd    copy_delta
+        std     gfirsty
+        lbra     cursor_gfx_move
+cursor_gfx_down
+        lbsr    cursor_gfx_marker
+        ldd     gfirsty
+        addd    copy_delta
+        std     gfirsty
+cursor_gfx_move
+        ldx     #gfirstx
+        lbsr    gfx_clamp
+        lbsr    cursor_gfx_marker
+        lbra    cursor_gfx_wait
+cursor_gfx_accept
+        lbsr    cursor_gfx_marker
+        ldx     blk_ptr
+        ldd     gfirstx
+        std     ,x++
+        ldd     gfirsty
+        std     ,x++
+        stx     blk_ptr
+        dec     blk_count
+        lbeq     cursor_gfx_finish
+        lbsr    cursor_gfx_marker
+        lbra    cursor_gfx_wait
+cursor_gfx_cancel
+        lbsr    cursor_gfx_marker
+cursor_gfx_bad
+        lbra    cooked_denied
+cursor_gfx_finish
+        clr     mail+3
+        lbra    done
+* Draw XOR cross, center included exactly once. Pixel primitive
+* clips negative/out-of-screen coordinates; it does not alter them.
+cursor_gfx_marker
+        lda     ct_attr
+        sta     gcolor
+        lda     #4
+        sta     gmode
+        ldd     gfirsty
+        std     gy
+        ldd     gfirstx
+        subd    #8
+        std     gx
+        lda     #17
+        sta     gn
+cursor_gfx_h
+        lbsr    gfx_pixel
+        ldd     gx
+        addd    #1
+        std     gx
+        dec     gn
+        lbne     cursor_gfx_h
+        ldd     gfirstx
+        std     gx
+        ldd     gfirsty
+        subd    #4
+        std     gy
+        lda     #9
+        sta     gn
+cursor_gfx_v
+        ldd     gy
+        cmpd    gfirsty
+        lbeq     cursor_gfx_v_next
+        lbsr    gfx_pixel
+cursor_gfx_v_next
+        ldd     gy
+        addd    #1
+        std     gy
+        dec     gn
+        lbne     cursor_gfx_v
+        rts
+
+cmd_linegfx
+        clr     gline2
+        bra     line_cmd_common
+cmd_line2gfx
+        lda     #1
+        sta     gline2
+line_cmd_common
+        clr     gstyled
+        ldd     mail+3
+        cmpb    #5
+        lbhs    gfx_bad
+        lbsr    gfx_set_mode
+        ldx     #mail+5
+        lbsr    gfx_read_start
+        lbsr    gfx_read_end
+        lda     mail+13
+        sta     gkind
+        lbeq    gfx_single_line
+        cmpa    #2
+        bls     gfx_box_normalize
+* Stock EF12: shape 3 is patterned line; >=4 selects patterned
+* outline. F1ED rotates a one-hot mask from 8000h, testing +14/+15.
+        ldd     mail+14
+        std     gpattern
+        inc     gstyled
+        lda     gkind
+        cmpa    #3
+        lbeq    gfx_single_line
+        lda     #1
+        sta     gkind
+gfx_box_normalize
+* Normalize rectangle coordinates. Filled and outline variants
+* share the pixel operation and preserve inactive planes.
+        ldd     gx
+        cmpd    gxend
+        bls     gfx_box_y
+        ldd     gxend
+        ldx     gx
+        std     gx
+        stx     gxend
+gfx_box_y
+        ldd     gy
+        cmpd    gyend
+        bls     gfx_box_begin
+        ldd     gyend
+        ldx     gy
+        std     gy
+        stx     gyend
+gfx_box_begin
+        tst     gstyled
+        lbne    gfx_box_slow
+        lbsr    gfx_fast_box
+        lbra    done
+gfx_box_slow
+        ldd     gx
+        std     gfirstx
+        ldd     gy
+        std     gfirsty
+gfx_box_row
+        ldd     gfirstx
+        std     gx
+gfx_box_pixel
+        lda     gkind
+        cmpa    #2
+        beq     gfx_box_draw
+        ldd     gy
+        cmpd    gfirsty
+        beq     gfx_box_draw
+        cmpd    gyend
+        beq     gfx_box_draw
+        ldd     gx
+        cmpd    gfirstx
+        beq     gfx_box_draw
+* Interior row: jump directly to the right border.
+        ldd     gxend
+        std     gx
+gfx_box_draw
+        lbsr    gfx_line_pixel
+gfx_box_next
+        ldd     gx
+        cmpd    gxend
+        beq     gfx_box_nextrow
+        addd    #1
+        std     gx
+        bra     gfx_box_pixel
+gfx_box_nextrow
+        ldd     gy
+        cmpd    gyend
+        lbeq    done
+        addd    #1
+        std     gy
+        bra     gfx_box_row
+gfx_single_line
+        clr     gskip
+        lbsr    gfx_line
+        lbra    done
+cmd_connectgfx
+        clr     gline2
+        clr     gstyled
+        ldd     mail+3
+        cmpb    #5
+        lbhs    gfx_bad
+        lbsr    gfx_set_mode
+        lda     mail+5
+        cmpa    #2
+        lblo    gfx_bad
+        cmpa    #30
+        lbhi    gfx_bad
+        deca
+        sta     gn
+        clr     gskip
+        ldx     #mail+6
+        lbsr    gfx_read_start
+gfx_connect_loop
+        lbsr    gfx_read_end
+        pshs    x
+        lbsr    gfx_line
+        puls    x
+        inc     gskip
+        dec     gn
+        bne     gfx_connect_loop
+        lbra    done
+cmd_pointgfx
+        lda     mail+3
+        cmpa    #20
+        lbhi    gfx_bad
+        tsta
+        lbeq    done
+        sta     gn
+        ldx     #mail+4
+gfx_point_loop
+        lbsr    gfx_read_start
+        ldd     ,x++
+        cmpb    #5
+        lbhs    gfx_bad
+        lbsr    gfx_set_mode
+        pshs    x
+        lbsr    gfx_pixel
+        puls    x
+        dec     gn
+        bne     gfx_point_loop
+        lbra    done
+gfx_bad
+        lda     #$41
+        sta     mail
+        lbra    done
+gfx_set_mode
+        anda    #7
+        sta     gcolor
+        stb     gmode
+        rts
+gfx_read_start
+        ldd     ,x++
+        std     gx
+        ldd     ,x++
+        std     gy
+        rts
+gfx_read_end
+        ldd     ,x++
+        std     gxend
+        ldd     ,x++
+        std     gyend
+* Clamp endpoints to the visible rectangle for the initial subset.
+        pshs    x
+        ldx     #gx
+        bsr     gfx_clamp
+        ldx     #gxend
+        bsr     gfx_clamp
+        puls    x,pc
+gfx_clamp
+        ldd     ,x
+        bpl     gfx_clamp_x_positive
+        ldd     #0
+        std     ,x
+gfx_clamp_x_positive
+        cmpd    #639
+        bls     gfx_clamp_y
+        ldd     #639
+        std     ,x
+gfx_clamp_y
+        ldd     2,x
+        bpl     gfx_clamp_y_positive
+        ldd     #0
+        std     2,x
+gfx_clamp_y_positive
+        lda     displaygfx
+        bita    #$40
+        beq     gfx_clamp_low
+        ldd     #399
+        bra     gfx_clamp_test
+gfx_clamp_low
+        ldd     #199
+gfx_clamp_test
+        cmpd    2,x
+        bhs     gfx_clamp_done
+        std     2,x
+gfx_clamp_done
+        rts
+
+* Bresenham, signed 16-bit differences (max magnitude 639).
+gfx_line
+        tst     gstyled
+        lbeq    gfx_line_solid
+        tst     gskip
+        lbne    gfx_line_general
+        ldd     gy
+        cmpd    gyend
+        lbeq    styled_horizontal
+        ldd     gx
+        cmpd    gxend
+        lbeq    styled_vertical
+        lbra    gfx_line_general
+gfx_line_solid
+        ldd     gy
+        cmpd    gyend
+        lbeq    gfx_fast_horizontal
+        ldd     gx
+        cmpd    gxend
+        lbeq    gfx_fast_vertical
+gfx_line_general
+        ldd     #1
+        std     gsx
+        ldd     #80
+        std     lineydelta
+        ldd     gxend
+        subd    gx
+        lbpl     line_dx_pos
+        coma
+        comb
+        addd    #1
+        ldx     #-1
+        stx     gsx
+line_dx_pos
+        std     gdx
+        ldd     gyend
+        subd    gy
+        lbpl     line_dy_pos
+        coma
+        comb
+        addd    #1
+        ldx     #-80
+        stx     lineydelta
+line_dy_pos
+        std     gdy
+        ldd     gdx
+        subd    gdy
+        std     gerr
+* Terminate by major-axis count, not repeated coordinate comparisons.
+        ldd     gdx
+        cmpd    gdy
+        lbhs     line_count
+        ldd     gdy
+line_count
+        addd    #1
+        std     linecount
+        lbsr    gfx_address
+        stx     lineaddr
+        stx     linepending
+        lda     gmask
+        sta     linebit
+        clr     linebits
+        lbsr    line_prepare_ops
+        tst     gline2
+        lbne    line2_init
+        tst     gskip
+        lbne     line_advance
+line_plot
+        tst     gstyled
+        lbeq     line_collect
+        ldd     gpattern
+        ifdef   NATIVE6309
+        lsld
+        else
+        lslb
+        rola
+        endc
+        lbcc     line_gap
+        orb     #1
+        std     gpattern
+        lbra     line_collect
+line_gap
+        std     gpattern
+        lbra     line_advance
+line_collect
+* Accumulate all points belonging to a physical byte. Monotonic
+* X/Y motion means no point repeats within one segment.
+        lda     linebit
+        ora     linebits
+        sta     linebits
+line_advance
+        ldd     linecount
+        subd    #1
+        std     linecount
+        lbeq    line_finish
+* Keep exactly the original Bresenham tie rules.
+        ldd     gerr
+        ifdef   NATIVE6309
+        lsld
+        else
+        lslb
+        rola
+        endc
+        std     ge2
+        ifdef   NATIVE6309
+        ldd     gdy
+        negd
+        else
+        ldd     #0
+        subd    gdy
+        endc
+        cmpd    ge2
+        lbgt     line_step_y
+        ldd     gerr
+        subd    gdy
+        std     gerr
+        tst     gsx
+        lbmi     line_left
+        lsr     linebit
+        lbcc     line_step_y
+        lda     #$80
+        sta     linebit
+        ldx     lineaddr
+        leax    1,x
+        stx     lineaddr
+        lbra     line_step_y
+line_left
+        lsl     linebit
+        lbcc     line_step_y
+        inc     linebit
+        ldx     lineaddr
+        leax    -1,x
+        stx     lineaddr
+line_step_y
+        ldd     ge2
+        cmpd    gdx
+        lbgt     line_check_byte
+        ldd     gerr
+        addd    gdx
+        std     gerr
+        ldd     lineaddr
+        addd    lineydelta
+        std     lineaddr
+line_check_byte
+        ldx     lineaddr
+        cmpx    linepending
+        lbeq     line_plot
+        lbsr    line_flush
+        ldx     lineaddr
+        stx     linepending
+        lbra    line_plot
+line_finish
+        lbsr    line_flush
+        lbra    fast_line_return
+
+* 36h stock EE59 sets C7, forcing EFD7 rather than F16B.
+* Inclusive column/row lengths, with every intermediate Y step
+* drawn before advancing X. F-BASIC CIRCLE ...,F uses radial
+* segments of this kind (8C19..8C3A). Ordinary Bresenham leaves
+* holes between adjacent rays; preserve the stock coverage.
+line2_init
+        ldd     gdx
+        addd    #1
+        std     gdx
+        std     linecount
+        ldd     gdy
+        addd    #1
+        std     gdy
+        ldd     #0
+        std     gerr
+line2_column
+        lbsr    line2_collect
+        ldd     gerr
+        addd    gdy
+        std     gerr
+line2_y_test
+        subd    gdx
+        lblo     line2_next_x
+        std     gerr
+        lbeq     line2_equal
+        lbsr    line2_step_y
+        lbsr    line2_collect
+        ldd     gerr
+        lbra     line2_y_test
+line2_equal
+        ldd     linecount
+        cmpd    #1
+        lbeq    line_finish
+        lbsr    line2_step_y
+line2_next_x
+        ldd     linecount
+        subd    #1
+        std     linecount
+        lbeq    line_finish
+        tst     gsx
+        lbmi     line2_left
+        lsr     linebit
+        lbcc     line2_column
+        lda     #$80
+        sta     linebit
+        ldx     lineaddr
+        leax    1,x
+        stx     lineaddr
+        lbra     line2_column
+line2_left
+        lsl     linebit
+        lbcc     line2_column
+        inc     linebit
+        ldx     lineaddr
+        leax    -1,x
+        stx     lineaddr
+        lbra     line2_column
+line2_step_y
+        ldd     lineaddr
+        addd    lineydelta
+        std     lineaddr
+        rts
+line2_collect
+        ldx     lineaddr
+        cmpx    linepending
+        lbeq     line2_same
+        lbsr    line_flush
+        ldx     lineaddr
+        stx     linepending
+line2_same
+        lda     linebit
+        ora     linebits
+        sta     linebits
+        rts
+
+* Patterned horizontal line: normalize to ascending physical byte
+* addresses, but derive phase from the ORIGINAL start/direction.
+* Generate two alternating byte masks once; 16-bit pattern repeats
+* every two VRAM bytes. Apply endpoint masks only at the two edges.
+* No Bresenham or per-pixel loop over the actual line length.
+styled_horizontal
+        ldd     gpattern
+        lbeq    fast_line_return
+        ldd     gx
+        ldx     gxend
+        cmpd    gxend
+        lbls     styled_h_order
+        exg     d,x
+styled_h_order
+        std     fastleft
+        stx     fastright
+* Compute bit index for the physical byte containing fastleft.
+* X increases through the two mask bytes even for reverse lines.
+        ldd     gx
+        cmpd    gxend
+        lbhi     styled_h_reverse
+        ldd     fastleft
+        andb    #$f8
+        subd    gx
+        lbra    styled_h_phase
+styled_h_reverse
+        ldd     fastleft
+        andb    #$f8
+        pshs    d
+        ldd     gx
+        subd    ,s++
+styled_h_phase
+        andb    #15
+        stb     linebit
+        ldd     gpattern
+        tst     linebit
+        lbeq     styled_h_aligned
+styled_h_rotate
+        lslb
+        rola
+        adcb    #0
+        dec     linebit
+        lbne     styled_h_rotate
+styled_h_aligned
+        sta     linebits     * temporary high byte; low saved separately
+        stb     fastctl
+* For forward lines the high/low bytes directly describe the
+* two physical masks. Reverse lines use bit0 of the phase word
+* after rotating left once, then rotate right for each pixel.
+        ldd     gx
+        cmpd    gxend
+        lbhi     styled_h_reverse_masks
+        lda     linebits
+        sta     fastplane
+        lda     fastctl
+        sta     fastsel
+        lbra     styled_h_edges
+styled_h_reverse_masks
+        lda     linebits
+        ldb     fastctl
+        lslb
+        rola
+        adcb    #0
+        clr     fastplane
+        clr     fastsel
+        ldx     #16
+styled_h_reverse_loop
+        lsra
+        rorb
+        lbcc     styled_h_reverse_zero
+        ora     #$80
+        orcc    #1
+styled_h_reverse_zero
+        rol     fastsel
+        rol     fastplane
+        leax    -1,x
+        lbne     styled_h_reverse_loop
+styled_h_edges
+* Store masks away from line_prepare_ops scratch.
+        ldd     fastplane
+        std     gpattern
+        ldd     fastleft
+        andb    #7
+        ldx     #block_masks
+        lda     b,x
+        coma
+        sta     fastlm
+        ldd     fastright
+        andb    #7
+        incb
+        lda     b,x
+        sta     fastrm
+        ldd     fastright
+        lsra
+        rorb
+        lsra
+        rorb
+        lsra
+        rorb
+        pshs    d
+        ldd     fastleft
+        lsra
+        rorb
+        lsra
+        rorb
+        lsra
+        rorb
+        std     fastaddr
+        puls    d
+        subd    fastaddr
+        incb
+        stb     fastwidth
+        ldd     fastleft
+        std     gx
+        lbsr    gfx_address
+        stx     linepending
+* Prepare one row of masks once, including both partial edges.
+        ldx     #span_masks
+        ldd     gpattern
+        ldy     #span_masks
+        ldb     fastwidth
+        lsrb
+        beq     styled_h_mask_tail
+styled_h_mask_pairs
+        lda     gpattern
+        sta     ,x+
+        lda     gpattern+1
+        sta     ,x+
+        decb
+        bne     styled_h_mask_pairs
+styled_h_mask_tail
+        lda     fastwidth
+        bita    #1
+        beq     styled_h_mask_edges
+        lda     gpattern
+        sta     ,x+
+styled_h_mask_edges
+        lda     ,y
+        anda    fastlm
+        sta     ,y
+        lda     -1,x
+        anda    fastrm
+        sta     -1,x
+* Keep RAM-3 cache semantics, including tests/diagnostics of emitted
+* kernel; plane-major paths reuse the same operation decision table.
+        lbsr    line_prepare_ops
+        clr     fastop       * 0=horizontal, 1=vertical
+        lbsr    styled_planes
+        lbra    fast_line_return
+
+* Patterned vertical line: constant physical bit and +/-80 stride.
+* Rotate one 16-bit word per raster, no coordinate/error calculations.
+styled_vertical
+        ldd     gpattern
+        lbeq    fast_line_return
+        ldd     #80
+        std     lineydelta
+        ldd     gyend
+        subd    gy
+        lbpl     styled_v_count
+        coma
+        comb
+        addd    #1
+        ldx     #-80
+        stx     lineydelta
+styled_v_count
+        addd    #1
+        std     linecount
+        lbsr    gfx_address
+        stx     linepending
+        lda     gmask
+        sta     linebit
+        lbsr    line_prepare_ops
+        lda     #1
+        sta     fastop
+        lbsr    styled_planes
+        lbra    fast_line_return
+
+* Use the generated kernel as a compact plane/operation descriptor.
+* Each fragment begins LDA #control; STA AFE1; TFR B,A.
+* Byte 7 is ORA/COMA/EORA. Clear fragment is 12 bytes, others 11.
+* AFE1 is set ONCE per plane. ROM loops below select the operation
+* once, not per byte. No generated code modification here.
+styled_planes
+        ldu     #draw_ram
+styled_plane_next
+        lda     ,u
+        cmpa    #$39
+        lbeq    styled_planes_done
+        lda     1,u
+        sta     $afe1
+        lda     7,u
+        cmpa    #$43
+        lbne     styled_plane_short
+        leau    12,u
+        lbra     styled_plane_dispatch
+styled_plane_short
+        leau    11,u
+styled_plane_dispatch
+        pshs    u
+        tst     fastop
+        lbne    styled_plane_vertical
+        ldx     linepending
+        ldy     #span_masks
+        ldb     fastwidth
+        cmpa    #$43
+        lbeq    styled_h_clear
+        cmpa    #$a8
+        lbeq    styled_h_xor
+* 8-bit periodic masks are especially common (8888, AAAA).
+* For the full middle region use a constant operand instead of
+* reading the mask buffer. Edge handling remains in the buffer.
+        ldd     gpattern
+        cmpa    gpattern+1
+        lbeq    styled_h_set_repeat
+        ldb     fastwidth
+styled_h_set_loop
+        lda     ,x
+        ora     ,y+
+        sta     ,x+
+        decb
+        lbne     styled_h_set_loop
+        lbra    styled_plane_done
+styled_h_clear
+        ldd     gpattern
+        cmpa    gpattern+1
+        lbeq    styled_h_clear_repeat
+        ldb     fastwidth
+styled_h_clear_loop
+        lda     ,y+
+        coma
+        anda    ,x
+        sta     ,x+
+        decb
+        lbne     styled_h_clear_loop
+        lbra    styled_plane_done
+styled_h_xor
+        ldd     gpattern
+        cmpa    gpattern+1
+        lbeq    styled_h_xor_repeat
+        ldb     fastwidth
+styled_h_xor_loop
+        lda     ,x
+        eora    ,y+
+        sta     ,x+
+        decb
+        lbne     styled_h_xor_loop
+        lbra    styled_plane_done
+
+* Equal pattern bytes: exact edge masks, repeated middle operand.
+* Native uses D/W word logic; 6809 uses a constant B mask.
+styled_h_set_repeat
+        lda     ,y+
+        ora     ,x
+        sta     ,x+
+        lda     fastwidth
+        deca
+        lbeq    styled_plane_done
+        deca
+        sta     fastn
+        lbeq    styled_h_set_last
+        ldb     gpattern
+        ifdef   NATIVE6309
+        tfr     b,e
+        tfr     b,f
+styled_h_set_words
+        lda     fastn
+        cmpa    #2
+        lblo     styled_h_set_tail
+        ldd     ,x
+        orr    w,d
+        std     ,x++
+        leay    2,y
+        dec     fastn
+        dec     fastn
+        lbne     styled_h_set_words
+        lbra     styled_h_set_last
+styled_h_set_tail
+        tfr     e,b
+        endc
+styled_h_set_middle
+        tfr     b,a
+        ora     ,x
+        sta     ,x+
+        leay    1,y
+        dec     fastn
+        lbne     styled_h_set_middle
+styled_h_set_last
+        lda     ,y
+        ora     ,x
+        sta     ,x
+        lbra    styled_plane_done
+styled_h_clear_repeat
+        lda     ,y+
+        coma
+        anda     ,x
+        sta     ,x+
+        lda     fastwidth
+        deca
+        lbeq    styled_plane_done
+        deca
+        sta     fastn
+        lbeq    styled_h_clear_last
+        ldb     gpattern
+        comb
+        ifdef   NATIVE6309
+        tfr     b,e
+        tfr     b,f
+styled_h_clear_words
+        lda     fastn
+        cmpa    #2
+        lblo     styled_h_clear_tail
+        ldd     ,x
+        andr    w,d
+        std     ,x++
+        leay    2,y
+        dec     fastn
+        dec     fastn
+        lbne     styled_h_clear_words
+        lbra     styled_h_clear_last
+styled_h_clear_tail
+        tfr     e,b
+        endc
+styled_h_clear_middle
+        tfr     b,a
+        anda     ,x
+        sta     ,x+
+        leay    1,y
+        dec     fastn
+        lbne     styled_h_clear_middle
+styled_h_clear_last
+        lda     ,y
+        coma
+        anda     ,x
+        sta     ,x
+        lbra    styled_plane_done
+styled_h_xor_repeat
+        lda     ,y+
+        eora     ,x
+        sta     ,x+
+        lda     fastwidth
+        deca
+        lbeq    styled_plane_done
+        deca
+        sta     fastn
+        lbeq    styled_h_xor_last
+        ldb     gpattern
+        ifdef   NATIVE6309
+        tfr     b,e
+        tfr     b,f
+styled_h_xor_words
+        lda     fastn
+        cmpa    #2
+        lblo     styled_h_xor_tail
+        ldd     ,x
+        eorr    w,d
+        std     ,x++
+        leay    2,y
+        dec     fastn
+        dec     fastn
+        lbne     styled_h_xor_words
+        lbra     styled_h_xor_last
+styled_h_xor_tail
+        tfr     e,b
+        endc
+styled_h_xor_middle
+        tfr     b,a
+        eora     ,x
+        sta     ,x+
+        leay    1,y
+        dec     fastn
+        lbne     styled_h_xor_middle
+styled_h_xor_last
+        lda     ,y
+        eora     ,x
+        sta     ,x
+        lbra    styled_plane_done
+
+styled_plane_vertical
+        sta     fastctl
+        ldx     linepending
+        ldy     linecount
+        ldd     gpattern
+        std     fastaddr
+* Select a fixed operation once. Keep the original phase for each plane.
+        lda     fastctl
+        cmpa    #$43
+        lbeq     styled_v_clear_loop
+        cmpa    #$a8
+        lbeq    styled_v_xor_loop
+styled_v_set_loop
+        ldd     fastaddr
+        lslb
+        rola
+        lbcc     styled_v_set_gap
+        orb     #1
+        std     fastaddr
+        lda     linebit
+        ora     ,x
+        sta     ,x
+        lbra     styled_v_set_step
+styled_v_set_gap
+        std     fastaddr
+styled_v_set_step
+        leay    -1,y
+        lbeq     styled_plane_done
+        ldd     lineydelta
+        leax    d,x
+        lbra     styled_v_set_loop
+styled_v_clear_loop
+        ldd     fastaddr
+        lslb
+        rola
+        lbcc     styled_v_clear_gap
+        orb     #1
+        std     fastaddr
+        lda     linebit
+        coma
+        anda     ,x
+        sta     ,x
+        lbra     styled_v_clear_step
+styled_v_clear_gap
+        std     fastaddr
+styled_v_clear_step
+        leay    -1,y
+        lbeq     styled_plane_done
+        ldd     lineydelta
+        leax    d,x
+        lbra     styled_v_clear_loop
+styled_v_xor_loop
+        ldd     fastaddr
+        lslb
+        rola
+        lbcc     styled_v_xor_gap
+        orb     #1
+        std     fastaddr
+        lda     linebit
+        eora     ,x
+        sta     ,x
+        lbra     styled_v_xor_step
+styled_v_xor_gap
+        std     fastaddr
+styled_v_xor_step
+        leay    -1,y
+        lbeq     styled_plane_done
+        ldd     lineydelta
+        leax    d,x
+        lbra     styled_v_xor_loop
+styled_plane_done
+        puls    u
+        lbra    styled_plane_next
+styled_planes_done
+        rts
+
+* Compile the needed plane operations into ordinary 6809 code.
+* Cache by active mask, color and mode; AFE3/page and origin are
+* deliberately not embedded. Foreground only; interrupt handlers
+* neither execute nor modify draw_ram. X=VRAM byte, B=affected mask
+* on entry to kernel; A and CC scratch, X/B/Y/U preserved.
+line_prepare_ops
+        lda     activegfx
+        anda    #7
+        tst     line_cache_valid
+        beq     line_compile
+        cmpa    line_cache_mask
+        bne     line_compile
+        lda     gcolor
+        cmpa    line_cache_color
+        bne     line_compile
+        lda     gmode
+        cmpa    line_cache_mode
+        bne     line_compile
+        rts
+line_compile
+        pshs    y
+        clr     line_cache_valid
+        lda     activegfx
+        anda    #7
+        sta     line_cache_mask
+        lda     gcolor
+        sta     line_cache_color
+        lda     gmode
+        sta     line_cache_mode
+        ldu     #draw_ram
+        lda     #1
+        sta     fastplane
+        lda     #$38
+        sta     fastsel
+line_prepare_loop
+        lda     activegfx
+        bita    fastplane
+        lbeq    line_prepare_next
+        lda     gcolor
+        bita    fastplane
+        lbeq    line_prepare_zero
+        lda     gmode
+        cmpa    #3
+        lbeq    line_prepare_next
+        ldb     #0
+        cmpa    #4
+        lbne    line_prepare_store
+        ldb     #2
+        lbra    line_prepare_store
+line_prepare_zero
+        lda     gmode
+        cmpa    #2
+        lbeq    line_prepare_next
+        cmpa    #4
+        lbeq    line_prepare_next
+        ldb     #1
+line_prepare_store
+* Emit LDA #control / STA >AFE1 (five bytes). The three
+* operation bodies are assembled ROM templates, copied as-is:
+* no PC-relative operands, calls or CPU-specific instructions.
+        lda     fastsel
+        ora     fastplane
+        pshs    b
+        tfr     a,b
+        lda     #$86
+        std     ,u++
+        ldd     #$b7af
+        std     ,u++
+        lda     #$e1
+        sta     ,u+
+        puls    b
+        tstb
+        beq     line_compile_set
+        cmpb    #2
+        beq     line_compile_xor
+        ldy     #draw_clear_template
+        ldb     #draw_clear_end-draw_clear_template
+        bra     line_compile_copy
+line_compile_set
+        ldy     #draw_set_template
+        ldb     #draw_set_end-draw_set_template
+        bra     line_compile_copy
+line_compile_xor
+        ldy     #draw_xor_template
+        ldb     #draw_xor_end-draw_xor_template
+line_compile_copy
+        lda     ,y+
+        sta     ,u+
+        decb
+        bne     line_compile_copy
+line_prepare_next
+        lsl     fastplane
+        lda     fastsel
+        adda    #$40
+        sta     fastsel
+        cmpa    #$f8
+        lblo    line_prepare_loop
+        lda     #$39
+        sta     ,u
+        inc     line_cache_valid
+        puls    y,pc
+
+draw_set_template
+        tfr     b,a
+        ora     ,x
+        sta     ,x
+draw_set_end
+draw_clear_template
+        tfr     b,a
+        coma
+        anda    ,x
+        sta     ,x
+draw_clear_end
+draw_xor_template
+        tfr     b,a
+        eora    ,x
+        sta     ,x
+draw_xor_end
+
+* Dispatch once per nonempty physical byte, with no plane loop
+* or runtime operation selection. Zero gaps leave VRAM unchanged.
+line_flush
+        ldb     linebits
+        beq     line_flush_done
+        ldx     linepending
+        jsr     draw_ram
+        clr     linebits
+line_flush_done
+        rts
+
+* Solid axis-aligned paths. Endpoint clipping has already occurred.
+* CONNECT's shared first vertex is excluded even on reversed lines.
+* Always leave gx/gy at the original end, as the general line does.
+gfx_fast_horizontal
+        ldd     gx
+        ldx     gxend
+        tst     gskip
+        lbeq     fast_h_order
+        cmpd    gxend
+        lbeq     fast_line_return
+        lblo     fast_h_skip_up
+        subd    #1
+        lbra     fast_h_order
+fast_h_skip_up
+        addd    #1
+fast_h_order
+        cmpd    gxend
+        lbls     fast_h_store
+        exg     d,x
+fast_h_store
+        std     fastleft
+        stx     fastright
+        ldd     gy
+        std     fasttop
+        std     fastbottom
+        lbsr    fast_rectangle
+        lbra     fast_line_return
+gfx_fast_vertical
+        ldd     gy
+        ldx     gyend
+        tst     gskip
+        lbeq     fast_v_order
+        cmpd    gyend
+        lbeq     fast_line_return
+        lblo     fast_v_skip_up
+        subd    #1
+        lbra     fast_v_order
+fast_v_skip_up
+        addd    #1
+fast_v_order
+        cmpd    gyend
+        lbls     fast_v_store
+        exg     d,x
+fast_v_store
+        std     fasttop
+        stx     fastbottom
+        ldd     gx
+        std     fastleft
+        std     fastright
+        lbsr    fast_rectangle
+fast_line_return
+        ldd     gxend
+        std     gx
+        ldd     gyend
+        std     gy
+        rts
+
+* Solid rectangle. Outline uses disjoint spans, so XOR corners
+* are touched exactly once (including one-row/one-column boxes).
+gfx_fast_box
+        ldd     gx
+        std     fastleft
+        std     gfirstx
+        ldd     gxend
+        std     fastright
+        ldd     gy
+        std     fasttop
+        std     gfirsty
+        ldd     gyend
+        std     fastbottom
+        lda     gkind
+        cmpa    #2
+        lbeq    fast_rectangle
+        ldd     gx
+        cmpd    gxend
+        lbeq    fast_rectangle
+        ldd     gy
+        cmpd    gyend
+        lbeq    fast_rectangle
+        std     fastbottom
+        lbsr    fast_rectangle
+        ldd     gyend
+        std     fasttop
+        std     fastbottom
+        lbsr    fast_rectangle
+        ldd     gfirsty
+        addd    #1
+        std     fasttop
+        ldd     gyend
+        subd    #1
+        std     fastbottom
+        cmpd    fasttop
+        lblo     fast_box_done
+        ldd     gfirstx
+        std     fastleft
+        std     fastright
+        lbsr    fast_rectangle
+        ldd     gxend
+        std     fastleft
+        std     fastright
+        lbsr    fast_rectangle
+fast_box_done
+        rts
+
+* Rectangle engine: calculate physical byte range and edge masks
+* once. For replace (0/1) full bytes use hardware color/zero/hold
+* in one write. Partial bytes and OR/AND/XOR use one selected
+* plane at a time, preserving all bits outside the requested mask.
+fast_rectangle
+        lda     activegfx
+        anda    #7
+        lbeq    fast_rect_done
+        sta     fastplanes
+        ldd     fastleft
+        std     gx
+        andb    #7
+        ldx     #block_masks
+        lda     b,x
+        coma
+        sta     fastlm
+        ldd     fastright
+        andb    #7
+        incb
+        lda     b,x
+        sta     fastrm
+        ldd     fastright
+        lsra
+        rorb
+        lsra
+        rorb
+        lsra
+        rorb
+        pshs    d
+        ldd     fastleft
+        lsra
+        rorb
+        lsra
+        rorb
+        lsra
+        rorb
+        std     fastaddr
+        puls    d
+        subd    fastaddr
+        incb
+        stb     fastwidth
+        ldd     fasttop
+        std     gy
+        std     fastrow
+        lbsr    gfx_address
+        stx     fastaddr
+* Precompute full-byte replace control: preserve inactive planes.
+        lda     fastplanes
+        coma
+        anda    #7
+        lsla
+        lsla
+        lsla
+        sta     fastctl
+        lda     gcolor
+        anda    fastplanes
+        ora     fastctl
+        sta     fastctl
+fast_rect_row
+        ldx     fastaddr
+        lda     fastwidth
+        sta     fastn
+        cmpa    #1
+        lbne     fast_rect_left
+        lda     fastlm
+        anda    fastrm
+        lbsr    fast_byte
+        lbra     fast_rect_nextrow
+fast_rect_left
+        lda     fastlm
+        lbsr    fast_byte
+        leax    1,x
+        dec     fastn
+* Interior bytes: replace needs no VRAM read or plane loop.
+        lda     gmode
+        cmpa    #2
+        lbhs     fast_rect_middle
+        lda     fastctl
+        sta     $afe1
+        lda     #$ff
+        ifdef   NATIVE6309
+* The last byte has its own edge mask. Write only complete
+* four-byte groups strictly before it, then the 0..3 byte tail.
+        ldq     #$ffffffff
+fast_rect_q
+        ldb     fastn
+        cmpb    #5
+        blo     fast_rect_q_tail
+        ldb     #$ff
+        stq     ,x
+        leax    4,x
+        ldb     fastn
+        subb    #4
+        stb     fastn
+        bra     fast_rect_q
+fast_rect_q_tail
+        lda     #$ff
+        endc
+fast_rect_bulk
+        ldb     fastn
+        cmpb    #1
+        lbeq     fast_rect_last
+        sta     ,x+
+        dec     fastn
+        lbra     fast_rect_bulk
+fast_rect_middle
+        lda     fastn
+        cmpa    #1
+        lbeq     fast_rect_last
+        lda     #$ff
+        lbsr    fast_byte
+        leax    1,x
+        dec     fastn
+        lbra     fast_rect_middle
+fast_rect_last
+        lda     fastrm
+        lbsr    fast_byte
+fast_rect_nextrow
+        ldd     fastrow
+        cmpd    fastbottom
+        lbeq     fast_rect_done
+        addd    #1
+        std     fastrow
+        ldd     fastaddr
+        addd    #80
+        std     fastaddr
+        lbra    fast_rect_row
+fast_rect_done
+        rts
+
+* A=affected bits, X=physical address (preserved).
+fast_byte
+        sta     fastmask
+        cmpa    #$ff
+        lbne     fast_byte_planes
+        lda     gmode
+        cmpa    #2
+        lbhs     fast_byte_planes
+        lda     fastctl
+        sta     $afe1
+        lda     #$ff
+        sta     ,x
+        rts
+fast_byte_planes
+        lda     #1
+        sta     fastplane
+        lda     #$38
+        sta     fastsel
+fast_byte_loop
+        lda     fastplanes
+        bita    fastplane
+        lbeq     fast_byte_next
+        lda     gcolor
+        bita    fastplane
+        lbeq     fast_byte_zero
+        lda     gmode
+        cmpa    #3
+        lbeq     fast_byte_next
+        cmpa    #4
+        lbeq     fast_byte_xor
+        lda     #1
+        lbra     fast_byte_op
+fast_byte_zero
+        lda     gmode
+        cmpa    #2
+        lbeq     fast_byte_next
+        cmpa    #4
+        lbeq     fast_byte_next
+        clra
+        lbra     fast_byte_op
+fast_byte_xor
+        lda     #2
+fast_byte_op
+        sta     fastop
+        lda     fastsel
+        ora     fastplane
+        sta     $afe1
+        lda     fastop
+        lbeq     fast_byte_clear
+        cmpa    #2
+        lbeq     fast_byte_toggle
+        lda     ,x
+        ora     fastmask
+        lbra     fast_byte_write
+fast_byte_clear
+        lda     fastmask
+        coma
+        anda    ,x
+        lbra     fast_byte_write
+fast_byte_toggle
+        lda     ,x
+        eora    fastmask
+fast_byte_write
+        sta     ,x
+fast_byte_next
+        lsl     fastplane
+        lda     fastsel
+        adda    #$40
+        sta     fastsel
+        cmpa    #$f8
+        lblo     fast_byte_loop
+        rts
+
+* Pattern is MSB first and repeats every sixteen plotted points.
+* Rotate even on a transparent point; never apply zero bits to VRAM.
+gfx_line_pixel
+        tst     gstyled
+        lbeq    gfx_pixel
+        ldd     gpattern
+        lslb
+        rola
+        bcc     gfx_style_gap
+        orb     #1
+        std     gpattern
+        lbra    gfx_pixel
+gfx_style_gap
+        std     gpattern
+        rts
+
+* Pixel address = y*80 + x/8. AFE1 selects one read plane
+* and enables only its write bit, preserving the other two.
+* Keep AFE3 active page as configured by 21h.
+gfx_pixel
+        ldd     gx
+        cmpd    #639
+        lbhi    gfx_pixel_done
+        ldd     gy
+        cmpd    #399
+        lbhi    gfx_pixel_done
+        cmpd    #199
+        bls     gfx_pixel_addr
+        lda     displaygfx
+        bita    #$40
+        lbeq    gfx_pixel_done
+gfx_pixel_addr
+        lbsr    gfx_address
+        lda     #1
+        sta     gplane
+        clr     gselect
+        bra     gfx_plane_loop
+gfx_address
+        ldd     gx
+        andb    #7
+        ldx     #tab_masks
+        lda     b,x
+        sta     gmask
+        ifdef   NATIVE6309
+        ldd     gy
+        lsld
+        lsld
+        addd    gy
+        lsld
+        lsld
+        lsld
+        lsld
+        tfr     d,w
+        ldd     gx
+        lsrd
+        lsrd
+        lsrd
+        addr    w,d
+        else
+        ldd     gy
+        lslb
+        rola
+        lslb
+        rola
+        addd    gy
+        lslb
+        rola
+        lslb
+        rola
+        lslb
+        rola
+        lslb
+        rola
+        pshs    d
+        ldd     gx
+        lsra
+        rorb
+        lsra
+        rorb
+        lsra
+        rorb
+        addd    ,s++
+        endc
+        tfr     d,x
+        rts
+gfx_plane_loop
+        lda     activegfx
+        bita    gplane
+        beq     gfx_plane_next
+        lda     gselect
+        ora     #$38
+        ora     gplane
+        sta     $afe1
+        lda     gcolor
+        bita    gplane
+        beq     gfx_color_zero
+        lda     gmode
+        cmpa    #3
+        beq     gfx_plane_next
+        cmpa    #4
+        beq     gfx_toggle
+        lda     ,x
+        ora     gmask
+        bra     gfx_write
+gfx_color_zero
+        lda     gmode
+        cmpa    #2
+        beq     gfx_plane_next
+        cmpa    #4
+        beq     gfx_plane_next
+        lda     gmask
+        coma
+        anda    ,x
+        bra     gfx_write
+gfx_toggle
+        lda     ,x
+        eora    gmask
+gfx_write
+        sta     ,x
+gfx_plane_next
+        lsl     gplane
+        lda     gselect
+        adda    #$40
+        sta     gselect
+        cmpa    #$c0
+        bne     gfx_plane_loop
+gfx_pixel_done
+        rts
+
+* 18h boundary fill. F9BA: x/y +3/+5, fill +7, count +8,
+* boundary colors +9..+16. Bit 7 selects tile: fixed +17
+* height 1..36, +18 onward three plane bytes per raster.
+* Solid adds fill color to boundaries; tile uses only explicit
+* boundaries and detects completed spans by exact pattern match.
+cmd_paintgfx
+        clr     painttile_len
+        clr     paintmask
+        clr     gmode
+        ldx     #tab_masks
+        lda     mail+7
+        bmi     paint_tile_setup
+        cmpa    #7
+        lbhi    gfx_bad
+        anda    activegfx
+        anda    #7
+        sta     gcolor
+        lda     a,x
+        sta     paintmask
+        bra     paint_args
+paint_tile_setup
+        lda     mail+17
+        lbeq    gfx_bad
+        cmpa    #36
+        lbhi    gfx_bad
+        sta     painttile_len
+paint_args
+        ldb     activegfx
+        bitb    #7
+        lbeq    done
+        ldb     mail+8
+        cmpb    #8
+        lbhi    gfx_bad
+        ldu     #mail+9
+paint_boundary
+        tstb
+        beq     paint_setup
+        lda     ,u+
+        cmpa    #7
+        lbhi    gfx_bad
+        anda    activegfx
+        anda    #7
+        lda     a,x
+        ora     paintmask
+        sta     paintmask
+        decb
+        bra     paint_boundary
+paint_setup
+* Precompute desired plane bytes for each boundary color.
+* Match = NOT ((p0 XOR m0) OR (p1 XOR m1) OR (p2 XOR m2)).
+        ldu     #paintpred
+        clr     paintindex
+paint_pred_next
+        ldx     #tab_masks
+        lda     paintindex
+        lda     a,x
+        bita    paintmask
+        lbeq     paint_pred_skip
+        ldb     paintindex
+        clra
+        lsrb
+        lbcc     paint_pred_p0
+        coma
+paint_pred_p0
+        sta     ,u+
+        clra
+        lsrb
+        lbcc     paint_pred_p1
+        coma
+paint_pred_p1
+        sta     ,u+
+        clra
+        lsrb
+        lbcc     paint_pred_p2
+        coma
+paint_pred_p2
+        sta     ,u+
+paint_pred_skip
+        inc     paintindex
+        lda     paintindex
+        cmpa    #8
+        lblo     paint_pred_next
+        stu     paintpredend
+        ldd     #$ffff
+        std     paintrowkey
+        ldd     #199
+        lda     displaygfx
+        bita    #$40
+        lbeq     paint_low
+        ldd     #399
+        lbra     paint_height
+paint_low
+        ldd     #199
+paint_height
+        std     paintheight
+        ldd     #$ffff
+        std     paintcache
+        ldd     mail+3
+        std     gx
+        ldd     mail+5
+        std     gy
+        ldx     #paintstack
+        stx     paintsp
+        lbsr    paint_open
+        lbcs    done
+        lbsr    paint_push
+paint_pop
+        ldu     paintsp
+        cmpu    #paintstack
+        lbeq    done
+        leau    -4,u
+        stu     paintsp
+        ldd     ,u
+        std     gx
+        ldd     2,u
+        std     gy
+        std     painty
+        lbsr    paint_open
+        lbcs    paint_pop
+* Find the left edge of the horizontal run.
+paint_findleft
+        ldd     gx
+        std     paintleft
+        beq     paint_fill
+        subd    #1
+        std     gx
+        lbsr    paint_open
+        lbcs    paint_fill
+* At the rightmost bit of a completely open byte, skip seven pixels.
+        ldd     gx
+        andb    #7
+        cmpb    #7
+        lbne    paint_findleft
+        ldd     gx
+        tst     paintbits
+        bne     paint_findleft
+        subd    #7
+        std     gx
+        lbra    paint_findleft
+paint_fill
+        ldd     paintleft
+        std     gx
+paint_findright
+        ldd     gx
+        std     paintright
+* At the leftmost bit of a completely open byte, skip seven pixels.
+        bitb    #7
+        bne     paint_right_step
+* The cache already describes the current pixel (from the
+* preceding left/right probe); first iteration may have a
+* different cached byte, so refresh only if necessary.
+        lbsr    paint_open
+        tst     paintbits
+        bne     paint_right_step
+        ldd     gx
+        addd    #7
+        std     gx
+        std     paintright
+paint_right_step
+        ldd     gx
+        cmpd    #639
+        beq     paint_span
+        addd    #1
+        std     gx
+        lbsr    paint_open
+        lbcc    paint_findright
+* Write only the known open span. Whole bytes need no read/modify/write.
+paint_span
+        ldd     #$ffff
+        std     paintcache
+        tst     painttile_len
+        lbne    paint_tile_span
+* Reuse the byte-span engine, including its single AFE1 setup
+* for the continuous full-byte interior. No per-byte address
+* multiplication, no per-pixel edge writes.
+        ldd     paintleft
+        std     fastleft
+        ldd     paintright
+        std     fastright
+        ldd     painty
+        std     fasttop
+        std     fastbottom
+        lbsr    fast_rectangle
+
+paint_neighbors
+        clr     paintside
+paint_side
+        ldd     painty
+        tst     paintside
+        bne     paint_below
+        subd    #1
+        bra     paint_checkrow
+paint_below
+        addd    #1
+paint_checkrow
+        std     gy
+        cmpd    paintheight
+        bhi     paint_side_done
+        ldd     paintleft
+        std     paintscan
+        clr     paintrun
+paint_scan
+        ldd     paintscan
+        std     gx
+        lbsr    paint_open
+        bcs     paint_closed
+        tst     paintrun
+        bne     paint_scan_open
+        lbsr    paint_push
+        lbcs    paint_overflow
+        inc     paintrun
+paint_scan_open
+        tst     paintbits
+        lbne    paint_scan_next
+        bra     paint_scan_skip
+paint_closed
+        clr     paintrun
+        lda     paintbits
+        cmpa    #$ff
+        bne     paint_scan_next
+paint_scan_skip
+* All eight bits have identical open/closed state; skip remainder
+* of this byte but never beyond the parent's right edge.
+        ldd     paintscan
+        orb     #7
+        cmpd    paintright
+        bls     paint_scan_store
+        ldd     paintright
+paint_scan_store
+        std     paintscan
+paint_scan_next
+        ldd     paintscan
+        cmpd    paintright
+        beq     paint_side_done
+        addd    #1
+        std     paintscan
+        bra     paint_scan
+paint_side_done
+        inc     paintside
+        lda     paintside
+        cmpa    #2
+        lblo    paint_side
+        lbra    paint_pop
+paint_overflow
+        lbra    gfx_bad
+* Bounded LIFO of seeds, in the shared foreground workspace.
+* C=1 on exhaustion; never overwrite the CPU stack.
+paint_push
+        ldu     paintsp
+        cmpu    #paintlimit
+        bhs     paint_push_full
+        ldd     gx
+        std     ,u++
+        ldd     gy
+        std     ,u++
+        stu     paintsp
+        andcc   #$fe
+        rts
+paint_push_full
+        orcc    #1
+        rts
+* C=0 for fillable pixel. Read all active planes (inactive planes
+* are ignored). No write to VRAM during the test.
+paint_open
+        ldd     gx
+        cmpd    #639
+        lbhi    paint_blocked
+        ldd     gy
+        cmpd    paintheight
+        lbhi     paint_blocked
+* Cache the eight boundary decisions for an aligned byte. X/Y
+* identify a byte in the active page (constant throughout PAINT).
+        ldd     gx
+        andb    #$f8
+        cmpd    paintcache
+        bne     paint_loadbyte
+        ldd     gy
+        cmpd    paintcachey
+        lbeq    paint_cached
+paint_loadbyte
+        ldd     gx
+        andb    #$f8
+        std     paintcache
+        ldd     gy
+        std     paintcachey
+        cmpd    paintrowkey
+        beq     paint_row_cached
+        std     paintrowkey
+* Compute Y*80 once per scanned row, not per byte.
+        ifdef   NATIVE6309
+        lsld
+        lsld
+        addd    gy
+        lsld
+        lsld
+        lsld
+        lsld
+        else
+        lslb
+        rola
+        lslb
+        rola
+        addd    gy
+        lslb
+        rola
+        lslb
+        rola
+        lslb
+        rola
+        lslb
+        rola
+        endc
+        std     paintrowbase
+paint_row_cached
+        ldd     paintcache
+        ifdef   NATIVE6309
+        lsrd
+        lsrd
+        lsrd
+        else
+        lsra
+        rorb
+        lsra
+        rorb
+        lsra
+        rorb
+        endc
+        addd    paintrowbase
+        tfr     d,x
+        clr     paintp0
+        clr     paintp1
+        clr     paintp2
+        lda     activegfx
+        bita    #1
+        beq     paint_load1
+        lda     #$38
+        sta     $afe1
+        lda     ,x
+        sta     paintp0
+paint_load1
+        lda     activegfx
+        bita    #2
+        beq     paint_load2
+        lda     #$78
+        sta     $afe1
+        lda     ,x
+        sta     paintp1
+paint_load2
+        lda     activegfx
+        bita    #4
+        beq     paint_build
+        lda     #$b8
+        sta     $afe1
+        lda     ,x
+        sta     paintp2
+paint_build
+* Fast path for homogeneous bytes (the usual case in solid fills).
+        lda     paintp0
+        beq     paint_uniform1
+        cmpa    #$ff
+        bne     paint_mixed
+paint_uniform1
+        lda     paintp1
+        beq     paint_uniform2
+        cmpa    #$ff
+        bne     paint_mixed
+paint_uniform2
+        lda     paintp2
+        beq     paint_uniform
+        cmpa    #$ff
+        bne     paint_mixed
+paint_uniform
+        clra
+        tst     paintp0
+        beq     paint_uni1
+        ora     #1
+paint_uni1
+        tst     paintp1
+        beq     paint_uni2
+        ora     #2
+paint_uni2
+        tst     paintp2
+        beq     paint_uni_test
+        ora     #4
+paint_uni_test
+        ldx     #tab_masks
+        lda     a,x
+        bita    paintmask
+        beq     paint_uni_open
+        lda     #$ff
+        bra     paint_savebits
+paint_uni_open
+        clra
+paint_savebits
+        sta     paintbits
+        lbra    paint_cached
+* Mixed byte: compute exact color equality bitmaps. OR together
+* matches for each selected boundary color (including fill color).
+paint_mixed
+        clr     paintbits
+        ldx     #paintpred
+paint_pred_match
+        cmpx    paintpredend
+        beq     paint_cached
+        lda     paintp0
+        eora    ,x+
+        sta     paintmatch
+        lda     paintp1
+        eora    ,x+
+        ora     paintmatch
+        sta     paintmatch
+        lda     paintp2
+        eora    ,x+
+        ora     paintmatch
+        coma
+        ora     paintbits
+        sta     paintbits
+        cmpa    #$ff
+        bne     paint_pred_match
+
+paint_cached
+        ldb     gx+1
+        andb    #7
+        ldx     #tab_masks
+        lda     b,x
+        bita    paintbits
+        lbne     paint_blocked
+        andcc   #$fe
+        rts
+paint_blocked
+        orcc    #1
+        rts
+
+* Stock FE13 compares the complete span against the tile and
+* FEAC writes only a nonmatching span. Compare and replace each
+* masked plane byte together, then scan neighbors only if changed.
+* In particular, do NOT treat the individual tile colors as
+* boundaries: a tile may include the original background color.
+* FF05 uses absolute Y modulo height; X phase is the VRAM byte.
+paint_tile_span
+        ldd     gy
+paint_tile_mod
+        tsta
+        lbne     paint_tile_sub
+        cmpb    painttile_len
+        lblo     paint_tile_row
+paint_tile_sub
+        subb    painttile_len
+        sbca    #0
+        lbra     paint_tile_mod
+paint_tile_row
+        lda     #3
+        mul
+        addd    #mail+18
+        std     painttile_ptr
+        clr     painttile_changed
+* Calculate inclusive byte addresses and partial masks once.
+        ldd     paintleft
+        std     gx
+        lbsr    gfx_address
+        stx     painttilebase
+        ldd     paintright
+        std     gx
+        lbsr    gfx_address
+        stx     painttileend
+        ldx     #block_masks
+        ldb     paintleft+1
+        andb    #7
+        lda     b,x
+        coma
+        sta     fastlm
+        ldb     paintright+1
+        andb    #7
+        incb
+        lda     b,x
+        sta     fastrm
+* Plane-major traversal: one AFE1 write per active plane/span.
+        lda     #1
+        sta     gplane
+        lda     #$38
+        sta     gselect
+paint_tile_plane
+        lda     activegfx
+        bita    gplane
+        lbeq     paint_tile_nextplane
+        lda     gselect
+        ora     gplane
+        sta     $afe1
+        ldu     painttile_ptr
+        lda     ,u
+        sta     painttilemask
+        ldx     painttilebase
+        lda     fastlm
+        cmpx    painttileend
+        lbne     paint_tile_first
+        anda    fastrm
+        lbsr    paint_tile_edge
+        lbra     paint_tile_nextplane
+paint_tile_first
+        lbsr    paint_tile_edge
+        leax    1,x
+        lda     painttilemask
+paint_tile_middle
+        cmpx    painttileend
+        lbeq     paint_tile_last
+        cmpa    ,x
+        lbeq     paint_tile_skip
+        sta     ,x
+        ldb     #1
+        stb     painttile_changed
+paint_tile_skip
+        leax    1,x
+        lbra     paint_tile_middle
+paint_tile_last
+        lda     fastrm
+        lbsr    paint_tile_edge
+paint_tile_nextplane
+        ldu     painttile_ptr
+        leau    1,u
+        stu     painttile_ptr
+        lsl     gplane
+        lda     gselect
+        adda    #$40
+        sta     gselect
+        cmpa    #$f8
+        lblo     paint_tile_plane
+        tst     painttile_changed
+        lbeq    paint_pop
+        lbra    paint_neighbors
+* A=edge mask, X=physical address, desired byte in painttilemask.
+paint_tile_edge
+        sta     paintwrite
+        lda     ,x
+        sta     painttileold
+        eora    painttilemask
+        anda    paintwrite
+        lbeq     paint_tile_edge_done
+        eora    painttileold
+        sta     ,x
+        lda     #1
+        sta     painttile_changed
+paint_tile_edge_done
+        rts
+
+* EXT-5D planar block transfer (stock 1Dh F3B2, 1Eh F5BC).
+* Arbitrary inclusive X coordinates; packed rows are MSB first.
+* Inclusive coordinates at +3/+5/+7/+9. Plane-major, then row-major.
+* GET replies count +3, data +4, up to 124 bytes, bit7 more.
+* PUT initial mode +12, count +13, data +14 (<=114 bytes);
+* 64h continuation count +3, data +4 (<=124 bytes).
+* No fake success for unsupported alignment or modes.
+* 1Bh: select colors +12.., count +11. One packed bitmap, not
+* one bitmap per plane. Inactive planes are ignored in comparisons.
+* 23h stock F255 shares 1Bh and additionally ORs selected ANK
+* glyph bits (F6B3). +20 is text-color count, +21..+28 colors.
+* With zero text colors the stock path returns the graphics mask
+* unchanged. Do not silently omit requested text composition.
+cmd_composite_get
+        tst     mail+20
+        lbne    gfx_bad
+        lbra    cmd_mask_get
+cmd_mask_get
+        lbsr    block_setup
+        lbcs    gfx_bad
+        clr     blk_colors
+        ldb     mail+11
+        cmpb    #8
+        lbhi    gfx_bad
+        ldu     #mail+12
+        ldx     #tab_masks
+mask_get_colors
+        tstb
+        lbeq     mask_get_begin
+        lda     ,u+
+        cmpa    #7
+        lbhi    gfx_bad
+        anda    blk_mask
+        lda     a,x
+        ora     blk_colors
+        sta     blk_colors
+        decb
+        lbra     mask_get_colors
+mask_get_begin
+* Build only selected predicates; duplicates already collapsed by
+* blk_colors. Triple bytes are XOR masks for B/R/G equality.
+        clr     blk_predn
+        ldu     #blk_pred
+        ldb     #0
+mask_pred_build
+        ldx     #tab_masks
+        lda     b,x
+        bita    blk_colors
+        beq     mask_pred_next
+        clra
+        bitb    #1
+        beq     mask_pred_p0
+        coma
+mask_pred_p0
+        sta     ,u+
+        clra
+        bitb    #2
+        beq     mask_pred_p1
+        coma
+mask_pred_p1
+        sta     ,u+
+        clra
+        bitb    #4
+        beq     mask_pred_p2
+        coma
+mask_pred_p2
+        sta     ,u+
+        inc     blk_predn
+mask_pred_next
+        incb
+        cmpb    #8
+        blo     mask_pred_build
+        lda     #1
+        sta     blk_format
+        lbra    block_get_begin
+cmd_block_get
+        lbsr    block_setup
+        lbcs    gfx_bad
+block_get_begin
+        lda     #1
+        sta     blk_kind
+block_get_chunk
+        ldx     #mail+4
+        stx     blk_ptr
+        clr     mail+3
+block_get_loop
+        tst     blk_format
+        lbne     mask_get_byte
+        ldx     blk_addr
+        lda     blk_select
+        sta     $afe1
+        lbsr    block_read_packed
+        lbra     block_get_store
+mask_get_byte
+        lbsr    mask_stream_get
+block_get_store
+        ldx     blk_ptr
+        sta     ,x+
+        stx     blk_ptr
+        inc     mail+3
+        tst     blk_format
+        lbne     block_get_check
+        lbsr    block_advance
+block_get_check
+        tst     blk_kind
+        lbeq    done
+        lda     mail+3
+        cmpa    #124
+        lblo     block_get_loop
+        lda     #$80
+        sta     mail+1
+        lbra    done
+* 1Ch: color +11, mode +12, count +13, data +14.
+* Source one bits select pixels; zero bits are transparent.
+cmd_mask_put
+        lbsr    block_setup
+        lbcs    gfx_bad
+* Stock F45Bh/ECF1h selects operations using the three color bits.
+* F-BASIC86 PRINT@ passes 8..15 unchanged with mode 5 (NOT mask).
+        lda     mail+11
+        anda    #7
+        sta     blk_colors
+        lda     #1
+        sta     blk_format
+        lbra    block_put_mode
+cmd_block_put
+        lbsr    block_setup
+        lbcs    gfx_bad
+block_put_mode
+        lda     mail+12
+        cmpa    #5
+        lbhi    gfx_bad
+        cmpa    #1
+        lbeq    gfx_bad
+        sta     blk_mode
+        sta     blk_op
+        tst     blk_format
+        beq     block_put_planar
+* Non-continuation commands abandon the transfer, so activegfx
+* and the generated kernel remain valid through all 64h chunks.
+        tfr     a,b
+        cmpb    #5
+        bne     mask_put_compile
+        clrb                 * NOT source then replace
+mask_put_compile
+        lda     blk_colors
+        lbsr    gfx_set_mode
+        lbsr    line_prepare_ops
+block_put_planar
+        lda     #2
+        sta     blk_kind
+        lda     mail+13
+        cmpa    #114
+        lbhi    block_bad
+        ldx     #mail+14
+        lbra     block_put_begin
+block_put_continue
+        lda     mail+3
+        cmpa    #124
+        lbhi    block_bad
+        ldx     #mail+4
+block_put_begin
+        sta     blk_count
+        stx     blk_ptr
+block_put_loop
+        tst     blk_count
+        lbeq     block_put_end
+        tst     blk_kind
+        lbeq    block_bad
+        ldx     blk_ptr
+        lda     ,x+
+        stx     blk_ptr
+        sta     blk_data
+        tst     blk_format
+        lbne     mask_put_byte
+        ldx     blk_addr
+        lda     blk_select
+        ora     blk_plane
+        sta     $afe1
+        lbsr    block_write_packed
+        lbra     block_put_advance
+mask_put_byte
+        lbsr    mask_stream_put
+        lbra     block_put_count
+block_put_advance
+        lbsr    block_advance
+block_put_count
+        dec     blk_count
+        lbra     block_put_loop
+block_put_end
+        tst     blk_kind
+        lbeq    done
+        lda     reqflags
+        bita    #$80
+        lbeq    block_bad
+        lda     #$80
+        sta     mail+1
+        lbra    done
+block_bad
+        clr     blk_kind
+        lbra    gfx_bad
+block_setup
+        clr     blk_get_eof
+        clr     blk_rowbyte
+        clr     blk_rown
+        clr     blk_format
+        lda     activegfx
+        anda    #7
+        lbeq    block_invalid
+        sta     blk_mask
+        ldd     mail+3
+        cmpd    #639
+        lbhi    block_invalid
+        std     gx
+        andb    #7
+        stb     blk_shift
+        ldd     mail+7
+        cmpd    #639
+        lbhi    block_invalid
+        cmpd    gx
+        lblo    block_invalid
+        subd    gx
+        addd    #1
+        pshs    d
+        andb    #7
+        lbne     block_tail_count
+        ldb     #8
+block_tail_count
+        stb     blk_tailn
+        ldx     #block_masks
+        lda     b,x
+        sta     blk_tail
+        puls    d
+        addd    #7
+        lsra
+        rorb
+        lsra
+        rorb
+        lsra
+        rorb
+        stb     blk_width
+        ldd     mail+5
+        std     gy
+        ldd     mail+9
+        cmpd    #399
+        lbhi     block_invalid
+        cmpd    #199
+        lbls     block_height_ok
+        lda     displaygfx
+        bita    #$40
+        lbeq     block_invalid
+        ldd     mail+9
+block_height_ok
+        cmpd    gy
+        lblo     block_invalid
+        subd    gy
+        addd    #1
+        std     blk_height
+        lbsr    gfx_address
+        stx     blk_base
+        lda     #1
+        sta     blk_plane
+        lda     #$38
+        sta     blk_select
+block_first_plane
+        lda     blk_mask
+        bita    blk_plane
+        lbne     block_reset_plane
+        lsl     blk_plane
+        lda     blk_select
+        adda    #$40
+        sta     blk_select
+        lbra     block_first_plane
+block_reset_plane
+        ldd     blk_base
+        std     blk_row
+        std     blk_addr
+        ldd     blk_height
+        std     blk_rows
+        lda     blk_width
+        sta     blk_cols
+        andcc   #$fe
+        rts
+block_invalid
+        orcc    #1
+        rts
+* Packed row bytes are MSB-first. Last byte padding is zero on
+* GET and ignored on PUT. No access beyond the right screen edge.
+block_valid_mask
+        lda     #$ff
+        ldb     blk_cols
+        cmpb    #1
+        lbne     block_valid_store
+        lda     blk_tail
+block_valid_store
+        sta     blk_valid
+        rts
+block_masks
+        fcb     0,$80,$c0,$e0,$f0,$f8,$fc,$fe,$ff
+block_read_packed
+        lbsr    block_valid_mask
+        lda     ,x
+        ldb     blk_shift
+        lbeq     block_read_mask
+        sta     blk_temp
+        lda     blk_valid
+        clrb
+        pshs    d
+        lda     blk_shift
+        sta     blk_bits
+        puls    d
+block_read_check
+        lsra
+        rorb
+        dec     blk_bits
+        lbne     block_read_check
+        tstb
+        lbeq     block_read_zero
+        ldb     1,x
+        lbra     block_read_shift_start
+block_read_zero
+        clrb
+block_read_shift_start
+        lda     blk_shift
+        sta     blk_bits
+        lda     blk_temp
+block_read_shift
+        lslb
+        rola
+        dec     blk_bits
+        lbne     block_read_shift
+block_read_mask
+        anda    blk_valid
+        rts
+* Shift data and mask together; merge only selected physical bits.
+block_write_packed
+        lbsr    block_valid_mask
+        lda     blk_data
+        anda    blk_valid
+        sta     blk_data
+        lda     blk_valid
+        clrb
+        pshs    d
+        lda     blk_shift
+        sta     blk_bits
+        lda     blk_data
+        clrb
+        tst     blk_bits
+        lbeq     block_write_split
+block_write_shift_data
+        lsra
+        rorb
+        dec     blk_bits
+        lbne     block_write_shift_data
+block_write_split
+        sta     blk_part
+        stb     blk_temp
+        puls    d
+        pshs    d
+        lda     blk_shift
+        sta     blk_bits
+        puls    d
+        tst     blk_bits
+        lbeq     block_write_masks
+block_write_shift_mask
+        lsra
+        rorb
+        dec     blk_bits
+        lbne     block_write_shift_mask
+block_write_masks
+        sta     blk_keep
+        pshs    b
+        lbsr    block_merge
+        puls    a
+        tsta
+        lbeq     block_write_done
+        sta     blk_keep
+        lda     blk_temp
+        sta     blk_part
+        leax    1,x
+        lbsr    block_merge
+block_write_done
+        rts
+block_merge
+        lda     ,x
+        sta     blk_old
+        lda     blk_mode
+        lbeq     block_merge_replace
+        cmpa    #5
+        lbeq     block_merge_invert
+        cmpa    #2
+        lbeq     block_merge_or
+        cmpa    #3
+        lbeq     block_merge_and
+        lda     blk_old
+        eora    blk_part
+        lbra     block_merge_mask
+block_merge_or
+        lda     blk_old
+        ora     blk_part
+        lbra     block_merge_mask
+block_merge_and
+        lda     blk_old
+        anda    blk_part
+        lbra     block_merge_mask
+block_merge_invert
+        lda     blk_part
+        coma
+        lbra     block_merge_mask
+block_merge_replace
+        lda     blk_part
+block_merge_mask
+        anda    blk_keep
+        sta     blk_part
+        lda     blk_keep
+        coma
+        anda    blk_old
+        ora     blk_part
+        sta     ,x
+        rts
+
+* MASK transfers are continuous MSB-first streams, with padding
+* only at the end. blk_rowbyte holds left-aligned residual bits
+* and blk_rown their count, surviving 64h continuation.
+* Most units are 8 bits; no bit-by-bit mailbox assembly.
+mask_row_count
+        ldb     #8
+        lda     blk_cols
+        cmpa    #1
+        bne     mask_count_done
+        ldb     blk_tailn
+mask_count_done
+        rts
+
+mask_stream_get
+* Direct full-byte path when no residual and >=8 row bits.
+        tst     blk_rown
+        bne     mask_get_join
+        lbsr    mask_row_count
+        cmpb    #8
+        bne     mask_get_join
+        lbsr    mask_read
+        pshs    a
+        lbsr    block_advance
+        puls    a,pc
+mask_get_join
+* Start with saved high byte, zero low byte.
+        tst     blk_get_eof
+        beq     mask_get_residual
+        clr     blk_kind
+        clr     blk_get_eof
+        clr     blk_rown
+        lda     blk_rowbyte
+        clr     blk_rowbyte
+        rts
+mask_get_residual
+        lda     blk_rowbyte
+        clrb
+        std     blk_resword
+        lda     blk_rown
+        sta     blk_resn
+mask_get_append
+        tst     blk_kind
+        lbeq    mask_get_finish
+        lbsr    mask_row_count
+        stb     blk_unitn
+        lbsr    mask_read
+        clrb
+* Shift new unit right by the number of already queued bits.
+        ldb     blk_resn
+        beq     mask_get_unshifted
+        stb     blk_bits
+        clrb
+mask_get_shift
+        lsra
+        rorb
+        dec     blk_bits
+        bne     mask_get_shift
+        bra     mask_get_combine
+mask_get_unshifted
+        clrb
+mask_get_combine
+        ora     blk_resword
+        orb     blk_resword+1
+        pshs    d
+        lda     blk_resn
+        adda    blk_unitn
+        sta     blk_resn
+        lbsr    block_advance
+        puls    d
+        std     blk_resword
+        lda     blk_resn
+        cmpa    #8
+        lblo    mask_get_append
+mask_get_finish
+        lda     blk_resn
+        suba    #8
+        bcc     mask_get_save
+        clra                 * last wire byte zero-padded
+mask_get_save
+        sta     blk_rown
+        beq     mask_get_save_byte
+        tst     blk_kind
+        bne     mask_get_save_byte
+        inc     blk_get_eof
+        lda     #1
+        sta     blk_kind
+mask_get_save_byte
+        lda     blk_resword+1
+        sta     blk_rowbyte
+        lda     blk_resword
+        rts
+
+mask_stream_put
+* Most transfers start at an exact wire-byte boundary.
+        tst     blk_rown
+        bne     mask_put_join
+        lbsr    mask_row_count
+        cmpb    #8
+        bne     mask_put_join
+        lda     blk_data
+        lbsr    mask_write
+        lbra    block_advance
+mask_put_join
+* Combine prior residual (high-aligned) and this wire byte.
+        lda     blk_data
+        clrb
+        ldb     blk_rown
+        beq     mask_put_unshifted
+        stb     blk_bits
+        clrb
+mask_put_shift
+        lsra
+        rorb
+        dec     blk_bits
+        bne     mask_put_shift
+        bra     mask_put_combine
+mask_put_unshifted
+        clrb
+mask_put_combine
+        ora     blk_rowbyte
+        std     blk_resword
+        lda     blk_rown
+        adda    #8
+        sta     blk_resn
+mask_put_consume
+        lbsr    mask_row_count
+        stb     blk_unitn
+        cmpb    blk_resn
+        lbhi    mask_put_save
+        lda     blk_resword
+        lbsr    mask_write
+        lbsr    block_advance
+        tst     blk_kind
+        beq     mask_put_finish
+        ldd     blk_resword
+        lda     blk_unitn
+        cmpa    #8
+        bne     mask_put_short
+        tfr     b,a
+        clrb
+        bra     mask_put_shifted
+mask_put_short
+        sta     blk_bits
+        ldd     blk_resword
+mask_put_shift_loop
+        lslb
+        rola
+        dec     blk_bits
+        bne     mask_put_shift_loop
+mask_put_shifted
+        std     blk_resword
+        lda     blk_resn
+        suba    blk_unitn
+        sta     blk_resn
+        lbne    mask_put_consume
+mask_put_finish
+        clr     blk_rown
+        clr     blk_rowbyte
+        rts
+mask_put_save
+        lda     blk_resn
+        sta     blk_rown
+        lda     blk_resword
+        sta     blk_rowbyte
+        rts
+
+* Read physical color masks, then align the result ONCE, rather
+* than shifting each plane separately. Never read beyond the
+* last physical byte when a partial unit does not cross it.
+mask_read
+        ldx     blk_addr
+        lbsr    mask_read_physical
+        ldb     blk_shift
+        beq     mask_read_valid
+        pshs    a
+        lbsr    mask_row_count
+        addb    blk_shift
+        cmpb    #8
+        bls     mask_read_nocross
+        leax    1,x
+        lbsr    mask_read_physical
+        tfr     a,b
+        bra     mask_read_align
+mask_read_nocross
+        clrb
+mask_read_align
+        puls    a
+        pshs    a
+        lda     blk_shift
+        sta     blk_bits
+        puls    a
+mask_read_shift
+        lslb
+        rola
+        dec     blk_bits
+        bne     mask_read_shift
+mask_read_valid
+        ldb     blk_cols
+        cmpb    #1
+        bne     mask_read_return
+        anda    blk_tail
+mask_read_return
+        rts
+mask_read_physical
+        clr     blk_p0
+        clr     blk_p1
+        clr     blk_p2
+        lda     blk_mask
+        bita    #1
+        beq     mask_read1
+        lda     #$38
+        sta     $afe1
+        lda     ,x
+        sta     blk_p0
+mask_read1
+        lda     blk_mask
+        bita    #2
+        beq     mask_read2
+        lda     #$78
+        sta     $afe1
+        lda     ,x
+        sta     blk_p1
+mask_read2
+        lda     blk_mask
+        bita    #4
+        beq     mask_read_compare
+        lda     #$b8
+        sta     $afe1
+        lda     ,x
+        sta     blk_p2
+mask_read_compare
+        ldb     blk_predn
+        beq     mask_read_empty
+        ldy     #blk_pred
+        clr     blk_result
+mask_read_color
+        lda     blk_p0
+        eora    ,y+
+        sta     blk_source
+        lda     blk_p1
+        eora    ,y+
+        ora     blk_source
+        sta     blk_source
+        lda     blk_p2
+        eora    ,y+
+        ora     blk_source
+        coma
+        ora     blk_result
+        sta     blk_result
+        cmpa    #$ff
+        beq     mask_read_physical_done
+        decb
+        bne     mask_read_color
+mask_read_physical_done
+        rts
+mask_read_empty
+        clra
+        rts
+
+* A=left-aligned row unit. For NOT, invert only valid bits.
+* Split the affected mask once, then use generated plane code.
+mask_write
+        ldb     blk_op
+        cmpb    #5
+        bne     mask_write_valid
+        coma
+mask_write_valid
+        ldb     blk_cols
+        cmpb    #1
+        bne     mask_write_shift
+        anda    blk_tail
+mask_write_shift
+        tsta
+        beq     mask_write_done
+        ldb     blk_shift
+        stb     blk_bits
+        clrb
+        tst     blk_bits
+        beq     mask_write_split
+mask_write_shift_loop
+        lsra
+        rorb
+        dec     blk_bits
+        bne     mask_write_shift_loop
+mask_write_split
+        ldx     blk_addr
+        pshs    b
+        tfr     a,b
+        tstb
+        beq     mask_write_second
+        jsr     draw_ram
+mask_write_second
+        puls    b
+        tstb
+        beq     mask_write_done
+        leax    1,x
+        jsr     draw_ram
+mask_write_done
+        rts
+
+block_advance
+        dec     blk_cols
+        lbeq     block_nextrow
+        ldd     blk_addr
+        addd    #1
+        std     blk_addr
+        rts
+block_nextrow
+        ldd     blk_rows
+        subd    #1
+        std     blk_rows
+        lbeq     block_nextplane
+        ldd     blk_row
+        addd    #80
+        std     blk_row
+        std     blk_addr
+        lda     blk_width
+        sta     blk_cols
+        rts
+block_nextplane
+        tst     blk_format
+        lbne    block_complete
+        lsl     blk_plane
+        lda     blk_plane
+        cmpa    #8
+        lbeq     block_complete
+        lda     blk_select
+        adda    #$40
+        sta     blk_select
+        lda     blk_mask
+        bita    blk_plane
+        lbeq     block_nextplane
+        lbra     block_reset_plane
+block_complete
+        clr     blk_kind
+        rts
+
+cmd_activegfx
+        lda     mail+3
+        anda    #$1f
+        tfr     a,b
+        eora    activegfx
+        bita    #$18
+        beq     activegfx_same
+        pshs    b
+        lbsr    forget_kanji_map
+        puls    b
+activegfx_same
+        stb     activegfx
+        andb    #$18
+        stb     $afe3
+        lbsr    load_access_origin
+        lbra    done
+
+* Stock D0CD indexes four words by page bits 3..4 shifted twice.
+* Keep the unmasked word for relative arithmetic; the hardware
+* masks access/display offsets when the low register is written.
+gfx_origin_index
+        anda    #$18
+        lsra
+        lsra
+        ldx     #page_starts
+        leax    a,x
+        rts
+load_access_origin
+        lda     activegfx
+        bsr     gfx_origin_index
+        ldd     ,x
+        std     $afe8
+        rts
+load_display_origin
+        lda     displaygfx
+        bsr     gfx_origin_index
+        ldd     ,x
+        std     $afea
+        rts
+* 26h: +3 zero = absolute, nonzero = relative; +4/+5 BE word.
+cmd_gfx_origin
+        lda     activegfx
+        bsr     gfx_origin_index
+        ldd     mail+4
+        tst     mail+3
+        beq     gfx_origin_store
+        addd    ,x
+gfx_origin_store
+        cmpd    ,x
+        beq     gfx_origin_apply
+        std     ,x
+* A caller-controlled origin breaks the console metadata mapping.
+* Do not erase graphics at the new origin using old cell ownership.
+        lbsr    forget_kanji_map
+gfx_origin_apply
+        lbsr    sync_active_origin
+        lbra    done
+sync_active_origin
+        lbsr    load_access_origin
+        lda     activegfx
+        eora    displaygfx
+        bita    #$18
+        bne     gfx_origin_return
+        lbsr    load_display_origin
+gfx_origin_return
+        rts
+* Drop ownership only, not graphics data. Used on explicit page/
+* origin changes and text-only scrolling.
+forget_kanji_map
+        ldd     kcount
+        beq     forget_map_done
+        ldx     #$8000
+forget_map_loop
+        lda     1,x
+        bita    #$40
+        beq     forget_map_next
+        tst     ,x
+        bne     forget_map_next
+        clr     1,x
+forget_map_next
+        leax    2,x
+        cmpx    #$9000
+        blo     forget_map_loop
+forget_map_done
+        clr     maprow
+        clr     kcount
+        clr     kcount+1
+        rts
+
+* 22h stock D057: display page and 400-line request. Hardware
+* 400-line availability is reported by AFE6 bit 6.
+cmd_displaygfx
+        lda     mail+3
+        anda    #$5f
+        ldb     $afe6
+        bitb    #$40
+        bne     displaygfx_store
+        anda    #$bf
+displaygfx_store
+        sta     displaygfx
+        sta     $afe2
+        lbsr    load_display_origin
+        lbra    done
+
+* 25h stock D00F: fill the active page with a color, NOT a
+* plane erase mask. AFE1 write bits = color & active planes;
+* preserve bits = complement of active planes. FF writes set
+* selected color planes and clear other active planes in hardware.
+* In particular color zero clears every active plane.
+cmd_erasegfx
+        lda     mail+3
+        sta     erasemask
+        lda     activegfx
+        anda    #7
+        beq     erasegfx_done
+        tfr     a,b
+        coma
+        anda    #7
+        lsla
+        lsla
+        lsla
+        andb    mail+3
+        pshs    b
+        ora     ,s+
+        sta     $afe1
+        ldx     #0
+        ldy     #$4000
+        lda     displaygfx
+        bita    #$40
+        beq     erasegfx_loop_start
+        ldy     #$8000
+erasegfx_loop_start
+        ifdef   NATIVE6309
+* 16-byte blocks, Y is the exclusive end of the selected aperture.
+* No read from graphics VRAM, no writes across the page boundary.
+        ldq     #$ffffffff
+erasegfx_loop
+        stq     ,x
+        stq     4,x
+        stq     8,x
+        stq     12,x
+        leax    16,x
+        cmpr    y,x
+        bne     erasegfx_loop
+        else
+        lda     #$ff
+erasegfx_loop
+        sta     ,x+
+        leay    -1,y
+        bne     erasegfx_loop
+        endc
+erasegfx_done
+        lbra    done
+
+cmd_graphics_status
+        lda     $afe6
+        sta     mail+3
+        lda     activegfx
+        sta     mail+4
+        lda     displaygfx
+        sta     mail+5
+        lda     erasemask
+        sta     mail+7
+        ldx     #graphics_status_bounds
+        ldu     #mail+8
+        ldb     #4
+graphics_status_copy
+        pshs    b
+        ldd     ,x++
+        std     ,u++
+        puls    b
+        decb
+        bne     graphics_status_copy
+        lda     displaygfx
+        bita    #$40
+        bne     graphics_status_done
+        ldd     #199
+        std     mail+14
+graphics_status_done
+        lbra    done
+graphics_status_bounds
+        fdb     0,0,639,399
+
+* K-1: JIS78 KANJI OUT, 640x400 graphics plane.
+* The main CPU owns FDA0 layer gating; never change it here.
+* 28h READ FONT. Type +3, JIS word +4/+5, raster reply +3.
+* Stock F979 branches to E868 for nonzero high byte. Zero high
+* byte selects ANK, using the compatible ROM's embedded font.
+* User glyphs: 3008 bytes per row, 32 bytes per glyph.
+* D=JIS code, carry set if outside user-defined range.
+ext_offset
+        suba    #$75
+        cmpa    #10
+        lbhs     ext_invalid
+        subb    #$21
+        cmpb    #94
+        lbhs     ext_invalid
+        ldx     #0
+        tsta
+        beq     ext_column
+ext_row
+        leax    3008,x
+        deca
+        bne     ext_row
+ext_column
+        lda     #32
+        mul
+        leax    d,x
+        andcc   #$fe
+        rts
+ext_invalid
+        orcc    #1
+        rts
+
+* Stock E96C: use plane 2, page 2. In 200-line mode, move to
+* page 3 for offsets >=16000, subtracting 16000 (not 16384).
+* Save/restore hardware mapping rather than changing activegfx.
+ext_map
+        lda     $afe1
+        sta     extsave
+        lda     $afe3
+        sta     extsave+1
+        ldd     $afe8
+        std     extsave+2
+        lda     #$bc
+        sta     $afe1
+        lda     #$10
+        ldb     displaygfx
+        bitb    #$40
+        lbne     ext_map_page
+        cmpx    #$3e80
+        lblo     ext_map_page
+        leax    -16000,x
+        lda     #$18
+ext_map_page
+        sta     $afe3
+        ldd     #0
+        std     $afe8
+        rts
+ext_unmap
+        ldd     extsave+2
+        std     $afe8
+        lda     extsave+1
+        sta     $afe3
+        lda     extsave
+        sta     $afe1
+        rts
+
+* 35h DEFINE FONT. Invalid codes do not touch VRAM.
+cmd_define_font
+        ldd     mail+3
+        lbsr    ext_offset
+        lbcs    gfx_bad
+        lbsr    ext_map
+        ldu     #mail+5
+        ifdef   NATIVE6309
+* TFM decrements W until zero; W is the byte count.
+        ldw     #32
+        tfm     u+,x+
+        else
+        ldb     #32
+ext_define_loop
+        lda     ,u+
+        sta     ,x+
+        decb
+        lbne     ext_define_loop
+        endc
+        lbsr    ext_unmap
+        lbra    done
+
+* Load a JIS glyph source. Normal glyphs retain hardware AFF6
+* stream; external glyphs are copied into private scratch first.
+* X/U may be clobbered; carry means invalid JIS.
+font_select_jis
+        clr     extflag
+        pshs    d
+        lbsr    ext_offset
+        lbcs     font_select_builtin
+        leas    2,s
+        lbsr    ext_map
+        ldu     #extbuf
+        ifdef   NATIVE6309
+* TFM decrements W until zero; W is the byte count.
+        ldw     #32
+        tfm     x+,u+
+        else
+        ldb     #32
+ext_fetch_loop
+        lda     ,x+
+        sta     ,u+
+        decb
+        lbne     ext_fetch_loop
+        endc
+        lbsr    ext_unmap
+        ldd     #extbuf
+        std     extptr
+        inc     extflag
+        andcc   #$fe
+        rts
+font_select_builtin
+        puls    d
+        anda    #$7f
+        lbsr    jis_selector
+        lbcs     font_select_fail
+        std     $aff4
+* Stock E868 is shared by E605 (34h console KANJI OUT) and
+* F979 (28h READ FONT). The sentinel belongs to the font source,
+* not to an individual consumer. Cache the first raster so the
+* hardware selector is programmed only once per glyph.
+* extflag: 0=ROM stream, 1=external, 2=cached ROM first row,
+*          3=blank ROM sentinel. External data is never tested.
+        ldd     $aff6
+        cmpd    #1
+        beq     font_select_blank
+        std     extbuf
+        lda     #2
+        bra     font_select_mode
+font_select_blank
+        lda     #3
+font_select_mode
+        sta     extflag
+        andcc   #$fe
+font_select_fail
+        rts
+* Preserve X/U/Y (console renderer's address and row counter).
+font_next_jis
+        lda     extflag
+        beq     font_next_rom
+        cmpa    #1
+        beq     font_next_external
+        cmpa    #2
+        beq     font_next_first
+        clra
+        clrb
+        rts
+font_next_first
+        clr     extflag
+        ldd     extbuf
+        rts
+font_next_rom
+        ldd     $aff6
+        rts
+font_next_external
+        pshs    x
+        ldx     extptr
+        ldd     ,x++
+        stx     extptr
+        puls    x,pc
+
+cmd_read_font
+* Stock F979: U=9F83, X=[9F84], A=[9F84], B=[9F83].
+* Negative B selects JIS. Return raster over the request at +3.
+        lda     mail+3
+        bpl     font_read_ank_arg
+        ldd     mail+4
+        lbsr    font_select_jis
+        bcs     font_read_blank
+        ldx     #mail+3
+* The shared font source already handles the stock ROM sentinel.
+        lda     extflag
+        cmpa    #3
+        lbeq    font_read_blank
+        cmpa    #2
+        bne     font_read_generic
+        clr     extflag
+        ldd     extbuf
+        std     ,x++
+        ldy     #15
+font_read_rom
+        ldd     $aff6
+        std     ,x++
+        leay    -1,y
+        bne     font_read_rom
+        lbra    done
+font_read_generic
+        ldb     #16
+font_read_loop
+        pshs    b
+        lbsr    font_next_jis
+        std     ,x++
+        puls    b
+        decb
+        lbne     font_read_loop
+        lbra    done
+* Stock E868 invalid/unmapped glyph path returns a blank raster.
+* In particular PRINT@ uses JIS 0000 for a full-width space.
+* Do not leave the request or the preceding character in the reply.
+font_read_blank
+        ldx     #mail+3
+        ifdef   NATIVE6309
+        ldq     #0
+        stq     ,x
+        stq     4,x
+        stq     8,x
+        stq     12,x
+        stq     16,x
+        stq     20,x
+        stq     24,x
+        stq     28,x
+        else
+        ldy     #16
+        ldd     #0
+font_read_blank_loop
+        std     ,x++
+        leay    -1,y
+        bne     font_read_blank_loop
+        endc
+        lbra    done
+
+* F985/F98D: mode 0 or 8 returns 8 rows; other nonnegative
+* modes duplicate each row for 16 bytes. ANK code is at +4.
+font_read_ank_arg
+        clr     symdouble
+        cmpa    #0
+        beq     font_read_ank_code
+        cmpa    #8
+        beq     font_read_ank_code
+        inc     symdouble
+font_read_ank_code
+        ldb     mail+4
+font_read_ank
+        lbsr    ank_select
+        ldu     #mail+3
+        lda     #8
+        sta     symrow
+font_read_ank_loop
+        ldx     symfont
+        lda     ,x+
+        ora     ,x+
+        stx     symfont
+        lbsr    ank_reverse
+        sta     ,u+
+        tst     symdouble
+        beq     font_read_ank_next
+        sta     ,u+
+font_read_ank_next
+        dec     symrow
+        lbne     font_read_ank_loop
+        lbra    done
+* B=ANK code. Raw 8x16 font uses LSB-left raster bytes.
+ank_select
+        lda     #16
+        mul
+        addd    #ank_font
+        std     symfont
+        rts
+* Reverse A's bit order; result A MSB-left, preserves X/U.
+ank_reverse
+        ldb     #8
+        clr     symglyph+1
+ank_reverse_loop
+        lsra
+        rol     symglyph+1
+        decb
+        lbne     ank_reverse_loop
+        lda     symglyph+1
+        rts
+
+* 19h ANK and 27h KANJI SYMBOL share the graphics raster loop.
+* ANK uses byte codes, 8x8 base glyphs, flag bit7 doubles height.
+* JIS uses 16x16 glyphs. Low two flags select quarter turns;
+* +6/+7 are nonzero replication counts along source glyph axes.
+cmd_ank_symbol
+        clr     symtype
+        lbra     sym_setup
+* 27h KANJI SYMBOL: F78A selects JIS words at +13, count +12.
+* +3/+4 color/mode, +5 orientation/size flags, +6/+7 scaling,
+* +8/+10 origin. No console metadata.
+cmd_kanji_symbol
+        lda     #1
+        sta     symtype
+sym_setup
+        lda     mail+5
+        sta     symflags
+* Stock F7A1..F7AD masks orientation to low two bits. Other
+* flag bits do not reject a SYMBOL request.
+        lda     mail+6
+        lbeq    gfx_bad
+        sta     symsx
+        lda     mail+7
+        lbeq    gfx_bad
+        sta     symsy
+        clr     symdouble
+        lda     #8
+        sta     symwidth
+        sta     symheight
+        ldb     #115
+        tst     symtype
+        lbne     sym_setup_kanji
+        lda     symflags
+        lbpl     sym_count
+        inc     symdouble
+        lda     #16
+        sta     symheight
+        lbra     sym_count
+sym_setup_kanji
+        lda     #16
+        sta     symwidth
+        sta     symheight
+        ldb     #57
+sym_count
+        stb     symstep
+        lda     mail+12
+        cmpa    symstep
+        lbhi    gfx_bad
+        sta     symcount
+        lbeq    done
+        ldd     mail+3
+        cmpb    #5
+        lbhs    gfx_bad
+        lbsr    gfx_set_mode
+        ldd     mail+8
+        cmpd    #639
+        lbhi    gfx_bad
+        std     symx
+        ldd     mail+10
+        cmpd    #399
+        lbhi    gfx_bad
+        std     symy
+        ldx     #mail+13
+        stx     symptr
+* Source horizontal unit vector (dx,dy), vertical vector (rx,ry).
+        lda     symflags
+        anda    #3
+        lsla
+        lsla
+        lsla
+        ldx     #sym_vectors
+        leax    a,x
+        ldd     ,x++
+        std     symdx
+        ldd     ,x++
+        std     symdy
+        ldd     ,x++
+        std     symrx
+        ldd     ,x
+        std     symry
+* Glyph-to-glyph advance = width * X scale along horizontal vector.
+        lda     symwidth
+        ldb     symsx
+        mul
+        pshs    d
+        ldd     symdx
+        lbsr    sym_signed_advance
+        std     symadvx
+        ldd     symdy
+        lbsr    sym_signed_advance
+        std     symadvy
+        leas    2,s
+        clr     symfast
+        lda     symflags
+        anda    #3
+        bne     sym_next
+        inc     symfast
+        lbsr    line_prepare_ops
+sym_next
+        ldx     symptr
+        tst     symtype
+        lbeq     sym_next_ank
+        ldd     ,x++
+        stx     symptr
+* E868 returns a blank raster for an unmapped character.
+* In a string this is a full-width space, not a command error.
+* E8D3 masks bit 7 of the JIS high byte for ROM glyph lookup.
+        lbsr    font_select_jis
+        lbcs    sym_advance_glyph
+        lbra    sym_start_raster
+sym_next_ank
+        ldb     ,x+
+        stx     symptr
+        lbsr    ank_select
+sym_start_raster
+* Unrotated glyphs use a raster mask or scaled horizontal runs.
+* Retain the general rotation path for all other orientations.
+        tst     symfast
+        lbeq    sym_start_general
+        ldd     symx
+        cmpd    #639
+        lbhi    sym_advance_glyph
+        ldd     symy
+        cmpd    #399
+        lbhi    sym_advance_glyph
+        ldd     #199
+        lda     displaygfx
+        bita    #$40
+        lbeq     sym_fast_low
+        ldd     #399
+        lbra     sym_fast_limit
+sym_fast_low
+        ldd     #199
+sym_fast_limit
+        std     symlimit
+        cmpd    symy
+        lblo    sym_advance_glyph
+        lda     symsx
+        cmpa    #1
+        lbne    sym_start_general
+        lda     symsy
+        cmpa    #1
+        lbne    sym_start_general
+        ldd     symx
+        std     gx
+        andb    #7
+        stb     symshift
+        ldd     symy
+        std     gy
+        lbsr    gfx_address
+        stx     symaddr
+* Limit the number of destination bytes to the end of this row.
+        ldd     symx
+        andb    #$f8
+        subd    #640
+        coma
+        comb
+        addd    #1
+        lsra
+        rorb
+        lsra
+        rorb
+        lsra
+        rorb
+        cmpb    #3
+        lbls     sym_fast_count
+        ldb     #3
+sym_fast_count
+        stb     symfastend
+sym_start_general
+        clr     symrowidx
+        lda     symheight
+        sta     symrow
+* sympx/py are the first pixel of this source raster, advanced
+* by symsy * vertical unit vector after each source row.
+        ldd     symx
+        std     sympx
+        ldd     symy
+        std     sympy
+sym_raster
+        tst     symtype
+        lbne     sym_raster_kanji
+        tst     symdouble
+        lbeq     sym_raster_ank_new
+        lda     symrowidx
+        bita    #1
+        lbeq     sym_raster_ank_new
+        lda     symrowbyte
+        clrb
+        lbra     sym_raster_store
+sym_raster_ank_new
+        ldx     symfont
+        lda     ,x+
+        ora     ,x+
+        stx     symfont
+        lbsr    ank_reverse
+        sta     symrowbyte
+        clrb
+        lbra     sym_raster_store
+sym_raster_kanji
+        lbsr    font_next_jis
+sym_raster_store
+        std     symglyph
+        tst     symfast
+        lbeq    sym_general_raster
+        lda     symsx
+        cmpa    #1
+        lbne    sym_scaled_raster
+        lda     symsy
+        cmpa    #1
+        lbne    sym_scaled_raster
+* 8/16-bit glyph -> at most three destination byte masks.
+* Shift once per raster; zero source bits always transparent.
+        ldd     sympy
+        cmpd    symlimit
+        lbhi    sym_advance_glyph
+        ldd     symglyph
+        clr     symtail
+        tst     symshift
+        lbeq     sym_fast_flush
+        pshs    a
+        lda     symshift
+        sta     symrepX
+        puls    a
+sym_fast_shift
+        ifdef   NATIVE6309
+        lsrd
+        else
+        lsra
+        rorb
+        endc
+        ror     symtail
+        dec     symrepX
+        lbne     sym_fast_shift
+sym_fast_flush
+        std     symglyph
+        ldx     symaddr
+        stx     linepending
+        sta     linebits
+        lbsr    line_flush
+        lda     symfastend
+        cmpa    #1
+        lbeq     sym_fast_nextrow
+        ldd     symaddr
+        addd    #1
+        std     linepending
+        lda     symglyph+1
+        sta     linebits
+        lbsr    line_flush
+        lda     symfastend
+        cmpa    #2
+        lbeq     sym_fast_nextrow
+        ldd     symaddr
+        addd    #2
+        std     linepending
+        lda     symtail
+        sta     linebits
+        lbsr    line_flush
+sym_fast_nextrow
+        ldd     symaddr
+        addd    #80
+        std     symaddr
+        ldd     sympy
+        addd    #1
+        std     sympy
+        inc     symrowidx
+        dec     symrow
+        lbne    sym_raster
+        lbra    sym_advance_glyph
+
+* Unrotated scaled glyph: merge adjacent foreground source bits
+* into one horizontal run and draw the replicated rectangle.
+* Clip before calling fast_rectangle; it may modify gx/gy.
+sym_scaled_raster
+        ldd     sympy
+        cmpd    symlimit
+        lbhi    sym_advance_glyph
+        ldd     sympx
+        std     symrun
+        lda     symwidth
+        sta     symbitn
+sym_scaled_next
+        tst     symbitn
+        lbeq    sym_scaled_nextrow
+        ldd     symrun
+        cmpd    #639
+        lbhi    sym_scaled_nextrow
+        lsl     symglyph+1
+        rol     symglyph
+        lbcs     sym_scaled_start
+        dec     symbitn
+        clra
+        ldb     symsx
+        addd    symrun
+        std     symrun
+        lbra     sym_scaled_next
+sym_scaled_start
+        ldd     symrun
+        std     fastleft
+sym_scaled_more
+        clra
+        ldb     symsx
+        addd    symrun
+        std     symrun
+        dec     symbitn
+        lbeq     sym_scaled_draw
+        tst     symglyph
+        lbpl     sym_scaled_draw
+        lsl     symglyph+1
+        rol     symglyph
+        lbra     sym_scaled_more
+sym_scaled_draw
+        subd    #1
+        cmpd    #639
+        lbls     sym_scaled_right
+        ldd     #639
+sym_scaled_right
+        std     fastright
+        ldd     sympy
+        std     fasttop
+        clra
+        ldb     symsy
+        addd    sympy
+        subd    #1
+        cmpd    symlimit
+        lbls     sym_scaled_bottom
+        ldd     symlimit
+sym_scaled_bottom
+        std     fastbottom
+        lbsr    fast_rectangle
+        lbra    sym_scaled_next
+sym_scaled_nextrow
+        clra
+        ldb     symsy
+        addd    sympy
+        std     sympy
+        inc     symrowidx
+        dec     symrow
+        lbne    sym_raster
+        lbra    sym_advance_glyph
+sym_general_raster
+* gx/gy hold the current source pixel origin. The expanded pixel
+* routine preserves them (including when completely clipped).
+        ldd     sympx
+        std     gx
+        ldd     sympy
+        std     gy
+        lda     symwidth
+        sta     symbitn
+sym_pixel
+        lsl     symglyph+1
+        rol     symglyph
+        lbcc     sym_skip
+        lbsr    sym_plot_scaled
+sym_skip
+        lda     symsx
+        sta     symrepX
+sym_step_pixel
+        ldd     gx
+        addd    symdx
+        std     gx
+        ldd     gy
+        addd    symdy
+        std     gy
+        dec     symrepX
+        lbne     sym_step_pixel
+        dec     symbitn
+        lbne     sym_pixel
+        lda     symsy
+        sta     symrepY
+sym_step_row
+        ldd     sympx
+        addd    symrx
+        std     sympx
+        ldd     sympy
+        addd    symry
+        std     sympy
+        dec     symrepY
+        lbne     sym_step_row
+        inc     symrowidx
+        dec     symrow
+        lbne     sym_raster
+sym_advance_glyph
+        ldd     symx
+        addd    symadvx
+        std     symx
+        ldd     symy
+        addd    symadvy
+        std     symy
+        dec     symcount
+        lbne     sym_next
+        lbra    done
+
+* Plot a symsx by symsy block, rotating both axes. Preserve the
+* source-pixel origin on stack, and each replicated row's origin.
+sym_plot_scaled
+        lda     symsx
+        cmpa    #1
+        lbne     sym_plot_expand
+        lda     symsy
+        cmpa    #1
+        lbeq    gfx_pixel
+sym_plot_expand
+        ldd     gx
+        ldx     gy
+        pshs    d,x
+        lda     symsy
+        sta     symrepY
+sym_plot_row
+        ldd     gx
+        ldx     gy
+        pshs    d,x
+        lda     symsx
+        sta     symrepX
+sym_plot_pixel
+        lbsr    gfx_pixel
+        ldd     gx
+        addd    symdx
+        std     gx
+        ldd     gy
+        addd    symdy
+        std     gy
+        dec     symrepX
+        lbne     sym_plot_pixel
+        puls    d,x
+        addd    symrx
+        std     gx
+        tfr     x,d
+        addd    symry
+        std     gy
+        dec     symrepY
+        lbne     sym_plot_row
+        puls    d,x
+        std     gx
+        stx     gy
+        rts
+sym_signed_advance
+        cmpd    #0
+        lbeq     sym_advance_zero
+        lbmi     sym_advance_negative
+        ldd     2,s
+        rts
+sym_advance_negative
+        ldd     #0
+        subd    2,s
+sym_advance_zero
+        rts
+sym_vectors
+        fdb     1,0,0,1
+        fdb     0,-1,1,0
+        fdb     -1,0,0,-1
+        fdb     0,1,-1,0
+
+cmd_kanji
+        lda     ncols
+        cmpa    #40
+        beq     kanji_select
+        lda     col
+        cmpa    lastcol
+        lbhs    done
+kanji_select
+        ldd     mail+3
+        std     kanji_jis
+        lbsr    font_select_jis
+        lbcs    done
+        lda     #$80
+        sta     kdrawmode
+        lbsr    draw_kanji
+        lbra    done
+
+* Shared glyph renderer: kcode is selector, cursor stays unchanged.
+draw_kanji
+* Replacing an existing glyph at the same two cells overwrites
+* all 32 graphics bytes anyway. Avoid a redundant erase pass.
+        lda     row
+        sta     krow
+        lda     col
+        sta     kcol
+        lbsr    kanji_cell
+        anda    #3
+        cmpa    #1
+        bne     kanji_clear_overlap
+        ldd     kcount
+        subd    #1
+        std     kcount
+        bra     kanji_clear_text
+kanji_clear_overlap
+        lbsr    erase_at_cursor
+        lda     ncols
+        cmpa    #40
+        beq     kanji_clear_text
+        inc     col
+        lbsr    erase_at_cursor
+        dec     col
+kanji_clear_text
+        lbsr    cell_address
+        clra
+        ldb     #$40
+        tst     kdrawmode
+        beq     kanji_mark_left
+        orb     #$10
+kanji_mark_left
+        std     ,x++
+        lda     ncols
+        cmpa    #40
+        beq     kanji_mark_done
+        cmpx    #$9000
+        blo     kanji_mark_right
+        ldx     #$8000
+kanji_mark_right
+        clra
+        orb     #$80
+        std     ,x
+kanji_mark_done
+        ldd     col
+        sta     kcol
+        stb     krow
+kanji_metadata_done
+        lbsr    kanji_code_store
+        ldd     kcount
+        addd    #1
+        std     kcount
+        lda     attr
+        lbsr    kanji_plane_control
+        lbsr    graphics_address
+        ldy     #16
+* Last raster at X+1200, second byte at X+1201. No wrap
+* when X <= 7B4Eh. Use a tight word-store loop in that case.
+        cmpx    #$7b4e
+        lbhi    kanji_wrapped
+        lda     attr
+        bita    #8
+        bne     kanji_fast_reverse_select
+        lda     extflag
+        cmpa    #2
+        bne     kanji_fast_normal
+        clr     extflag
+        ldd     extbuf
+        bra     kanji_fast_rom_store
+kanji_fast_rom
+        ldd     $aff6
+kanji_fast_rom_store
+        std     ,x
+        leax    80,x
+        leay    -1,y
+        bne     kanji_fast_rom
+        rts
+kanji_fast_normal
+        lbsr    font_next_jis
+        std     ,x
+        leax    80,x
+        leay    -1,y
+        bne     kanji_fast_normal
+        rts
+kanji_fast_reverse_select
+        lda     extflag
+        cmpa    #2
+        bne     kanji_fast_reverse
+        clr     extflag
+        ldd     extbuf
+        bra     kanji_fast_reverse_rom_store
+kanji_fast_reverse_rom
+        ldd     $aff6
+kanji_fast_reverse_rom_store
+        ifdef   NATIVE6309
+        comd
+        else
+        coma
+        comb
+        endc
+        std     ,x
+        leax    80,x
+        leay    -1,y
+        bne     kanji_fast_reverse_rom
+        rts
+kanji_fast_reverse
+        lbsr    font_next_jis
+        ifdef   NATIVE6309
+        comd
+        else
+        coma
+        comb
+        endc
+        std     ,x
+        leax    80,x
+        leay    -1,y
+        bne     kanji_fast_reverse
+        rts
+kanji_wrapped
+        lda     attr
+        bita    #8
+        lbne    kanji_reverse
+* Separate loops avoid an attribute test and stack traffic per raster.
+kanji_raster
+        lbsr    font_next_jis
+        ifdef   NATIVE6309
+        cmpx    #$7fff
+        beq     kanji_raster_split
+        std     ,x
+        bra     kanji_raster_step
+kanji_raster_split
+        sta     ,x
+        stb     >0
+kanji_raster_step
+        leax    80,x
+        cmpx    #$8000
+        blo     kanji_raster_next
+        leax    -32768,x
+kanji_raster_next
+        else
+        sta     ,x+
+        cmpx    #$8000
+        blo     kanji_raster_right
+        ldx     #0
+kanji_raster_right
+        stb     ,x
+        leax    79,x
+        tfr     x,d
+        anda    #$7f
+        tfr     d,x
+        endc
+        leay    -1,y
+        bne     kanji_raster
+        rts
+kanji_reverse
+        lbsr    font_next_jis
+        ifdef   NATIVE6309
+        comd
+        else
+        coma
+        comb
+        endc
+        ifdef   NATIVE6309
+        cmpx    #$7fff
+        beq     kanji_reverse_split
+        std     ,x
+        bra     kanji_reverse_step
+kanji_reverse_split
+        sta     ,x
+        stb     >0
+kanji_reverse_step
+        leax    80,x
+        cmpx    #$8000
+        blo     kanji_reverse_next
+        leax    -32768,x
+kanji_reverse_next
+        else
+        sta     ,x+
+        cmpx    #$8000
+        blo     kanji_reverse_right
+        ldx     #0
+kanji_reverse_right
+        stb     ,x
+        leax    79,x
+        tfr     x,d
+        anda    #$7f
+        tfr     d,x
+        endc
+        leay    -1,y
+        bne     kanji_reverse
+        rts
+
+* Supported $37 mode values used by the stock-ROM kanjitest.
+* Auxiliary arguments are reserved for future compatibility work.
+cmd_sjis
+        clr     sjlead
+        lda     mail+3
+        cmpa    #$ff
+        beq     sj_mode_store
+        clra
+sj_mode_store
+        sta     sjmode
+        lbra    done
+
+* Return selector D, carry set for unsupported JIS codes.
+* Table groups follow the compatible font generator, including A16.
+jis_selector
+        cmpa    #$21
+        lblo    jis_bad
+        cmpa    #$73
+        lbhi    jis_bad
+        cmpb    #$21
+        lblo    jis_bad
+        cmpb    #$7e
+        lbhi    jis_bad
+        suba    #$20
+        subb    #$20
+        cmpa    #8
+        lblo    jis_symbols
+        cmpa    #16
+        lblo    jis_bad
+        cmpa    #48
+        lblo    jis_first
+* Second level: group = 3*((ku-48)/16) + ten/32.
+        pshs    d
+        suba    #48
+        lsra
+        lsra
+        lsra
+        lsra
+        ldb     #3
+        mul
+        lda     1,s
+        lsra
+        lsra
+        lsra
+        lsra
+        lsra
+        pshs    b
+        adda    ,s+
+        lsla
+        bita    #$10
+        beq     jis_second_normal
+        lda     #$1d
+        bra     jis_second_base
+jis_second_normal
+        anda    #$0e
+        ora     #$10
+jis_second_base
+        clrb
+        bra     jis_add_offset
+jis_first
+        pshs    d
+        lda     1,s
+        lsra
+        lsra
+        lsra
+        lsra
+        lsra
+        lsla
+        adda    #4
+        ldb     ,s
+        cmpb    #32
+        blo     jis_first_base
+        adda    #6
+jis_first_base
+        clrb
+        bra     jis_add_offset
+jis_symbols
+        pshs    d
+        lda     1,s
+        lsra
+        lsra
+        lsra
+        lsra
+        lsra
+        ldx     #symbol_bases
+        lda     a,x
+        clrb
+jis_add_offset
+        pshs    d
+        lda     2,s
+        anda    #15
+        ldb     #32
+        mul
+        addd    ,s++
+        pshs    d
+        ldb     3,s
+        andb    #31
+        clra
+        addd    ,s++
+        leas    2,s
+        andcc   #$fe
+        rts
+jis_bad
+        orcc    #1
+        rts
+symbol_bases
+        fcb     0,2,1
+
+* Text cell is the ownership marker: zero character, bit6 set,
+* bit7 right half, bit4 pending direct placeholder. Return A in
+* legacy normalized form (1/2, bit7 pending), X points to cell.
+kanji_cell
+        lda     krow
+        ldb     ncols
+        mul
+        addb    kcol
+        adca    #0
+        lslb
+        rola
+        addd    start
+        anda    #$0f
+        ora     #$80
+        tfr     d,x
+        clra
+        tst     ,x
+        bne     kanji_cell_done
+        ldb     1,x
+        bitb    #$40
+        beq     kanji_cell_done
+        lda     #1
+        bitb    #$80
+        beq     kanji_cell_pending
+        inca
+kanji_cell_pending
+        bitb    #$10
+        beq     kanji_cell_done
+        ora     #$80
+kanji_cell_done
+        rts
+* 40 buckets per metadata row. For 80 columns floor(col/2)
+* is unique among nonoverlapping two-cell glyph leads: their
+* columns differ by at least two. In 40 columns use col itself.
+* Retain the row ring for the JIS records; no per-cell RAM map.
+kanji_code_address
+        lda     krow
+        adda    maprow
+        cmpa    nrows
+        blo     kanji_code_row
+        suba    nrows
+kanji_code_row
+        ldb     #120
+        mul
+        pshs    d
+        ldb     kcol
+        lda     ncols
+        cmpa    #40
+        beq     kanji_code_col
+        lsrb
+kanji_code_col
+        lda     #3
+        mul
+        addd    ,s++
+        addd    #kcodes
+        tfr     d,x
+        rts
+kanji_code_store
+        pshs    d,x,y,u
+        lbsr    kanji_code_address
+        ldd     kanji_jis
+        std     ,x
+        lda     attr
+        sta     2,x
+        puls    d,x,y,u,pc
+kanji_code_read
+        pshs    x,y,u
+        lbsr    kanji_code_address
+        lda     2,x
+        sta     ct_kattr
+        ldd     ,x
+        puls    x,y,u,pc
+
+* Preserve graphics planes outside the active plane mask.
+* A = color; AFE1 bits 3..5 inhibit writes to inactive planes.
+kanji_plane_control
+        anda    activegfx
+        anda    #7
+        pshs    a
+        lda     activegfx
+        coma
+        anda    #7
+        lsla
+        lsla
+        lsla
+        ora     ,s+
+        sta     $afe1
+        rts
+graphics_address
+        lda     krow
+        ldb     #5
+        mul
+        tfr     b,a
+        clrb
+* Hardware AFE8/9 already applies the active page origin.
+        addb    kcol
+        adca    #0
+        pshs    a
+        lda     ncols
+        cmpa    #40
+        puls    a
+        bne     kanji_address_ready
+        addb    kcol
+        adca    #0
+kanji_address_ready
+        anda    #$7f
+        tfr     d,x
+        rts
+erase_at_cursor
+        lda     row
+        sta     krow
+        lda     col
+        sta     kcol
+        bra     erase_one
+* Clear both halves of any Kanji touched by a single-cell operation.
+erase_one
+        pshs    d,x,y,u
+        lbsr    kanji_cell
+        anda    #3
+        lbeq    erase_one_done
+        cmpa    #2
+        bne     erase_pair
+        dec     kcol
+        lbsr    kanji_cell
+erase_pair
+        clr     1,x
+        lda     ncols
+        cmpa    #40
+        beq     erase_metadata_done
+        leax    2,x
+        cmpx    #$9000
+        blo     erase_marker_right
+        ldx     #$8000
+erase_marker_right
+        clr     1,x
+erase_metadata_done
+        ldd     kcount
+        subd    #1
+        std     kcount
+        lbsr    graphics_address
+        clra
+        lbsr    kanji_plane_control
+        ldy     #16
+        ifdef   NATIVE6309
+        clrd
+erase_raster
+        cmpx    #$7fff
+        beq     erase_split
+        std     ,x
+        bra     erase_step
+erase_split
+        sta     ,x
+        stb     >0
+erase_step
+        leax    80,x
+        cmpx    #$8000
+        blo     erase_next
+        leax    -32768,x
+erase_next
+        leay    -1,y
+        bne     erase_raster
+        else
+erase_raster
+        clra
+        clrb
+        sta     ,x+
+        cmpx    #$8000
+        blo     erase_right
+        ldx     #0
+erase_right
+        stb     ,x
+        leax    79,x
+        tfr     x,d
+        anda    #$7f
+        tfr     d,x
+        leay    -1,y
+        bne     erase_raster
+        endc
+* Both text cells were transparent blank cells; no stale glyph remains.
+erase_one_done
+        puls    d,x,y,u,pc
+erase_range
+        tfr     d,u
+range_loop
+        cmpu    #0
+        beq     range_done
+        ldd     kcount
+        beq     range_done
+        lda     kcol
+        pshs    a
+        lbsr    erase_one
+        puls    a
+        inca
+        cmpa    ncols
+        blo     range_next
+        clra
+        inc     krow
+range_next
+        sta     kcol
+        leau    -1,u
+        bra     range_loop
+range_done
+        rts
+
+scroll_kanji
+* Stock D3A0..D3DC: full-screen hardware text scroll (flag 6)
+* without graphics coupling (flag 14) leaves graphics stationary.
+* Retain the legacy coupled policy for other console configurations.
+        lda     conflags+1
+        bita    #$40
+        beq     scroll_coupled
+        lda     conflags
+        bita    #$40
+        bne     scroll_coupled
+        lbra    forget_kanji_map
+scroll_coupled
+        ldd     kcount
+        beq     scroll_map_origin
+* Retire the old top row before advancing either graphics or map origin.
+* Its cleared metadata becomes the new bottom row.
+        clr     krow
+        clr     kcol
+        clra
+        ldb     ncols
+        lbsr    erase_range
+scroll_map_origin
+        inc     maprow
+        lda     maprow
+        cmpa    nrows
+        blo     scroll_gstart
+        clr     maprow
+scroll_gstart
+        lda     activegfx
+        lbsr    gfx_origin_index
+        ldd     ,x
+        addd    #1280
+        std     ,x
+        lbra    sync_active_origin
+clear_kanji
+        ldd     kcount
+        beq     clear_gstart
+        clr     krow
+        clr     kcol
+        lda     ncols
+        ldb     nrows
+        mul
+        lbsr    erase_range
+clear_gstart
+        clr     maprow
+        lda     activegfx
+        lbsr    gfx_origin_index
+        ldd     #0
+        std     ,x
+        lbra    sync_active_origin
+
+* Stock console flag 12 (DP+50 bit 4 at E3D6) enables keyboard
+* SUB EVENT notification. E3FB sets event type 08; CB6A/CB6D
+* publish type and two data bytes, CB70 reads AFE7. CB5B polls AFF3.
+* Keep the existing raw FIFO as the producer queue in both modes.
+* AFF3 itself can reassert ATTENTION, so read it only with an event
+* outstanding. Do not overwrite event data until bit 7 acknowledges it.
+* Blocking GET and GET KEY also allow timer/PF events and ACKs.
+* Never consume normal cooked input here; flag 12 was rejected
+* at entry to both blocking commands.
+service_blocked_events
+        tst     eventbusy
+        lbne    service_key_event
+        tst     timer_events
+        lbne    service_key_event
+        lda     pf_irq_head
+        cmpa    pf_irq_tail
+        lbne    service_key_event
+        rts
+
+service_key_event
+* ACK handling is shared by timer and keyboard, independent of
+* console flag 12. Timer events are collected as one bit mask.
+        tst     eventbusy
+        beq     service_timer_event
+        lda     $aff3
+        bita    #$80
+        beq     service_key_done
+        clr     eventbusy
+service_timer_event
+        lda     end_pending
+        beq     service_timer_only
+        ldb     end_pending+1
+        std     $aff1
+        clr     end_pending
+        lda     #1
+        lbra    service_event_publish
+service_timer_only
+        com     timer_lock
+        lda     timer_events
+        clr     timer_events
+        clr     timer_lock
+        tsta
+        beq     service_key_check
+* Stock CB6D stores X as event data; the timer path does not
+* define a stable payload. Use zero for the two unused bytes.
+        clr     $aff1
+        clr     $aff2
+        bra     service_event_publish
+service_key_check
+* E3EE..E400: interrupt PF uses event 08 and raw D as payload,
+* regardless of console flag 12. Queue separate from cooked input.
+        lda     pf_irq_head
+        cmpa    pf_irq_tail
+        beq     service_cooked_event
+        ldx     #pf_irq_fifo
+        ldb     a,x
+        inca
+        anda    #$1f
+        sta     pf_irq_head
+        lda     #1
+        std     $aff1
+        lda     #8
+        bra     service_event_publish
+service_cooked_event
+        lda     conflags
+        bita    #$10
+        beq     service_key_done
+service_key_next
+        lbsr    cooked_dequeue
+        cmpa    #$80
+        beq     service_key_done
+* Translated cooked key: FD21 flags=0, FD22 character.
+        tsta
+        bne     service_key_next
+        std     $aff1
+        lda     #8
+service_event_publish
+        sta     $aff0
+        inc     eventbusy
+        tst     $afe7
+service_key_done
+        rts
+
+* FIRQ hardware latch bit 0 is keyboard. Preserve full registers used.
+firq
+        pshs    d,x
+        lda     firqreg
+        bita    #1
+        beq     firq_done
+        ldd     keyreg
+        bita    #2
+        bne     firq_done
+        lbsr    pf_interrupt_key
+        bcs     firq_done
+        bsr     queue_key
+firq_done
+        puls    d,x
+        rti
+queue_key
+        pshs    d
+        lda     tail
+        inca
+        anda    #$3f
+        cmpa    head
+        beq     queue_full
+        ldx     #fifo
+        ldb     tail
+        lslb
+        leax    b,x
+        sta     tail
+        puls    d
+        std     ,x
+        rts
+queue_full
+        puls    d,pc
+* FIRQ diverts interrupt-enabled PFs before the ordinary raw FIFO.
+* Preserve D for non-interrupt keys. Overflow drops the newest event,
+* matching the existing bounded raw queue policy.
+pf_interrupt_key
+        pshs    d
+        cmpa    #1
+        bne     pf_interrupt_no
+        bitb    #$10
+        bne     pf_interrupt_no
+        andb    #$0f
+        lbsr    pf_slot
+        bcs     pf_interrupt_no
+        tst     ,x
+        bpl     pf_interrupt_no
+        puls    d
+        pshs    b
+        lda     pf_irq_tail
+        inca
+        anda    #$1f
+        cmpa    pf_irq_head
+        beq     pf_interrupt_full
+        ldx     #pf_irq_fifo
+        ldb     pf_irq_tail
+        leax    b,x
+        puls    b
+        stb     ,x
+        sta     pf_irq_tail
+        orcc    #1
+        rts
+pf_interrupt_full
+        leas    1,s
+        orcc    #1
+        rts
+pf_interrupt_no
+        puls    d
+        andcc   #$fe
+        rts
+irq
+        tst     $afe5
+        rti
+nmi
+        tst     kbd_init_ticks
+        beq     nmi_key_init_done
+        dec     kbd_init_ticks
+nmi_key_init_done
+        tst     timer_lock
+        beq     timer_nmi_ready
+        inc     timer_pending
+        rti
+timer_nmi_ready
+* NMI saves the full CPU frame; only use common 6809 registers.
+        lbsr    timer_tick
+timer_nmi_pending
+        tst     timer_pending
+        beq     timer_nmi_done
+        dec     timer_pending
+        lbsr    timer_tick
+        bra     timer_nmi_pending
+timer_nmi_done
+* Stock E57C draws the clock inside the NMI service, not only
+* while READY. All timer updates are complete before rendering.
+        lda     clock_flags
+        cmpa    #3
+        bne     timer_nmi_return
+        lbsr    service_clock
+timer_nmi_return
+        rti
+* E510..E57C: hour/minute/second/tick, increment from low end.
+* Stock E524 BLO: reset fields at or above their limit.
+timer_tick
+        ldx     #timer_state+5
+        ldu     #timer_limits
+        ldb     #4
+timer_tick_carry
+        inc     ,-x
+        lda     ,x
+        cmpa    ,u+
+        blo     timer_alarm
+        clr     ,x
+        lda     clock_flags
+        ora     #2
+        sta     clock_flags
+        decb
+        bne     timer_tick_carry
+        lda     timer_state
+        bita    #8
+        beq     timer_alarm
+        lda     timer_events
+        ora     #$40
+        sta     timer_events
+timer_alarm
+        lda     timer_state
+        bita    #1
+        beq     timer_down
+        ldd     timer_state+1
+        cmpd    timer_state+5
+        bne     timer_down
+        ldd     timer_state+3
+        cmpd    timer_state+7
+        bne     timer_down
+        lda     timer_events
+        ora     #$10
+        sta     timer_events
+timer_down
+* Always decrement the 32-bit binary count, including zero -> FFFFFFFF.
+        ldd     timer_state+11
+        subd    #1
+        std     timer_state+11
+        bcc     timer_down_check
+        ldd     timer_state+9
+        subd    #1
+        std     timer_state+9
+        rts
+timer_down_check
+        cmpd    #0
+        bne     timer_tick_done
+        ldd     timer_state+9
+        bne     timer_tick_done
+        ldd     timer_state+13
+        std     timer_state+9
+        ldd     timer_state+15
+        std     timer_state+11
+        lda     timer_state
+        bita    #2
+        beq     timer_tick_done
+        ldb     timer_events
+        orb     #$20
+        stb     timer_events
+        bita    #4
+        beq     timer_tick_done
+        eora    #2
+        sta     timer_state
+timer_tick_done
+        rts
+timer_limits
+        fcb     50,60,60,24
+unused
+        rti
+crtc_init
+* Stock 80x25, 400-line CRTC timing (CDD7h and CDE9h tables).
+* R9 must be 15: the Japanese CP/M-86 loader selects raster 15.
+        fcb     $35,$28,$2c,$04,$1a,$08,$19,$19,$00,$0f
+* Full-height blinking cursor (16 rasters per 80x25 character).
+        fcb     $40,$0f,0,0,0,0
+rom_payload_end
+* Versioned opt-in idle hint, separate from the ANK metadata.
+* The firmware does not require emulator support for this hint.
+* Negative fill is a build-time error if firmware exceeds its budget.
+        fill    $ff,$efe0-*
+        fcc     "FM11I1"
+        fdb     idle_wait
+* Fixed data-only area, loaded from configured ANK image by the
+* emulator or patched into the ROM file before physical use.
+        fcc     "FM11ANK1"
+ank_font
+        fill    0,$1000
+        fill    $ff,$fff0-*
+        fdb     unused     * 6309 illegal-instruction/divide trap
+        fdb     unused,unused,firq,irq,unused,nmi,reset

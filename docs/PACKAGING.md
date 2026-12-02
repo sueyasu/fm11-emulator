@@ -1,0 +1,45 @@
+# Ubuntu 24.04 LTS packaging (amd64)
+
+Build on Ubuntu 24.04 with the normal build dependencies plus dpkg-dev and
+binutils. Shared libraries are installed by APT, never bundled. AppImage
+distribution is discontinued.
+
+```sh
+sudo apt install dpkg-dev binutils
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release -DFM11_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build build-release -j"$(nproc)"
+python3 tools/make_compatible_font_roms.py \
+  --shinonome-ank fonts/shnm8x16r.bdf \
+  --shinonome-kanji fonts/shnmk16.bdf \
+  --unscii fonts/unscii-16.hex --k8x12 fonts/k8x12.bdf \
+  --output build-release/roms/compatible \
+  --provenance build-release/roms/compatible/font-provenance.json
+python3 tools/package_deb.py --build build-release --version 0.1
+dpkg-deb --info build-release/fm11-emulator_0.1_amd64.deb
+dpkg-deb --contents build-release/fm11-emulator_0.1_amd64.deb
+sudo apt install ./build-release/fm11-emulator_0.1_amd64.deb
+```
+
+The version is an example. dpkg-shlibdeps generates versioned dependencies
+from the installed ELF and Ubuntu package metadata. Python is a runtime
+dependency for the disassembly adapter; OpenGL and Japanese GUI fonts are
+recommended. External MAME unidasm is optional and not bundled.
+
+The native package includes all seven compatible ROMs, configuration
+examples, desktop entry, icon, catalogs, and third-party notices. The
+`builtin` INI token selects installed ROMs; existing settings are preserved.
+Run from an unrelated directory using a fresh XDG_CONFIG_HOME for initial
+launch testing. Uninstall with `sudo apt remove fm11-emulator`.
+
+Font input hashes and upstream notices specified in fonts/font-sources.json
+remain mandatory. The package rejects unexpected ELF files and collects
+static GUI notices from the fetched sources. Review the manifest in
+/usr/share/licenses/fm11emu/payload-manifest.json before publication.
+No guest OS images or external ROMs are included. System shared libraries
+are not redistributed, so their source packages are not collected by this
+workflow. The MIT license and third-party license terms remain unchanged.
+
+Test on a clean Ubuntu 24.04 installation: APT dependency resolution,
+desktop launch, both CPU boot paths, GUI localization, ROM defaults,
+configuration persistence, headless mode and uninstall. Do not publish
+until these tests pass.

@@ -1,0 +1,30 @@
+name: Linux build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDL2 frontend build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev libgl1-mesa-dev libfontconfig1-dev libx11-dev libwayland-dev gettext nasm dpkg-dev binutils
+      - name: Configure
+        run: cmake -S . -B build -DFM11_BUILD_SDL=ON -DFM11_BUILD_TESTS=ON
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - name: Configure release without developer targets
+        run: cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release -DFM11_BUILD_SDL=ON
+      - name: Check release target inventory
+        run: |
+          python3 tests/check_release_build.py build-release
+      - name: Build release
+        run: cmake --build build-release --parallel
+      - name: Check release artifacts
+        run: |
+          python3 tests/check_release_build.py build-release --built

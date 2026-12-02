@@ -1,0 +1,44 @@
+{
+  "shinonome_ank": {
+    "version": "0.9.11p1",
+    "url": "https://github.com/code4fukui/shinonome-font",
+    "file": "shnm8x16r.bdf",
+    "notices": [
+      "shinonome/LICENSE",
+      "shinonome/AUTHORS"
+    ],
+    "sha256": "26eae5a2a057c5756b26f6343f235c0967996e6c1316eff38b94ccc31396d078",
+    "version_evidence": "matched published third-party archive inventory; original archive not directly verified"
+  },
+  "shinonome_kanji": {
+    "version": "0.9.11p1",
+    "url": "https://github.com/code4fukui/shinonome-font",
+    "file": "shnmk16.bdf",
+    "notices": [
+      "shinonome/LICENSE",
+      "shinonome/AUTHORS"
+    ],
+    "sha256": "9965accd5bdbe03bf9395b8dd26dfa4465f4ffa6e9f447c5cb8258644fa1f468",
+    "version_evidence": "matched published third-party archive inventory; original archive not directly verified"
+  },
+  "unscii": {
+    "version": "unknown",
+    "url": "https://viznut.fi/unscii/",
+    "file": "unscii-16.hex",
+    "notices": [
+      "unscii/LICENSE.txt"
+    ],
+    "sha256": "2642c8b748fa81f24d76772d70c55faa720d98fadfec8133daf89136c5c8bfb1",
+    "version_evidence": "2.1 candidate; exact upstream release not verified"
+  },
+  "k8x12": {
+    "version": "2021-05-05 (inferred)",
+    "url": "https://littlelimit.net/k8x12.htm",
+    "file": "k8x12.bdf",
+    "notices": [
+      "k8x12/LICENSE.txt"
+    ],
+    "sha256": "97361b327b410c2cd6e8fe87ed3873387229e76af13829931d6987f267585277",
+    "version_evidence": "inferred from 2015-2021 copyright and release history; upstream hash not verified"
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "shinonome_ank": {
+    "version": "REPLACE_WITH_ACTUAL_VERSION",
+    "url": "https://github.com/code4fukui/shinonome-font",
+    "file": "shnm8x16r.bdf",
+    "notices": [
+      "shinonome/LICENSE",
+      "shinonome/AUTHORS"
+    ]
+  },
+  "shinonome_kanji": {
+    "version": "REPLACE_WITH_ACTUAL_VERSION",
+    "url": "https://github.com/code4fukui/shinonome-font",
+    "file": "shnmk16.bdf",
+    "notices": [
+      "shinonome/LICENSE",
+      "shinonome/AUTHORS"
+    ]
+  },
+  "unscii": {
+    "version": "REPLACE_WITH_ACTUAL_VERSION",
+    "url": "https://viznut.fi/unscii/",
+    "file": "unscii-16.hex",
+    "notices": [
+      "unscii/LICENSE.txt"
+    ]
+  },
+  "k8x12": {
+    "version": "REPLACE_WITH_ACTUAL_VERSION",
+    "url": "https://littlelimit.net/k8x12.htm",
+    "file": "k8x12.bdf",
+    "notices": [
+      "k8x12/LICENSE.txt"
+    ]
+  }
+}

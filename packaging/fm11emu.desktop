@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=FM-11 Emulator
+Comment=Fujitsu FM-11 emulator
+Exec=fm11-sdl
+Icon=fm11emu
+Terminal=false
+Categories=System;Emulator;
