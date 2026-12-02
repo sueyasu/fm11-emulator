@@ -35,9 +35,15 @@ cd ../mame-0285
 git rev-parse HEAD
 git apply --check "$FM11_ROOT/tools/mame/unidasm-nec80.patch"
 git apply "$FM11_ROOT/tools/mame/unidasm-nec80.patch"
-make TOOLS=1 EMULATOR=0 -j"$(nproc)"
+make TOOLS=1 EMULATOR=0 USE_QTDEBUG=0 REGENIE=1 -j"$(nproc)"
 export FM11_UNIDASM="$PWD/unidasm"
 ```
+
+The command disables the unnecessary Qt debugger and regenerates the
+build project files. Qt development packages are not needed for this
+configuration. If stale generated build files still cause Qt compilation
+errors, run `make clean` and repeat the build command; this preserves the
+applied source patch.
 
 Check that the printed HEAD matches the pinned commit above. If your
 build places unidasm elsewhere, set FM11_UNIDASM to its actual path.
