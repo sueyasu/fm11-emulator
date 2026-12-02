@@ -1204,7 +1204,7 @@ if(FM11_BUILD_TESTS)
     endforeach()
 endif()
 
-# RE-2C: shared standalone CPU engine for production and tests.
+# Shared standalone 6809/6309 CPU engine for production and tests.
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
     set(FM11_6X09_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mame6x09)
     # Fixed per-model continuation policies. Use a fresh generated path

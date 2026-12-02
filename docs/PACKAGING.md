@@ -1,8 +1,10 @@
 # Ubuntu 24.04 LTS packaging (amd64)
 
 Build on Ubuntu 24.04 with the normal build dependencies plus dpkg-dev and
-binutils. Shared libraries are installed by APT, never bundled. AppImage
-distribution is discontinued.
+binutils. Shared libraries are installed by APT, never bundled.
+The required guest font inputs and their license notices are included in
+fonts/. NASM and lwasm are required for the firmware; gettext is required
+for the release message catalogs.
 
 ```sh
 sudo apt install dpkg-dev binutils
@@ -31,10 +33,16 @@ examples, desktop entry, icon, catalogs, and third-party notices. The
 Run from an unrelated directory using a fresh XDG_CONFIG_HOME for initial
 launch testing. Uninstall with `sudo apt remove fm11-emulator`.
 
-Font input hashes and upstream notices specified in fonts/font-sources.json
-remain mandatory. The package rejects unexpected ELF files and collects
+The tracked font inputs and upstream notices are specified in
+fonts/font-sources.json. Packaging verifies their hashes. The package rejects unexpected ELF files and collects
 static GUI notices from the fetched sources. Review the manifest in
 /usr/share/licenses/fm11emu/payload-manifest.json before publication.
+Run the independent final package verifier before release:
+
+```sh
+python3 tests/check_release_deb.py build-release/fm11-emulator_0.1_amd64.deb --smoke
+```
+
 No guest OS images or external ROMs are included. System shared libraries
 are not redistributed, so their source packages are not collected by this
 workflow. The MIT license and third-party license terms remain unchanged.

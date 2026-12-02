@@ -147,12 +147,9 @@ MAME unidasm
   Optional external disassembler, invoked through tools/disassemble.py.
   MAME as a whole is licensed under GPL-2.0-or-later; many individual
   source files, including src/tools/unidasm.cpp, are BSD-3-Clause.
-  The optional tools/mame/unidasm-nec80.patch modifies that upstream
-  file; retain its upstream copyright and license when applying it.
   The external unidasm tool and MAME device framework are not linked into
-the emulator; the separately licensed CPU adaptation is described in
-section 6. A redistributed unidasm
-  executable must comply with the licenses of its actual sources.
+  the emulator; the separately licensed CPU adaptation is described in
+  section 6. The unidasm executable is not distributed with this project.
   https://docs.mamedev.org/license.html
   https://github.com/mamedev/mame
 
@@ -161,18 +158,20 @@ toolchains are external build or development tools. They are not
 embedded merely by using them to build or test this project.
 See each tool's own license if redistributing the tool itself.
 
-The original FM-11 emulator's Sim09 and SimZ80 CPU implementations
-have been removed from the current tree. Other inherited material and
-historical revisions remain subject to their original authors' rights.
-Remaining provenance review and replacement must be completed before
-redistribution of a verified new source or binary release. This notice
-does not grant rights not granted by the original authors.
+Third-party material remains subject to its applicable license terms.
+This notice does not grant rights not granted by the respective authors.
 
 4. Distribution of binary packages
 -----------------------------------
 
-This is a direct-component inventory. The packaging workflow records
-actual payload hashes, package versions and collected notices separately. The precise versions and transitive dependencies depend on the build host and packaging process.
+The Ubuntu 24.04 amd64 Debian package contains the emulator, compatible
+firmware and font ROMs, and accompanying third-party notices. System shared
+libraries are installed through APT and are not bundled. The packaging
+workflow records payload hashes, static dependency revisions, font input
+and output provenance, and collected notices. Retain all applicable
+copyright and license notices when redistributing the package.
+The source repository includes the four font inputs and their notices
+under fonts/; see fonts/font-sources.json for hashes and version evidence.
 
 Original Fujitsu firmware, operating systems and applications obtained
 separately by the user are not licensed by this project. All product
@@ -203,16 +202,8 @@ TFM restart, arithmetic flags and timing, and indexed timing.
 Local FM-11 integration code is original project code under MIT.
 This is not a license grant for unrelated MAME files.
 
-7. Optional MAME disassembler patch and external test inputs
------------------------------------------------------------
-
-  tools/mame/unidasm-nec80.patch includes context from MAME's
-  src/tools/unidasm.cpp (BSD-3-Clause; current upstream copyright
-  holder Aaron Giles). Preserve the upstream copyright notice and
-  BSD-3-Clause conditions. See third_party/mame6x09/LICENSE for the
-  BSD-3-Clause terms; attribution for this patch context is Aaron Giles,
-  not the 6x09 authors. Exact historical patch base remains to be verified.
-  https://github.com/mamedev/mame/blob/master/src/tools/unidasm.cpp
+7. External test inputs
+-----------------------
 
   SingleStepTests/8088, SingleStepTests/v20 and SingleStepTests/z80
   are external MIT-licensed test datasets and are not vendored here.

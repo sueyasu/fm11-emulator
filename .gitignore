@@ -10,7 +10,7 @@ CMakeUserPresets.json
 
 /tests/__pycache__/
 
-# Local font inputs and notices; track provenance metadata only.
+# Track only the four required font inputs, their metadata and notices.
 /fonts/*
 !/fonts/font-sources.json
 !/fonts/shnm8x16r.bdf

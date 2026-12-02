@@ -50,9 +50,9 @@ for listing entries; atomic bitmaps allow the execution workers to read them
 safely without blocking. Main8088 breakpoints
 are matched against the 20-bit physical CS:IP address.
 
-Stage 3-B-1: external MAME `unidasm` integration (complete)
+## External MAME `unidasm` integration
 
-Obtain the MAME `unidasm` executable for Stage 3-B-1. **Ubuntu 24.04 LTS
+Obtain the MAME `unidasm` executable to enable disassembly. **Ubuntu 24.04 LTS
 `mame-tools` does not include `unidasm`** (confirmed against the Ubuntu
 package file list), whereas newer Ubuntu releases such as 26.04 do.
 
@@ -82,8 +82,8 @@ usage because an input file is required).
 The monitor keeps its `dis`/`u` interface and invokes
 `tools/disassemble.py` only on demand. The Python adapter sends the
 side-effect-free memory snapshot to MAME `unidasm` using binary stdin.
-There are no emulator-local opcode tables, and the MAME source is not
-vendored into this repository. `FM11_UNIDASM` can override the
+The adapter has no local disassembler opcode tables. The external
+MAME disassembler source is not vendored into this repository. `FM11_UNIDASM` can override the
 executable path, including a custom MAME build.
 
 CPU mapping (MAME's architecture identifiers):
@@ -95,7 +95,7 @@ CPU mapping (MAME's architecture identifiers):
   original 8088 is not verified by this general-purpose mode)
 - V20 native mode: `nec`
 
-Stage 3-B-3: final integration checks
+## Disassembly behavior and regression checks
 
 The monitor captures at most `16 * COUNT` bytes, wrapping the selected
 CPU's visible address space at 64 KiB for 6809/6309/Z80 and 1 MiB for
@@ -117,12 +117,13 @@ overrides; V20 native mode and V20/8080 jump sequences; V20 CALLN/RETEM;
 display after `step`. The unidasm integration checks do not implement
 CPU opcode decoding locally.
 
-To require *actual* patched MAME NEC 8080 verification, set
-`FM11_REQUIRE_NEC80=1`; this turns an otherwise skipped nec80
-integration check into a failure if the patch is missing.
+V20 8080-mode disassembly requires an external unidasm build that
+supports the nec80 architecture. No patch for unidasm is distributed
+here. To require this optional integration check, set
+`FM11_REQUIRE_NEC80=1`; the test fails if nec80 is unavailable.
 
 ```sh
-export FM11_UNIDASM=/absolute/path/to/patched/unidasm
+export FM11_UNIDASM=/absolute/path/to/nec80-enabled/unidasm
 export FM11_REQUIRE_NEC80=1
 cmake --build build
 ctest --test-dir build -R 'unidasm_|debug_monitor' --output-on-failure
