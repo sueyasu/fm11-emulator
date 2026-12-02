@@ -65,7 +65,7 @@ fm11-sdl
 | `ank.bin` | 互換 ANK フォント ROM |
 | `kanji.bin` / `kanji2.bin` | 互換漢字 ROM（第1・第2水準） |
 
-互換フォント ROM は東雲フォントなどのフリーなフォントに基づいて生成しています。また、互換サブシステム ROM はオリジナル ROM の完全な再現ではありません。未対応・部分対応の機能や表示の違いがあります。詳しくは [互換サブシステムの対応状況](roms/compatible/SUBSYSTEM-STATUS.md) を参照してください。
+互換フォント ROM は東雲フォント、UNSCII、k8x12 に基づいて生成しています。生成元フォントとライセンス文書は `fonts/` に収録しています。deb パッケージには生成済みの互換 ROM が含まれます。また、互換サブシステム ROM はオリジナル ROM の完全な再現ではありません。未対応・部分対応の機能や表示の違いがあります。詳しくは [互換サブシステムの対応状況](roms/compatible/SUBSYSTEM-STATUS.md) を参照してください。
 
 ## 利用上の注意
 
@@ -78,6 +78,7 @@ fm11-sdl
 - [ソースからのビルド手順（日本語）](docs/BUILD.md)
 - [開発者・技術資料（英語）](docs/DEVELOPMENT.md)
 - [互換フォント ROM の生成方法（英語）](roms/compatible/FONTS.md)
+- [deb パッケージの作成・検証方法（英語）](docs/PACKAGING.md)
 
 ## ライセンス
 

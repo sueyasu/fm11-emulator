@@ -1,4 +1,10 @@
-# Stage 1-A: CPU timing regression baseline
+# CPU timing regression notes
+
+The stage-by-stage notes below describe historical timing work; they are
+not a current inventory of CPU implementations. The current cores are
+in src/core/X86Core.cpp, src/core/Z80Core.cpp, third_party/chips and
+third_party/mame6x09/standalone. Use the current CTest suite to validate
+the build.
 
 This stage adds a data-driven, CPU-crossing **single-instruction** cycle
 comparison, without changing any CPU interpreter or device timing. It is a
@@ -48,9 +54,7 @@ in force.
 | 8088 | Coarse opcode table and memory/branch increments | Effective-address and bus/queue timing |
 | V20 | Derived 8088 table, coarse 8080 emulation | Independent native and 8080 timing |
 
-Sources: `src/core/sim09/45_timing.inc`,
-`src/core/Z80Timing.h`, `src/boards/Main8088Board.cpp`,
-and the existing `tests/*timing*.cpp` and `tests/*cycles*.cpp`.
+This table describes an earlier timing baseline, not the current source tree.
 
 ## Exit criteria for Stage 1-A
 
@@ -221,15 +225,11 @@ References:
 
 ## Stage 1-C follow-up: HD6309 coverage and variable timing
 
-The HD6309 opcode dispatch inventory is captured as
-`tests/data/hd6309_opcode_baseline.csv` and checked by
-`hd6309_opcode_coverage`. There are **436 executable opcode forms**
-(235 primary / 118 page-10 / 83 page-11), plus two prefix bytes.
-Of the three 256-byte opcode pages, 330 encodings are undefined.
-This manifest is **source-derived**, not a 436-entry independent
-datasheet transcription. The audit prevents silent opcode loss and
-new zero-cycle entries. It found and corrected the missing five-cycle
-`LDQ #imm` base timing ($CD).
+The current HD6309 opcode reference is
+`tests/data/hd6309_opcode_reference.csv`, checked by
+`hd6309_opcode_coverage`. It contains 436 documented executable opcode
+forms; the reference sources are recorded in the CSV. The earlier timing
+work corrected the five-cycle `LDQ #imm` base timing ($CD).
 
 `cpu6309_indexed_cycles` now also checks the legality of all 256
 postbytes in both modes. The seven illegal HD6309 postbytes are $92,

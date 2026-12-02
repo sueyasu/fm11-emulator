@@ -1,7 +1,8 @@
-# Compatible font ROM generation (initial implementation)
+# Compatible font ROM generation
 
-Uses Python 3.10+ only. Obtain the original upstream fonts and their
-license texts; no Fujitsu ROM image is used as input.
+Uses Python 3.10+ only. The required font inputs and upstream license
+notices are included in the repository under fonts/. No Fujitsu ROM
+image is used as input. Upstream sources:
 
 - Shinonome 8x16 JIS X 0201 and 16x16 JIS X 0208 Gothic BDF
   (shnm8x16r.bdf, shnmk16.bdf):
@@ -15,11 +16,12 @@ Run from the repository root:
 
 ```sh
 python3 tools/make_compatible_font_roms.py \
-  --shinonome-ank /path/to/shnm8x16r.bdf \
-  --shinonome-kanji /path/to/shnmk16.bdf \
-  --unscii /path/to/unscii-16.hex \
-  --k8x12 /path/to/k8x12.bdf \
-  --output build/roms/compatible
+  --shinonome-ank fonts/shnm8x16r.bdf \
+  --shinonome-kanji fonts/shnmk16.bdf \
+  --unscii fonts/unscii-16.hex \
+  --k8x12 fonts/k8x12.bdf \
+  --output build/roms/compatible \
+  --provenance build/roms/compatible/font-provenance.json
 ```
 
 The ANK image is 4096 bytes; both Kanji banks are 131072 bytes.
@@ -28,8 +30,8 @@ left/right bytes. First-level placement follows the observed ROM
 block organization; second-level placement uses the existing firmware
 selector implementation. JIS78 code swaps and four relocated
 variants are handled; minor historical glyph-form differences remain.
-This is an initial generator: verify real font inputs and stock
-display firmware before treating the images as release-ready.
+The generated images can be used with the compatible display firmware.
+Use the release verifier below before packaging.
 
 Do not distribute generated ANK data without the original copyright
 and license notices of all input fonts. The AN and K glyphs use native Shinonome 8x16 bitmaps, except for a
@@ -55,8 +57,8 @@ the standard 20 KiB ROM size and makes the same data visible to the
 sub CPU without additional hardware registers. For a physical ROM
 image, insert the 4096-byte generated ank.bin at file offset 3FF0h
 (e.g. `dd if=ank.bin of=display6809.bin bs=1 seek=16368 conv=notrunc`).
-Keep the 8-byte marker and final vectors intact. Font files themselves
-are not added to source control. Firmware performs raster conversion.
+Keep the 8-byte marker and final vectors intact. Firmware performs raster
+conversion. The source font inputs are tracked; generated ROMs are not.
 
 ## Release provenance
 
@@ -78,14 +80,12 @@ and noncommercial copying, modification and redistribution without
 warranty (https://littlelimit.net/font.htm). Record actual releases;
 2021-05-05 is an available k8x12 BDF release, not an asserted local version.
 
-The tracked `fonts/font-sources.json` records the four developer-supplied
-input hashes and version evidence, distinguishing inferred and unknown
-versions. Place the local inputs and complete notices at the paths listed
-in that file (relative to `fonts/`). For different input files, copy
-`font-sources.example.json` and record their own provenance. Preserve the complete notices from the actual
-upstream distribution, including any additional notices in the archive.
-If supplied only on a website, save the applicable upstream notice locally.
-Generate the ROMs with the existing --provenance option, then run:
+The tracked `fonts/font-sources.json` records the four input hashes,
+source URLs and version evidence, distinguishing inferred and unknown
+versions. The inputs and notices are already present at the listed paths
+(relative to fonts/). When replacing an input, update its metadata and
+preserve the complete corresponding upstream notices. Generate the ROMs
+with the --provenance option, then run:
 
 ```sh
 python3 tools/verify_font_release.py \
@@ -101,4 +101,4 @@ three output hashes and sizes, then copies complete notice files into
 separate component directories. Include the output directory in the
 release notice bundle. It does not authenticate an upstream download or
 infer licensing from filenames; verify the recorded versions and notices
-against the actual distribution. Do not commit local font inputs.
+against the actual distribution. Do not commit generated ROMs or unrelated local font inputs.

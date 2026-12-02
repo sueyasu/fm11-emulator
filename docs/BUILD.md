@@ -48,7 +48,18 @@ cmake --build build-release --target fm11-compatible-boot8088
 cmake --build build-release --target fm11-compatible-display
 ```
 
-互換 ANK・漢字 ROM は別途、[フォント生成手順](../roms/compatible/FONTS.md) に従って生成してください。入力フォントの著作権・ライセンス表示は配布時にも保持してください。
+互換 ANK・漢字 ROM は、リポジトリ内の `fonts/` に収録されたフォントから別途生成します。追加のフォント取得は不要です。
+
+```sh
+python3 tools/make_compatible_font_roms.py \
+  --shinonome-ank fonts/shnm8x16r.bdf \
+  --shinonome-kanji fonts/shnmk16.bdf \
+  --unscii fonts/unscii-16.hex --k8x12 fonts/k8x12.bdf \
+  --output build-release/roms/compatible \
+  --provenance build-release/roms/compatible/font-provenance.json
+```
+
+詳細は [フォント生成手順](../roms/compatible/FONTS.md) を参照してください。入力フォントの著作権・ライセンス表示は配布時にも保持してください。Ubuntu 24.04 LTS (amd64) 用 deb の作成・検証手順は [PACKAGING.md](PACKAGING.md) を参照してください。
 
 設定ファイル例は [EX](../config/fm11emu.conf.example) および [BS](../config/fm11bs.conf.example) を参照し、生成した ROM やディスクのパスを指定します。
 
