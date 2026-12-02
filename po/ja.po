@@ -1,0 +1,392 @@
+# FM-11 Emulator GUI messages.
+# Copyright (C) 2026 sueyasu
+# Distributed under the same MIT license as the emulator.
+msgid ""
+msgstr ""
+"Project-Id-Version: fm11emu\n"
+"Language: ja\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "File"
+msgstr "ファイル"
+
+msgid "Settings"
+msgstr "設定"
+
+msgid "Help"
+msgstr "ヘルプ"
+
+msgid "Configuration..."
+msgstr "環境設定..."
+
+msgid "Font"
+msgstr "フォント"
+
+msgid "Reset machine"
+msgstr "リセット"
+
+msgid "Exit"
+msgstr "終了"
+
+msgid "2HD floppy"
+msgstr "2HD FDD"
+
+msgid "2D floppy"
+msgstr "2D FDD"
+
+msgid "(empty)"
+msgstr "(空)"
+
+msgid "(no disk)"
+msgstr "(ディスクなし)"
+
+msgid "Drive "
+msgstr "ドライブ "
+
+msgid "Selected:"
+msgstr "選択中:"
+
+msgid "Choose image..."
+msgstr "イメージを選択..."
+
+msgid "Eject now"
+msgstr "取り出し"
+
+msgid "Resume"
+msgstr "再開"
+
+msgid "Pause"
+msgstr "一時停止"
+
+msgid "Keyboard shortcuts"
+msgstr "キーボードショートカット"
+
+msgid "About"
+msgstr "バージョン情報"
+
+msgid "English font"
+msgstr "英文フォント"
+
+msgid "Japanese font"
+msgstr "日本語フォント"
+
+msgid "Size (px)"
+msgstr "サイズ (px)"
+
+msgid "Apply"
+msgstr "適用"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Close"
+msgstr "閉じる"
+
+msgid "OK"
+msgstr "OK"
+
+msgid "Machine reset failed"
+msgstr "リセットに失敗しました"
+
+msgid "Floppy image exchange failed"
+msgstr "フロッピーイメージの交換に失敗しました"
+
+msgid "Ctrl+F10: settings   F2: pause/resume"
+msgstr "Ctrl+F10: 環境設定   F2: 一時停止/再開"
+
+msgid "F1: 200/400-line view   Ctrl+F12: exit"
+msgstr "F1: 200/400 ライン切り替え   Ctrl+F12: 終了"
+
+msgid "About FM-11 Emulator"
+msgstr "FM-11 Emulator について"
+
+msgid "FM-11 Emulator"
+msgstr "FM-11 Emulator"
+
+msgid "Settings GUI: Dear ImGui + ImGuiFileDialog"
+msgstr "設定 GUI: Dear ImGui + ImGuiFileDialog"
+
+msgid "FDD hot-swap / Apply / Reset enabled"
+msgstr "FDD 交換・設定適用・リセットに対応"
+
+msgid "Font settings saved."
+msgstr "フォント設定を保存しました。"
+
+msgid "Font applied."
+msgstr "フォントを適用しました。"
+
+msgid "Unable to load the selected font."
+msgstr "選択したフォントを読み込めません。"
+
+msgid "Font applied, but save failed: "
+msgstr "フォントを適用しましたが、保存に失敗しました: "
+
+msgid "Choose 2HD floppy image"
+msgstr "2HD FDD イメージの選択"
+
+msgid "Choose 2D floppy image"
+msgstr "2D FDD イメージの選択"
+
+msgid "Choose HDD image"
+msgstr "HDD イメージの選択"
+
+msgid "FM-11 Emulator - Settings"
+msgstr "FM-11 Emulator - 環境設定"
+
+msgid "FM-11 - Choose file"
+msgstr "FM-11 - ファイル選択"
+
+msgid "FM-11 Emulator settings"
+msgstr "FM-11 Emulator の環境設定"
+
+msgid "Apply stages edited settings for the next Reset; the running machine stays unchanged. Save writes the edited settings to the user configuration file independently."
+msgstr "適用した設定は次回のリセット時に反映されます。動作中のマシンは変更されません。保存は編集内容をユーザー設定ファイルに書き込みます。"
+
+msgid "CPU / RAM"
+msgstr "CPU / RAM"
+
+msgid "ROM / Display"
+msgstr "ROM / 画面"
+
+msgid "Serial"
+msgstr "シリアル"
+
+msgid "DIP switches"
+msgstr "DIP スイッチ"
+
+msgid "Timing"
+msgstr "タイミング"
+
+#, c-format
+msgid "Save destination: %s"
+msgstr "保存先: %s"
+
+msgid "Loaded with --config: it still overrides the saved user file on next start."
+msgstr "--config を指定した場合、次回起動時も指定ファイルが優先されます。"
+
+msgid "Applied configuration pending Reset"
+msgstr "リセット待ちの設定があります"
+
+msgid "No configuration awaiting Reset"
+msgstr "リセット待ちの設定はありません"
+
+msgid "Save user configuration"
+msgstr "ユーザー設定を保存"
+
+msgid "Discard edits"
+msgstr "編集を破棄"
+
+msgid "Apply closes the editor. Close discards unapplied edits; Reset is in the main menu."
+msgstr "適用で画面を閉じます。閉じると未適用の編集を破棄します。リセットはメインメニューから実行します。"
+
+msgid "Browse"
+msgstr "参照"
+
+msgid "Main CPU speed"
+msgstr "メイン CPU 速度"
+
+msgid "6809 card installed"
+msgstr "6809 カードを搭載"
+
+msgid "6809 card CPU:"
+msgstr "6809 カードの CPU:"
+
+msgid "MC6809"
+msgstr "MC6809"
+
+msgid "HD6309"
+msgstr "HD6309"
+
+msgid "6809 clock (Hz)"
+msgstr "6809 クロック (Hz)"
+
+msgid "8088 card installed"
+msgstr "8088 カードを搭載"
+
+msgid "8088 card CPU:"
+msgstr "8088 カードの CPU:"
+
+msgid "8088"
+msgstr "8088"
+
+msgid "NEC V20"
+msgstr "NEC V20"
+
+msgid "8088 clock (Hz)"
+msgstr "8088 クロック (Hz)"
+
+msgid "Z80 installed"
+msgstr "Z80 を搭載"
+
+msgid "Z80 clock (Hz)"
+msgstr "Z80 クロック (Hz)"
+
+msgid "RAM capacity (128 KiB steps):"
+msgstr "RAM 容量 (128 KiB 単位):"
+
+msgid "RAM (KiB)"
+msgstr "RAM (KiB)"
+
+msgid "HDD image"
+msgstr "HDD イメージ"
+
+msgid "6809 boot ROM"
+msgstr "6809 ブート ROM"
+
+msgid "8088 boot ROM"
+msgstr "8088 ブート ROM"
+
+msgid "Display CPU ROM"
+msgstr "サブ CPU ROM"
+
+msgid "ANK ROM"
+msgstr "ANK ROM"
+
+msgid "Kanji ROM"
+msgstr "漢字 ROM"
+
+msgid "Kanji level 2 ROM"
+msgstr "第2水準漢字 ROM"
+
+msgid "Display CPU:"
+msgstr "サブ CPU:"
+
+msgid "Display CPU clock (Hz)"
+msgstr "サブ CPU クロック (Hz)"
+
+msgid "Display CPU speed"
+msgstr "サブ CPU 速度"
+
+msgid "Display CPU speed limit"
+msgstr "サブ CPU 速度上限"
+
+msgid "Display CPU idle"
+msgstr "サブ CPU アイドル休止"
+
+msgid "Heuristic: experimental stock ROM idle suspension."
+msgstr "heuristic: 標準 ROM の実験的なアイドル休止。"
+
+msgid "Auto speed follows main; auto limit is unlimited."
+msgstr "速度 auto はメイン CPU に従い、上限 auto は無制限です。"
+
+msgid "200-line initial view"
+msgstr "初期表示 200 ライン"
+
+msgid "400-line initial view"
+msgstr "初期表示 400 ライン"
+
+msgid "Serial0: pty, none or /dev/..."
+msgstr "Serial0: pty、none または /dev/..."
+
+msgid "RTS/CTS flow control"
+msgstr "RTS/CTS フロー制御"
+
+msgid "Clocked serial"
+msgstr "シリアル通信の時間制御"
+
+msgid "6809 boot"
+msgstr "6809 で起動"
+
+msgid "8088 boot"
+msgstr "8088 で起動"
+
+msgid "Boot from 2D FDD"
+msgstr "2D FDD から起動"
+
+msgid "Boot from 2HD FDD"
+msgstr "2HD FDD から起動"
+
+msgid "Boot from HDD"
+msgstr "HDD から起動"
+
+msgid "Boot drive"
+msgstr "起動ドライブ"
+
+msgid "Bubble boot (not implemented)"
+msgstr "バブルメモリから起動（未実装）"
+
+msgid "ROM boot (not implemented)"
+msgstr "ROMから起動（未実装）"
+
+msgid "Require CD/DSR"
+msgstr "CD/DSR を要求"
+
+msgid "Synchronous serial DIP"
+msgstr "同期通信 DIP スイッチ"
+
+msgid "Serial DIP baud bits (0..31)"
+msgstr "通信速度 DIP (0..31)"
+
+msgid "DIP 200 display lines"
+msgstr "DIP 200 ライン"
+
+msgid "DIP 400 display lines"
+msgstr "DIP 400 ライン"
+
+msgid "Timed FDD operations"
+msgstr "FDD の時間制御"
+
+msgid "Timed HDD operations"
+msgstr "HDD の時間制御"
+
+msgid "Clocked serial transfers"
+msgstr "シリアル転送の時間制御"
+
+msgid "0 (unlimited)"
+msgstr "0 (無制限)"
+
+msgid "System default (sans-serif)"
+msgstr "システム標準 (sans-serif)"
+
+msgid "Built-in (Dear ImGui)"
+msgstr "内蔵 (Dear ImGui)"
+
+msgid "FDD exchange failed: "
+msgstr "FDD の交換に失敗しました: "
+
+msgid "Ejected"
+msgstr "取り出し"
+
+msgid "Mounted"
+msgstr "装着"
+
+msgid "HDD image path selected (applies after Stage 4-C reset): "
+msgstr "HDD イメージを選択しました (リセット後に反映): "
+
+msgid "Applied to next Reset; running machine is unchanged."
+msgstr "次回のリセットに適用しました。動作中のマシンは変更されません。"
+
+msgid "Apply failed: "
+msgstr "適用に失敗しました: "
+
+msgid "Reset failed: "
+msgstr "リセットに失敗しました: "
+
+msgid "Reset completed with the applied settings"
+msgstr "適用した設定でリセットしました"
+
+msgid "Reset completed with the current hardware settings"
+msgstr "現在のハードウェア設定でリセットしました"
+
+msgid "Saved to "
+msgstr "保存先: "
+
+msgid "Save failed: "
+msgstr "保存に失敗しました: "
+
+msgid "Discarded unapplied changes"
+msgstr "未適用の変更を破棄しました"
+
+msgid "Selected "
+msgstr "選択: "
+
+msgid " (save to persist)"
+msgstr " (永続化するには保存してください)"
+
+msgid "Version 0.1"
+msgstr "バージョン0.1"
+
+msgid "Change"
+msgstr "変更"

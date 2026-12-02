@@ -1,0 +1,1058 @@
+; FM-11 8088 / NEC V20 compatible reset ROM, independent implementation.
+; MIT license; no Fujitsu firmware bytes or decompiled code used.
+;
+; Linked at physical FF000h-FFFFFh (CS=FF00h). Reset vector FFFF0h.
+; Boot DIP FD23h: bit 5=0 enables 2D, bit 6=0 enables 2HD,
+;                 bit 7=0 enables MDC HDD. Priority: HDD -> 2HD -> 2D.
+; 2D IPL: T0/H0/S1..S2 (2 x 256 bytes), physical 07C00h.
+; 2HD IPL: T0/H0/S1..S4 (4 x 128 bytes), physical 07C00h.
+; HDD IPL: LBA0..1 (2 x 256 bytes), physical 07C00h.
+; All IPLs enter at CS:IP = 07C0:0000.
+; No bubble-memory support or destructive RAM test; clear detected RAM at boot.
+;
+; Depends only on the normal FM-11 I/O registers and DMA, NOT emulator HLE.
+cpu 8086
+bits 16
+org 0
+
+%define BOOT_SEG   0x07C0
+%define BOOT_ADDR  0x7C00
+%define DIPSW      0xFD23
+%define DMA_FF     0x1C
+%define DMA_ADDR   0x10
+%define DMA_TC     0x18
+%define DMA_MASK   0x1A
+%define DMA_MODE   0x1B
+%define DMA_BANK   0x20
+
+; Public far-call table at FF00:0000..001E (three-byte near JMPs).
+; Restore: AL=drive. Read: DS:DX -> parameter block:
+; +1 status, +2 offset, +4 segment, +6 cylinder, +7 sector,
+; +8 head, +9 drive, +11 density flag (2HD).
+start:
+    jmp near reset
+    jmp near restart
+    jmp near api_read2d
+    jmp near api_restore2d
+    jmp near api_read2hd
+    jmp near api_restore2hd
+    jmp near api_string
+    jmp near api_bubble_read
+    jmp near api_bubble_reset
+    jmp near api_hdd_read
+    jmp near api_hdd_restore
+reset:
+    cli
+    ; Identity mapping and stock PIC/PTM startup configuration.
+    mov dx,0xFD98
+    xor ax,ax
+    mov cx,8
+.mmr:
+    out dx,al
+    inc dx
+    inc al
+    loop .mmr
+    mov al,0x1b
+    out 0,al
+    mov al,8
+    out 1,al
+    mov al,9
+    out 1,al
+    mov al,0xff
+    out 1,al
+    mov dx,0xfd39
+    mov al,1
+    out dx,al
+    dec dx
+    mov al,0x80
+    out dx,al
+    mov dx,0xfd3a
+    xor al,al
+    out dx,al
+    inc dx
+    mov al,4
+    out dx,al
+restart:
+    cli
+    xor ax,ax
+    mov ss,ax
+    mov sp,0x0f80
+    mov ds,ax
+    mov es,ax
+    cld
+    ; Master clear/mask DMA, then enable controller.
+    mov al,4
+    out 0x18,al
+    out 0x1d,al
+    mov al,0x0f
+    out 0x1f,al
+    mov al,0x20
+    out 0x18,al
+    call detect_ram
+    ; Clear the detected banks, matching the stock restart initialization.
+    ; No pushes or calls until the bank containing the stack is cleared.
+    mov bp,ax
+    mov bx,ax
+    xor si,si
+    xor ax,ax
+.clear_bank:
+    test bx,1
+    jz .skip_bank
+    mov es,si
+    xor di,di
+    mov cx,0x8000
+    rep stosw
+.skip_bank:
+    add si,0x1000
+    shr bx,1
+    jnz .clear_bank
+    mov es,ax
+    mov sp,0x0f80
+    mov [0x0f86],bp
+    ; Keep text hidden until the display sub-CPU is ready and its
+    ; native console has been cleared, including after a warm reset.
+    mov dx,0xFDA0
+    xor al,al
+    out dx,al
+    call init_display
+    jc .display_done             ; leave hidden on timeout; still boot
+    ; Stock 8088 ROM FF00:00DB enables all display planes with FFh.
+    ; Japanese CP/M-86 draws full-width characters on graphics planes.
+    mov dx,0xFDA0
+    mov al,0xff
+    out dx,al
+.display_done:
+    mov dx,DIPSW
+    in al,dx
+    mov bl,al                    ; preserve active-low boot DIP
+    not al
+    and al,3
+    mov [0x0f85],al
+    test bl,0x80
+    jnz .nohdd
+    push bx
+    call boothdd
+    pop bx
+    jc .nohdd
+    jmp near enter_hdd
+.nohdd:
+    test bl,0x40
+    jnz .no2hd
+    push bx
+    call boot2hd
+    pop bx
+    jc .no2hd
+    jmp near enter_2hd
+.no2hd:
+    test bl,0x20
+    jnz boot_failure
+    call boot2d
+    jc boot_failure
+    jmp near enter_2d
+boot_failure:
+    ; All enabled devices absent or failed. Halt instead of running garbage.
+    cli
+.halt:
+    hlt
+    jmp .halt
+enter_hdd:
+    mov bl,8
+    jmp boot_ipl
+enter_2hd:
+    mov bl,2
+    mov byte [0x0f82],4
+    mov word [0x0f88],0x000f
+    mov word [0x0f8c],0x000c
+    jmp floppy_vectors
+enter_2d:
+    mov bl,1
+    mov byte [0x0f82],2
+    mov word [0x0f88],0x0009
+    mov word [0x0f8c],0x0006
+floppy_vectors:
+    mov byte [0x0f83],10
+    mov word [0x0fc2],512
+    mov word [0x0fc4],BOOT_SEG
+    mov al,[0x0f82]
+    mov [0x0fc7],al
+    mov al,[0x0f85]
+    mov [0x0fc9],al
+    mov word [0x0f8a],0xff00
+    mov word [0x0f8e],0xff00
+boot_ipl:
+    call handoff_display
+    mov [0x0f84],bl
+    mov bh,[0x0f85]
+    mov ax,[0x0f86]
+    mov sp,0x1000
+    jmp BOOT_SEG:0
+
+; Clear asynchronous subsystem results before handing control to the
+; disk IPL. The final CHARACTER OUT leaves 0Bh at FC83, which legacy
+; CP/M interprets as an error status. Preserve the boot device in BX.
+handoff_display:
+    mov dx,0xfd05
+    mov cx,0xffff
+.ready:
+    in al,dx
+    test al,0x80
+    jz .halt
+    loop .ready
+    ret
+.halt:
+    mov al,0x80
+    out dx,al
+    mov cx,0xffff
+.wait:
+    in al,dx
+    test al,0x80
+    jnz .clear
+    loop .wait
+    xor al,al
+    out dx,al
+    ret
+.clear:
+    mov dx,0xfc80
+    mov al,0x80
+    out dx,al
+    inc dx
+    xor al,al
+    out dx,al
+    inc dx
+    out dx,al
+    inc dx
+    mov cx,0x30
+.zero:
+    out dx,al
+    inc dx
+    loop .zero
+    mov dx,0xfd05
+    out dx,al
+    ret
+
+; Stock AX bitmap: one bit per 64KiB of RAM. Probe contiguous RAM
+; without destroying it or accepting the first mirror of low RAM.
+; Assumes contiguous populated banks (the FM-11 emulator model).
+detect_ram:
+    push bx
+    push cx
+    push dx
+    push si
+    push es
+    xor bx,bx
+    mov dl,[0x0500]
+    mov byte [0x0500],0x5a
+    mov si,0x1000
+    mov cx,1
+    or bx,cx
+.next:
+    shl cx,1
+    jz .done
+    mov es,si
+    mov dh,[es:0x0500]
+    mov byte [es:0x0500],0xa5
+    cmp byte [es:0x0500],0xa5
+    jne .restore_done
+    cmp byte [0x0500],0x5a
+    jne .restore_done
+    mov byte [es:0x0500],0x5a
+    cmp byte [es:0x0500],0x5a
+    jne .restore_done
+    mov byte [es:0x0500],dh
+    or bx,cx
+    add si,0x1000
+    jmp .next
+.restore_done:
+    mov byte [es:0x0500],dh
+.done:
+    mov [0x0500],dl
+    mov ax,bx
+    pop es
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    ret
+
+; Initialize native text attributes (white), clear screen and home.
+; Same CHARACTER OUT protocol as the FM-11 CP/M console driver.
+init_display:
+    mov ah,0x1B
+    call display_char
+    jc .done
+    mov ah,'G'
+    call display_char
+    jc .done
+    mov ah,7
+    call display_char
+    jc .done
+    mov ah,0x16                 ; clear screen
+    call display_char
+    jc .done
+    mov ah,0x0B                 ; home cursor
+    call display_char
+.done:
+    ret
+
+; AH=native character. CF indicates mailbox timeout.
+display_char:
+    mov dx,0xFD05
+    mov cx,0xFFFF
+.ready:
+    in al,dx
+    test al,0x80
+    jz .halt
+    loop .ready
+    stc
+    ret
+.halt:
+    mov al,0x80
+    out dx,al
+    mov cx,0xFFFF
+.wait_halt:
+    in al,dx
+    test al,0x80
+    jnz .install
+    loop .wait_halt
+    xor al,al
+    out dx,al
+    stc
+    ret
+.install:
+    mov dx,0xFC80
+    xor al,al
+    out dx,al
+    inc dx
+    out dx,al
+    inc dx
+    mov al,0x12                 ; CHARACTER OUT
+    out dx,al
+    inc dx
+    mov al,ah
+    out dx,al
+    inc dx
+    xor al,al
+    out dx,al
+    mov dx,0xFD05
+    out dx,al                   ; release sub-CPU
+    mov cx,0xFFFF
+.complete:
+    in al,dx
+    test al,0x80
+    jz .ok
+    loop .complete
+    stc
+    ret
+.ok:
+    clc
+    ret
+
+; Common 8237 setup, one sector per command.
+; IN: DX=DMA address port (10h for 2D,12h for 2HD,14h for HDD)
+;     BX=destination offset, CX=sector length (128 or 256)
+;     AL=channel (0,1,2)
+; OUT: selected channel unmasked, count programmed, terminal latch clear.
+; Clobbers AX,DX,SI. Caller restores FDC port after this routine.
+dma_read_setup:
+    push bp
+    mov bp,dx                    ; address port
+    mov si,ax                    ; DMA channel number
+    mov dx,DMA_MASK
+    mov ax,si
+    or al,4                     ; mask chosen channel
+    out dx,al
+    mov dx,DMA_FF
+    xor al,al
+    out dx,al
+    mov dx,bp
+    mov ax,bx
+    out dx,al
+    mov al,ah
+    out dx,al
+    inc dx                       ; count port
+    mov ax,cx
+    dec ax
+    out dx,al
+    mov al,ah
+    out dx,al
+    mov dx,DMA_BANK
+    add dx,si
+    xor al,al                    ; DMA bank 0
+    out dx,al
+    mov dx,DMA_MODE
+    mov ax,si
+    or al,0x44                  ; single mode + device->memory
+    out dx,al
+    mov dx,DMA_TC
+    in al,dx                     ; clear previous TC latch
+    mov dx,DMA_MASK
+    mov ax,si                    ; unmask selected channel
+    out dx,al
+    pop bp
+    ret
+
+; FDC Type-I RESTORE, followed by bounded wait.
+; IN DX = command/status port (FD18h or FD30h).
+; OUT CF=0 when track0 is ready.
+fdc_restore:
+    mov al,0x0B
+    out dx,al
+    mov cx,0xFFFF
+.wait:
+    in al,dx
+    cmp al,0xFF                  ; floating bus: no controller/media
+    je .error
+    test al,1
+    jz .done
+    loop .wait
+    stc
+    ret
+.done:
+    test al,0x90                 ; not ready / seek error
+    jnz .error
+    clc
+    ret
+.error:
+    stc
+    ret
+
+; Bounded FDC READ status completion. DX=command/status port.
+; The fast FDC implementation completes DMA synchronously; timed mode
+; completes asynchronously and is polled. CF=1 for error or timeout.
+fdc_read_wait:
+    mov cx,0xFFFF
+.wait:
+    in al,dx
+    test al,0x10                 ; record-not-found
+    jnz .bad
+    test al,3                    ; BUSY/DRQ
+    jz .done
+    loop .wait
+.bad:
+    stc
+    ret
+.done:
+    or al,al
+    jnz .bad
+    clc
+    ret
+
+; 2D drive 0. The ROM does not need a full disk geometry: the IPL
+; handles all remaining sectors itself.
+boot2d:
+    mov dx,0xFD1D
+    mov al,[0x0f85]
+    or al,0x80
+    out dx,al                    ; selected drive / motor
+    xor al,al
+    mov dx,0xFD1C
+    out dx,al                    ; head 0
+    mov dx,0xFD18
+    call fdc_restore
+    jc .error
+    mov bp,1                     ; physical sector 1 and 2
+    mov bx,BOOT_ADDR
+.next:
+    mov dx,DMA_ADDR
+    xor ax,ax                    ; channel 0
+    mov cx,256
+    call dma_read_setup
+    mov dx,0xFD1A
+    mov ax,bp
+    out dx,al                    ; sector
+    mov dx,0xFD18
+    mov al,0x80                  ; READ SECTOR
+    out dx,al
+    call fdc_read_wait
+    jc .error
+    mov dx,DMA_TC
+    in al,dx
+    test al,1
+    jz .error
+    add bx,256
+    inc bp
+    cmp bp,3
+    jb .next
+    clc
+    ret
+.error:
+    stc
+    ret
+
+; 2HD drive 0 special boot track: four 128-byte FM sectors.
+boot2hd:
+    mov dx,0xFD36
+    in al,dx
+    mov cl,[0x0f85]
+    mov ah,1
+    shl ah,cl
+    test al,ah
+    jz .error
+    mov dx,0xFD35
+    mov al,[0x0f85]
+    out dx,al
+    xor al,al
+    mov dx,0xFD34
+    out dx,al
+    mov dx,0xFD30
+    call fdc_restore
+    jc .error
+    mov bp,1
+    mov bx,BOOT_ADDR
+.next:
+    mov dx,DMA_ADDR+2
+    mov ax,1                     ; channel 1
+    mov cx,128
+    call dma_read_setup
+    mov dx,0xFD32
+    mov ax,bp
+    out dx,al
+    mov dx,0xFD30
+    mov al,0x80
+    out dx,al
+    call fdc_read_wait
+    jc .error
+    mov dx,DMA_TC
+    in al,dx
+    test al,2
+    jz .error
+    add bx,128
+    inc bp
+    cmp bp,5
+    jb .next
+    clc
+    ret
+.error:
+    stc
+    ret
+
+; MDC HDD0. Binary LBA mode, DMA channel 2.
+; Read LBA0 and 1 into contiguous IPL buffer.
+boothdd:
+    cmp byte [0x0f85],0
+    je .selected
+    stc
+    ret
+.selected:
+    mov dx,0xFDC2
+    mov al,0x20
+    out dx,al
+    mov dx,0xFDC0
+    mov al,0x11                  ; SET CMASK
+    out dx,al
+    mov dx,0xFDC1
+    mov al,0x70                  ; binary LBA addressing
+    out dx,al
+    xor al,al
+    out dx,al
+    call hdd_wait
+    jc .error
+    mov bp,0
+    mov bx,BOOT_ADDR
+.next:
+    mov dx,DMA_ADDR+4
+    mov ax,2
+    mov cx,256
+    call dma_read_setup
+    mov dx,0xFDC2
+    mov al,0x20
+    out dx,al
+    mov dx,0xFDC0
+    mov al,0x22                  ; READ
+    out dx,al
+    mov dx,0xFDC1
+    xor al,al
+    out dx,al                    ; device 0
+    out dx,al                    ; reserved
+    out dx,al                    ; LBA[31:24]
+    out dx,al                    ; LBA[23:16]
+    out dx,al                    ; LBA[15:8]
+    mov ax,bp
+    out dx,al                    ; LBA[7:0]
+    mov al,1
+    out dx,al                    ; 0100h transfer bytes
+    xor al,al
+    out dx,al
+    call hdd_wait
+    jc .error
+    mov dx,DMA_TC
+    in al,dx
+    test al,4
+    jz .error
+    add bx,256
+    inc bp
+    cmp bp,2
+    jb .next
+    clc
+    ret
+.error:
+    stc
+    ret
+
+; Read 10-byte MDC result and check result[0] bit7.
+; CF=0 success; CF=1 hardware error/timeout.
+hdd_wait:
+    push bx
+    push cx
+    push dx
+    mov dx,0xFDC0
+    mov cx,0xFFFF
+.poll:
+    in al,dx
+    test al,0x40
+    jnz .ready
+    loop .poll
+    stc
+    jmp .done
+.ready:
+    mov dx,0xFDC1
+    in al,dx
+    mov ah,al
+    mov cx,9
+.drain:
+    in al,dx
+    loop .drain
+    test ah,0x80
+    jnz .fail
+    clc
+    jmp .done
+.fail:
+    stc
+.done:
+    pop dx
+    pop cx
+    pop bx
+    ret
+
+; Far ABI wrappers. Preserve caller AX/DX/DS as the stock disk BIOS
+; does; use CF for result. Additional general registers are preserved.
+api_restore2d:
+    push dx
+    mov dx,0xfd1d
+    jmp short api_restore
+api_restore2hd:
+    push dx
+    mov dx,0xfd35
+api_restore:
+    push ax
+    push cx
+    and al,3
+    cmp dx,0xfd1d
+    jne .select
+    or al,0x80
+.select:
+    out dx,al
+    sub dx,5
+    call fdc_restore
+    pop cx
+    pop ax
+    pop dx
+    retf
+
+api_read2d:
+    push bp
+    mov bp,0
+    jmp short api_read
+api_read2hd:
+    push bp
+    mov bp,1
+api_read:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    mov di,dx
+    mov byte [di+1],0
+    ; Select drive and side, then seek if cylinder differs.
+    mov dx,0xfd1d
+    or bp,bp
+    jz .drive
+    mov dx,0xfd35
+.drive:
+    mov al,[di+9]
+    and al,3
+    or bp,bp
+    jnz .select
+    or al,0x80
+.select:
+    out dx,al
+    dec dx
+    mov al,[di+8]
+    and al,1
+    or bp,bp
+    jz .head
+    cmp byte [di+11],0
+    je .head
+    or al,0x40
+.head:
+    out dx,al
+    sub dx,3
+    in al,dx
+    cmp al,[di+6]
+    je .positioned
+    add dx,2
+    mov al,[di+6]
+    out dx,al
+    sub dx,3
+    mov al,0x1a
+    out dx,al
+    call fdc_read_wait_type1
+    jnc .seek_ok
+    jmp near .error
+.seek_ok:
+    inc dx
+.positioned:
+    inc dx
+    mov al,[di+7]
+    out dx,al
+    ; Program a full 64KiB DMA count, as in the stock read service.
+    ; Actual bytes transferred are observable in the DMA address/count.
+    call api_dma_address
+    mov dx,0xfd18
+    or bp,bp
+    jz .issue
+    mov dx,0xfd30
+.issue:
+    mov al,0x80
+    out dx,al
+    call fdc_read_wait
+    jc .read_error
+    mov ax,bp
+    or al,4
+    out DMA_MASK,al
+    clc
+    jmp short .return
+.read_error:
+    ; Map WD status bits to the stock parameter-block error classes.
+    mov ah,0x0a
+    test al,0x80
+    jnz .abort
+    mov ah,0x0c
+    test al,0x20
+    jnz .abort
+    mov ah,0x0d
+    test al,0x10
+    jnz .abort
+    mov ah,0x0e
+    test al,8
+    jnz .abort
+    mov ah,0x0f
+    test al,4
+    jnz .abort
+    mov ah,0x10
+.abort:
+    mov al,0xd0
+    out dx,al
+    jmp short .store_error
+.error:
+    mov ah,0x0a
+.store_error:
+    mov [di+1],ah
+    mov ax,bp
+    or al,4
+    out DMA_MASK,al
+    stc
+.return:
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    pop bp
+    retf
+
+fdc_read_wait_type1:
+    mov cx,0xffff
+.wait:
+    in al,dx
+    test al,1
+    jz .done
+    loop .wait
+    stc
+    ret
+.done:
+    test al,0x90
+    jnz .bad
+    clc
+    ret
+.bad:
+    stc
+    ret
+
+; DS:DI parameter block, BP=DMA channel. Use segment:offset, not
+; simply the offset in bank zero. BP=2 uses 256-byte HDD records.
+api_dma_address:
+    mov ax,bp
+    or al,4
+    out DMA_MASK,al
+    xor al,al
+    out DMA_FF,al
+    mov ax,[di+4]
+    mov cl,4
+    rol ax,cl
+    mov ch,al
+    and ch,15
+    and al,0xf0
+    add ax,[di+2]
+    adc ch,0
+    mov dx,bp
+    shl dx,1
+    add dx,DMA_ADDR
+    out dx,al
+    mov al,ah
+    out dx,al
+    inc dx
+    mov al,0xff
+    out dx,al
+    cmp bp,2
+    jne .count
+    xor al,al
+.count:
+    out dx,al
+    mov dx,bp
+    add dx,DMA_BANK
+    mov al,ch
+    out dx,al
+    mov ax,bp
+    or al,0x44
+    out DMA_MODE,al
+    in al,DMA_TC
+    mov ax,bp
+    out DMA_MASK,al
+    ret
+
+; Stock FF-terminated console string, DS:DX. Transfer 03h followed
+; by 64h chunks (124 bytes max), preserving control sequences across chunks.
+api_string:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    push bp
+    mov si,dx
+    mov bx,dx
+    xor cx,cx
+.scan:
+    cmp byte [bx],0xff
+    je .length
+    inc bx
+    inc cx
+    jnz .scan
+    stc
+    jmp near .done
+.length:
+    or cx,cx
+    jz .ok
+    mov bp,3
+.chunk:
+    push cx
+    call string_acquire
+    pop cx
+    jc .done
+    cmp bp,3
+    je .install
+    mov dx,0xfc80
+    in al,dx
+    test al,0x7f
+    jnz .sub_error
+.install:
+    mov di,cx
+    mov ah,0
+    cmp di,124
+    jbe .last
+    mov di,124
+    mov ah,0x80
+.last:
+    mov dx,0xfc81
+    mov al,ah
+    out dx,al
+    inc dx
+    mov ax,bp
+    out dx,al
+    inc dx
+    mov ax,di
+    out dx,al
+    inc dx
+    sub cx,di
+.copy:
+    mov al,[si]
+    inc si
+    out dx,al
+    inc dx
+    dec di
+    jnz .copy
+    call string_release
+    mov bp,0x64
+    or cx,cx
+    jnz .chunk
+.ok:
+    clc
+    jmp short .done
+.sub_error:
+    call string_release
+    stc
+.done:
+    pop bp
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    retf
+
+string_acquire:
+    mov dx,0xfd05
+    mov cx,0xffff
+.ready:
+    in al,dx
+    test al,0x80
+    jz .halt
+    loop .ready
+    stc
+    ret
+.halt:
+    mov al,0x82
+    out dx,al
+    mov cx,0xffff
+.wait:
+    in al,dx
+    test al,0x80
+    jnz .ok
+    loop .wait
+    mov al,2
+    out dx,al
+    stc
+    ret
+.ok:
+    clc
+    ret
+string_release:
+    mov dx,0xfc80
+    in al,dx
+    or al,0x80
+    out dx,al
+    mov dx,0xfd05
+    mov al,2
+    out dx,al
+    ret
+
+; Bubble memory is not emulated. Expose the entry positions but report
+; failure rather than silently return success for an unsupported read.
+api_bubble_read:
+    push bx
+    mov bx,dx
+    mov byte [bx+1],0x0a
+    pop bx
+    stc
+    retf
+api_bubble_reset:
+    push ax
+    push dx
+    mov dx,0xfdd1
+    mov al,0x0f
+    out dx,al
+    pop dx
+    pop ax
+    clc
+    retf
+
+; Stock HDD service uses CHS: +6 cylinder low, +7 record,
+; +8 head, +9 drive; one 256-byte record. Only drive zero is emulated.
+api_hdd_read:
+    push ax
+    push bx
+    push cx
+    push dx
+    push di
+    push bp
+    mov di,dx
+    mov byte [di+1],0
+    cmp byte [di+9],0
+    jne .bad
+    mov bp,2
+    call api_dma_address
+    mov dx,0xfdc2
+    mov al,0x20
+    out dx,al
+    mov dx,0xfdc0
+    mov al,0x11
+    out dx,al
+    mov dx,0xfdc1
+    mov al,0x60
+    out dx,al
+    xor al,al
+    out dx,al
+    call hdd_wait
+    jc .bad
+    mov dx,0xfdc0
+    mov al,0x22
+    out dx,al
+    mov dx,0xfdc1
+    xor al,al
+    out dx,al
+    out dx,al
+    out dx,al
+    mov al,[di+6]
+    out dx,al
+    mov al,[di+8]
+    out dx,al
+    mov al,[di+7]
+    out dx,al
+    mov al,1
+    out dx,al
+    xor al,al
+    out dx,al
+    call hdd_wait
+    jc .bad
+    mov al,6
+    out DMA_MASK,al
+    clc
+    jmp short .done
+.bad:
+    mov al,6
+    out DMA_MASK,al
+    mov byte [di+1],0x0a
+    stc
+.done:
+    pop bp
+    pop di
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    retf
+api_hdd_restore:
+    push ax
+    push dx
+    cmp al,0
+    jne .bad
+    mov dx,0xfdc2
+    mov al,0x20
+    out dx,al
+    mov dx,0xfdc0
+    mov al,0x10
+    out dx,al
+    mov dx,0xfdc1
+    xor al,al
+    out dx,al
+    out dx,al
+    call hdd_wait
+    jmp short .done
+.bad:
+    stc
+.done:
+    pop dx
+    pop ax
+    retf
+
+; Hardware reset execution starts at FFFF0h, not at the beginning of ROM.
+times 0xFF0-($-$$) db 0xFF
+reset_vector:
+    jmp 0xFF00:start
+times 0x1000-($-$$) db 0xFF

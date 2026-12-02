@@ -1,0 +1,562 @@
+* FM-11 MC6809 / HD6309 compatible reset ROM, independent MIT implementation.
+* ROM $5000-$5FFF; final word is copied to reset vector $FFFE.
+* Boot DIP FD23 active low: HDD (7), 2HD (6), 2D (5).
+* Load exactly 512 bytes to $0400 and enter in native 6809 mode.
+* No memory test or bubble memory boot.
+        org     $5000
+* Stable stock-ROM entry addresses, not copies of stock ROM code.
+* Only the floppy read/restore ABI is implemented at present.
+start   lbra    reset
+        lbra    reset           * $5003 restart (minimal reset)
+        lbra    api_read2d      * $5006
+        lbra    api_restore2d   * $5009
+        lbra    api_read2hd     * $500c
+        lbra    api_restore2hd  * $500f
+        lbra    api_unsupported * $5012
+        lbra    api_unsupported * $5015
+        lbra    api_unsupported * $5018
+        lbra    api_unsupported * $501b
+        lbra    api_unsupported * $501e
+        lbra    api_unsupported * $5021
+        lbra    api_unsupported * $5024
+        lbra    api_unsupported * $5027
+        lbra    api_unsupported * $502a
+        lbra    api_unsupported * $502d
+reset   orcc    #$50
+        lds     #$3F00
+        clra
+        tfr     a,dp
+        clr     >$FD93
+        clr     >$FFEA
+        clr     >$FDA0
+        lbsr    init_display
+        bcs     display_done
+* Match stock 6809 boot ROM display control.
+        lda     #$F3
+        sta     >$FDA0
+display_done
+        lda     >$FD23
+        bita    #$80
+        bne     no_hdd
+        pshs    a
+        lbsr    boot_hdd
+        puls    a
+        lbcc    enter_hdd
+no_hdd  bita    #$40
+        bne     no_2hd
+        pshs    a
+        lbsr    boot_2hd
+        puls    a
+        lbcc    enter_2hd
+no_2hd  bita    #$20
+        bne     stop
+        lbsr    boot_2d
+        bcc     enter_2d
+stop    bra     stop
+enter_hdd
+        lda     #$80
+        bra     enter_ipl
+enter_2hd
+        lda     #$40
+        bra     enter_ipl
+enter_2d
+        lda     #$20
+enter_ipl
+        sta     >$FFEA
+* The stock ROM clears the subsystem's three 16-byte asynchronous
+* result blocks before entering the IPL. CP/M's NMI handler copies
+* FC83..FCB2 and ORs FC83/FC93/FCA3 as status bytes. Leaving the last
+* CHARACTER OUT argument (0Bh) there causes a false subsystem error.
+* FC80 bit 7 acknowledges the old result. Do not issue a new command.
+        lbsr    handoff_display
+        jmp     $0400
+
+handoff_display
+        ldx     #$FFFF
+handoff_ready
+        lda     >$FD05
+        bita    #$80
+        beq     handoff_halt
+        leax    -1,x
+        bne     handoff_ready
+        rts
+handoff_halt
+        lda     #$80
+        sta     >$FD05
+        ldx     #$FFFF
+handoff_wait
+        lda     >$FD05
+        bita    #$80
+        bne     handoff_clear
+        leax    -1,x
+        bne     handoff_wait
+        clr     >$FD05
+        rts
+handoff_clear
+        lda     #$80
+        sta     >$FC80
+        clr     >$FC81
+        clr     >$FC82
+        ldx     #$FC83
+        ldd     #0
+handoff_zero
+        std     ,x++
+        cmpx    #$FCB3
+        blo     handoff_zero
+        clr     >$FD05
+        rts
+
+* Native CHARACTER OUT: default attribute, clear and home.
+init_display
+        ldb     #$1B
+        bsr     display_char
+        bcs     display_return
+        ldb     #$47
+        bsr     display_char
+        bcs     display_return
+        ldb     #7
+        bsr     display_char
+        bcs     display_return
+        ldb     #$16
+        bsr     display_char
+        bcs     display_return
+        ldb     #$0B
+        bsr     display_char
+display_return
+        rts
+display_char
+        ldx     #$FFFF
+disp_ready
+        lda     >$FD05
+        bita    #$80
+        beq     disp_halt
+        leax    -1,x
+        bne     disp_ready
+        bra     disp_fail
+disp_halt
+        lda     #$80
+        sta     >$FD05
+        ldx     #$FFFF
+disp_wait_halt
+        lda     >$FD05
+        bita    #$80
+        bne     disp_install
+        leax    -1,x
+        bne     disp_wait_halt
+        clr     >$FD05
+        bra     disp_fail
+disp_install
+        clr     >$FC80
+        clr     >$FC81
+        lda     #$12
+        sta     >$FC82
+        stb     >$FC83
+        clr     >$FC84
+        clr     >$FD05
+        ldx     #$FFFF
+disp_complete
+        lda     >$FD05
+        bita    #$80
+        beq     disp_ok
+        leax    -1,x
+        bne     disp_complete
+disp_fail
+        orcc    #1
+        rts
+disp_ok andcc   #$FE
+        rts
+
+* Type I RESTORE; Y=FDC command/status address.
+restore
+        lda     #$0B
+        sta     ,y
+        ldu     #$FFFF
+restore_wait
+        lda     ,y
+        bita    #1
+        beq     restore_done
+        leau    -1,u
+        cmpu    #0
+        bne     restore_wait
+        bra     restore_fail
+restore_done
+        bita    #$90
+        bne     restore_fail
+        andcc   #$FE
+        rts
+restore_fail
+        orcc    #1
+        rts
+
+boot_2d
+        lda     #$80
+        sta     >$FD1D
+        clr     >$FD1C
+        ldy     #$FD18
+        lbsr    restore
+        lbcs    restore_fail
+        clr     >$FD94
+        ldx     #$0400
+        lda     #1
+        sta     >$FD1A
+read_2d
+        clr     >$FD50
+        stx     >$FD40
+        ldd     #256
+        std     >$FD42
+        lda     #4
+        sta     >$FD50
+        lda     #$80
+        sta     ,y
+        ldu     #$FFFF
+wait_2d
+        lda     >$FD50
+        bita    #$40
+        bne     fail_2d
+        bita    #$80
+        bne     done_2d
+        lda     ,y
+        bita    #$9C
+        bne     fail_2d
+        leau    -1,u
+        cmpu    #0
+        bne     wait_2d
+        bra     fail_2d
+done_2d
+* DMA TC precedes FDC command completion in rotational timing mode.
+        ldu     #$FFFF
+finish_2d
+        lda     ,y
+        bita    #$9C
+        bne     fail_2d
+        bita    #1
+        beq     complete_2d
+        leau    -1,u
+        cmpu    #0
+        bne     finish_2d
+        bra     fail_2d
+complete_2d
+        clr     >$FD50
+        leax    256,x
+        cmpx    #$0600
+        beq     ok_2d
+        inc     >$FD1A
+        bra     read_2d
+ok_2d
+        andcc   #$FE
+        rts
+fail_2d
+        clr     >$FD50
+        lda     #$D0
+        sta     ,y
+        orcc    #1
+        rts
+
+boot_2hd
+        lda     >$FD36
+        bita    #1
+        lbeq    restore_fail
+        clr     >$FD35
+        clr     >$FD34
+        ldy     #$FD30
+        lbsr    restore
+        lbcs    restore_fail
+        clr     >$FD95
+        ldx     #$0400
+        lda     #1
+        sta     >$FD32
+read_2hd
+        clr     >$FD51
+        stx     >$FD44
+        ldd     #128
+        std     >$FD46
+        lda     #4
+        sta     >$FD51
+        lda     #$80
+        sta     ,y
+        ldu     #$FFFF
+wait_2hd
+        lda     >$FD51
+        bita    #$40
+        bne     fail_2hd
+        bita    #$80
+        bne     done_2hd
+        lda     ,y
+        bita    #$9C
+        bne     fail_2hd
+        leau    -1,u
+        cmpu    #0
+        bne     wait_2hd
+        bra     fail_2hd
+done_2hd
+* DMA TC precedes FDC command completion in rotational timing mode.
+        ldu     #$FFFF
+finish_2hd
+        lda     ,y
+        bita    #$9C
+        bne     fail_2hd
+        bita    #1
+        beq     complete_2hd
+        leau    -1,u
+        cmpu    #0
+        bne     finish_2hd
+        bra     fail_2hd
+complete_2hd
+        clr     >$FD51
+        leax    128,x
+        cmpx    #$0600
+        beq     ok_2hd
+        inc     >$FD32
+        bra     read_2hd
+ok_2hd
+        andcc   #$FE
+        rts
+fail_2hd
+        clr     >$FD51
+        lda     #$D0
+        sta     ,y
+        orcc    #1
+        rts
+
+* MDC binary LBA, HD6844 channel 2.
+boot_hdd
+        lda     #$20
+        sta     >$FDC2
+        lda     #$11
+        sta     >$FDC0
+        lda     #$70
+        sta     >$FDC1
+        clr     >$FDC1
+        lbsr    hdd_result
+        bcs     hdd_fail
+        clr     >$FD96
+        ldx     #$0400
+hdd_next
+        clr     >$FD52
+        stx     >$FD48
+        ldd     #256
+        std     >$FD4A
+        lda     #4
+        sta     >$FD52
+        lda     #$22
+        sta     >$FDC0
+        clr     >$FDC1
+        clr     >$FDC1
+        clr     >$FDC1
+        clr     >$FDC1
+        clr     >$FDC1
+        tfr     x,d
+        suba    #4
+        sta     >$FDC1
+        lda     #1
+        sta     >$FDC1
+        clr     >$FDC1
+        lbsr    hdd_result
+        bcs     hdd_fail
+        lda     >$FD52
+        anda    #$C0
+        cmpa    #$80
+        bne     hdd_fail
+        clr     >$FD52
+        leax    256,x
+        cmpx    #$0600
+        bne     hdd_next
+        andcc   #$FE
+        rts
+hdd_fail
+        clr     >$FD52
+        orcc    #1
+        rts
+hdd_result
+        ldu     #$FFFF
+hdd_wait
+        lda     >$FDC0
+        bita    #$40
+        bne     hdd_ready
+        leau    -1,u
+        cmpu    #0
+        bne     hdd_wait
+        orcc    #1
+        rts
+hdd_ready
+        lda     >$FDC1
+        pshs    a
+        ldb     #9
+hdd_drain
+        lda     >$FDC1
+        decb
+        bne     hdd_drain
+        puls    a
+        bita    #$80
+        bne     hdd_fail
+        andcc   #$FE
+        rts
+
+
+* Legacy floppy read/restore services. X points to stock parameter block:
+* +2 word DMA address, +4 cylinder, +5 sector ID, +6 side,
+* +7 drive, +8 physical DMA bank, +9 density/mode (not used by current FDC).
+* Read returns U=actual byte count, A=0/C=0 success, A=10/C=1 error.
+* Preserve B/X/Y/DP and caller interrupt masks. Restore preserves U.
+* All accesses are explicit extended or indexed: caller DP is arbitrary.
+api_read2d
+        pshs    b,x,y,dp
+        pshs    cc
+        orcc    #$50
+        ldy     #$FD18
+        lbsr    api_select
+        lbra    api_read
+api_read2hd
+        pshs    b,x,y,dp
+        pshs    cc
+        orcc    #$50
+        ldy     #$FD30
+        lbsr    api_select
+api_read
+        lda     4,x
+        cmpa    1,y
+        beq     api_positioned
+        sta     3,y
+        lda     #$1A
+        sta     ,y
+        lbsr    api_type1_wait
+        lbcs    api_read_fail
+api_positioned
+        lda     5,x
+        sta     2,y
+        cmpy    #$FD30
+        beq     api_setup_hd
+        clr     >$FD50
+        ldd     2,x
+        std     >$FD40
+        ldd     #256
+        std     >$FD42
+        lda     8,x
+        sta     >$FD94
+        lda     #4
+        sta     >$FD50
+        bra     api_issue
+api_setup_hd
+        clr     >$FD51
+        ldd     2,x
+        std     >$FD44
+* Allow a full physical sector, including the 128-byte FM boot track.
+        ldd     #1024
+        std     >$FD46
+        lda     8,x
+        sta     >$FD95
+        lda     #4
+        sta     >$FD51
+api_issue
+        lda     #$80
+        sta     ,y
+        ldu     #$FFFF
+api_read_wait
+        lda     ,y
+        bita    #$9C
+        lbne    api_read_fail
+        bita    #1
+        beq     api_read_count
+        leau    -1,u
+        cmpu    #0
+        bne     api_read_wait
+        lbra    api_read_fail
+api_read_count
+        cmpy    #$FD30
+        beq     api_count_hd
+        ldd     #256
+        subd    >$FD42
+        clr     >$FD50
+        tst     >$FD1F
+        bra     api_count_done
+api_count_hd
+        ldd     #1024
+        subd    >$FD46
+        clr     >$FD51
+        tst     >$FD37
+api_count_done
+        cmpd    #0
+        beq     api_read_fail
+        tfr     d,u
+        puls    cc
+        clra
+        puls    b,x,y,dp,pc
+api_read_fail
+        lda     #$D0
+        sta     ,y
+        cmpy    #$FD30
+        beq     api_abort_hd
+        clr     >$FD50
+        bra     api_abort_done
+api_abort_hd
+        clr     >$FD51
+api_abort_done
+        ldu     #0
+        puls    cc
+        lda     #$0A
+        orcc    #1
+        puls    b,x,y,dp,pc
+api_restore2d
+        pshs    b,x,y,u,dp
+        pshs    cc
+        orcc    #$50
+        ldy     #$FD18
+        bra     api_restore
+api_restore2hd
+        pshs    b,x,y,u,dp
+        pshs    cc
+        orcc    #$50
+        ldy     #$FD30
+api_restore
+        lbsr    api_select
+        lda     #$0B
+        sta     ,y
+        lbsr    api_type1_wait
+        bcs     api_restore_fail
+        puls    cc
+        clra
+        puls    b,x,y,u,dp,pc
+api_restore_fail
+        puls    cc
+        lda     #$0A
+        orcc    #1
+        puls    b,x,y,u,dp,pc
+api_select
+        lda     7,x
+        anda    #3
+        cmpy    #$FD30
+        beq     api_select_drive
+        ora     #$80
+api_select_drive
+        sta     5,y
+        lda     6,x
+        anda    #1
+        sta     4,y
+        rts
+api_type1_wait
+        ldu     #$FFFF
+api_type1_poll
+        lda     ,y
+        bita    #1
+        beq     api_type1_done
+        leau    -1,u
+        cmpu    #0
+        bne     api_type1_poll
+        orcc    #1
+        rts
+api_type1_done
+        bita    #$90
+        bne     api_type1_bad
+        andcc   #$FE
+        rts
+api_type1_bad
+        orcc    #1
+        rts
+api_unsupported
+        lda     #$0A
+        orcc    #1
+        rts
+
+        fill    $FF,$5FFE-*
+        fdb     start
+        end     start

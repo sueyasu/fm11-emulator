@@ -1,0 +1,33 @@
+/build/
+/build-*/
+CMakeUserPresets.json
+*.o
+*.a
+*.so
+
+# User-supplied ROM images (never commit firmware)
+/external/
+
+/tests/__pycache__/
+
+# Local font inputs and notices; track provenance metadata only.
+/fonts/*
+!/fonts/font-sources.json
+!/fonts/shnm8x16r.bdf
+!/fonts/shnmk16.bdf
+!/fonts/unscii-16.hex
+!/fonts/k8x12.bdf
+
+!/fonts/shinonome/
+/fonts/shinonome/*
+!/fonts/shinonome/LICENSE
+!/fonts/shinonome/AUTHORS
+
+!/fonts/unscii/
+/fonts/unscii/*
+!/fonts/unscii/LICENSE.txt
+
+!/fonts/k8x12/
+/fonts/k8x12/*
+!/fonts/k8x12/LICENSE.txt
+
