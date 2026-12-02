@@ -72,9 +72,14 @@ absolute path. MAME build dependencies are separate from fm11-emulator's.
 
 ```sh
 # Run inside an appropriately prepared MAME source checkout:
-make TOOLS=1 EMULATOR=0 -j"$(nproc)"
+make TOOLS=1 EMULATOR=0 USE_QTDEBUG=0 REGENIE=1 -j"$(nproc)"
 export FM11_UNIDASM="/absolute/path/to/built/unidasm"
 ```
+
+The build command disables the Qt debugger and forces project-file
+regeneration. If stale build files still cause Qt errors, run
+`make clean` and repeat the command. See the
+[NEC 8080 patch build guide](../tools/mame/README.md) for details.
 
 Verify the path with `"$FM11_UNIDASM" -arch z80` (this command displays
 usage because an input file is required).
