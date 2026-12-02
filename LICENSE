@@ -150,6 +150,9 @@ MAME unidasm
   The external unidasm tool and MAME device framework are not linked into
   the emulator; the separately licensed CPU adaptation is described in
   section 6. The unidasm executable is not distributed with this project.
+  The optional tools/mame/unidasm-nec80.patch is based on MAME 0.285
+  src/tools/unidasm.cpp (copyright holder Aaron Giles, BSD-3-Clause).
+  Its complete notice and pinned source reference are in tools/mame/.
   https://docs.mamedev.org/license.html
   https://github.com/mamedev/mame
 

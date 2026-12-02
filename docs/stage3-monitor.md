@@ -94,6 +94,7 @@ CPU mapping (MAME's architecture identifiers):
 - 8088: `x86_16` (16-bit x86 decoding; instruction legality on an
   original 8088 is not verified by this general-purpose mode)
 - V20 native mode: `nec`
+- V20 8080 emulation mode: `nec80` (optional patched unidasm)
 
 ## Disassembly behavior and regression checks
 
@@ -118,8 +119,9 @@ display after `step`. The unidasm integration checks do not implement
 CPU opcode decoding locally.
 
 V20 8080-mode disassembly requires an external unidasm build that
-supports the nec80 architecture. No patch for unidasm is distributed
-here. To require this optional integration check, set
+supports the nec80 architecture. Apply the optional BSD-3-Clause
+[patch for MAME 0.285](../tools/mame/README.md) and build unidasm
+as described there. To require this optional integration check, set
 `FM11_REQUIRE_NEC80=1`; the test fails if nec80 is unavailable.
 
 ```sh

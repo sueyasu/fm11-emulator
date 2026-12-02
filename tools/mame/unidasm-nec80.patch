@@ -1,0 +1,24 @@
+diff --git a/src/tools/unidasm.cpp b/src/tools/unidasm.cpp
+--- a/src/tools/unidasm.cpp
++++ b/src/tools/unidasm.cpp
+@@ -365,6 +365,12 @@
+ 	virtual ~nec_unidasm_t() override = default;
+ 	virtual int get_mode() const override { return mode; }
+ } nec_unidasm;
++
++// V20/V30 8080 emulation mode: reuse MAME's existing nec_disassembler::dis80.
++struct nec80_unidasm_t : nec_disassembler::config
++{
++	virtual int get_mode() const override { return 0; }
++} nec80_unidasm;
+ 
+ 
+ static constexpr auto le = util::endianness::little;
+@@ -575,6 +581,7 @@
+ 	{ "msm65x2",         le,  0, []() -> util::disasm_interface * { return new msm65x2_disassembler; } },
+ 	{ "nanoprocessor",   le,  0, []() -> util::disasm_interface * { return new hp_nanoprocessor_disassembler; } },
+ 	{ "nec",             le,  0, []() -> util::disasm_interface * { return new nec_disassembler(&nec_unidasm); } },
++	{ "nec80",           le,  0, []() -> util::disasm_interface * { return new nec_disassembler(&nec80_unidasm); } },
+ 	{ "nios2",           le,  0, []() -> util::disasm_interface * { return new nios2_disassembler; } },
+ 	{ "nova",            be, -1, []() -> util::disasm_interface * { return new nova_disassembler; } },
+ 	{ "ns32000",         le,  0, []() -> util::disasm_interface * { return new ns32000_disassembler; } },
