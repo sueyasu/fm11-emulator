@@ -1,4 +1,4 @@
-# FM-11 beeper (EXT-5F correction)
+# FM-11 beeper
 
 The earlier FM-7-derived FD03 bit 0/6 and fixed 1200Hz/205ms
 implementation was incorrect for the supplied FM-11 v128 emulator.
