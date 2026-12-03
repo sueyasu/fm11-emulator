@@ -761,7 +761,7 @@ int main(int argc,char** argv) {
             });
             monitorProbe.store(monitor.get(),std::memory_order_release);
             monitorInput=std::make_unique<MonitorInput>();
-            monitor->emit("FM-11 Debug Monitor (Stage 3-C). Type help.\n"+monitor->prompt());
+            monitor->emit("FM-11 Debug Monitor. Type help.\n"+monitor->prompt());
             paused=startupPaused;
             applyPauseState();
         }
@@ -895,8 +895,7 @@ int main(int argc,char** argv) {
                     if(high!=oldHigh)ui.setMode(high);
                     startNewWorkers(restorePaused);
                 }
-                std::cerr<<"Stage 4-C "
-                         <<(apply?"reset with staged configuration":"machine reset")
+                std::cerr<<(apply?"reset with staged configuration":"machine reset")
                          <<"\n";
             } catch(const std::exception& e) {
                 error=e.what();
@@ -1056,8 +1055,7 @@ int main(int argc,char** argv) {
                     if(!liveFloppies)
                         throw std::runtime_error("no FDD controller has been initialized");
                     liveFloppies->exchange(request->channel,request->drive,request->path);
-                    std::cerr<<"Stage 4-B "
-                             <<(request->path.empty()?"Ejected ":"Mounted ")
+                    std::cerr<<(request->path.empty()?"Ejected ":"Mounted ")
                              <<(request->channel?"2HD":"2D")<<" FDD"
                              <<request->drive<<": "<<request->path<<"\n";
                 } catch(const std::exception& e) {
