@@ -8,7 +8,7 @@ main_cpu = 6809
 2D_FDD = true
 2HD_FDD = false
 HDD = false
-# Stage 2-A additional physical DIP settings: parsed only, not yet applied.
+# additional physical DIP settings: parsed only, not yet applied.
 boot_drive = 0          # BootLoader SW1-2: 0..3
 bubble = false          # BootLoader SW5 (128 KiB bubble, not implemented)
 rom_boot = false        # BootLoader SW4 (FM-11ST ROM card, not implemented)
