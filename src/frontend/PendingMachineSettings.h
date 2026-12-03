@@ -33,6 +33,15 @@ public:
         if(usedAppliedSettings)pendingReset_=false;
     }
 
+    // Main-menu HDD selection stages only the medium for the next reset.
+    // Do not apply unrelated, possibly unfinished editor changes.
+    void stageHdd(const std::string& path,MachineConfig& edited) {
+        MachineConfig next=applied_;
+        next.hddImage=path;
+        apply(next);
+        edited.hddImage=path;
+    }
+
     // A live FDD exchange is NOT a Reset or Apply. It is immediately
     // reflected in both the editor and the staged machine configuration;
     // other pending hardware edits are unaffected.

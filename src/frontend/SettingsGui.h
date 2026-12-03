@@ -101,8 +101,13 @@ public:
             (request.path.empty()?fm11::i18n::translate("(empty)"):request.path);
     }
     void stageHddPath(const std::string& path) {
-        edited_.hddImage=path;
-        status_=std::string(fm11::i18n::translate("HDD image path selected (applies after Stage 4-C reset): "))+path;
+        try {
+            pending_.stageHdd(path,edited_);
+            status_=std::string(fm11::i18n::translate("HDD image path selected (applies after Stage 4-C reset): "))+path;
+        } catch(const std::exception& e) {
+            status_=std::string(fm11::i18n::translate("Apply failed: "))+e.what();
+            resetError_=status_;
+        }
     }
     void ejectFdd(unsigned channel,unsigned drive) {
         stageFddPath(channel,drive,{});
