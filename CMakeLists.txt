@@ -60,7 +60,7 @@ if(FM11_BUILD_TESTS)
     target_link_libraries(fm11-v20-8080-diag PRIVATE fm11_core)
 endif()
 
-# Worker lifecycle is portable; CPU/PTM threads are enabled in later stages.
+# Portable worker lifecycle support.
 find_package(Threads REQUIRED)
 target_link_libraries(fm11_core PUBLIC Threads::Threads)
 
@@ -173,7 +173,7 @@ if(FM11_BUILD_SDL)
             target_link_libraries(live_floppy_mounts PRIVATE fm11_core)
             add_test(NAME live_floppy_mounts COMMAND live_floppy_mounts)
         endif()
-        # Stage 4-A settings window: pinned Dear ImGui, independent SDL2
+        # settings window: pinned Dear ImGui, independent SDL2
         # renderer so the guest can keep its existing OpenGL/software backend.
         # Disable for offline builds that do not have a cached ImGui checkout.
         option(FM11_SETTINGS_GUI "Build SDL settings window (Dear ImGui)" ON)
@@ -376,7 +376,7 @@ if(FM11_BUILD_TESTS)
     add_executable(machine_config_save tests/machine_config_save.cpp)
     target_link_libraries(machine_config_save PRIVATE fm11_core)
     add_test(NAME machine_config_save COMMAND machine_config_save)
-    # Stage 4-D: exercise the same staging model used by SettingsGui,
+    # exercise the same staging model used by SettingsGui,
     # without requiring an SDL window or desktop environment.
     add_executable(settings_apply_state tests/settings_apply_state.cpp)
     target_include_directories(settings_apply_state PRIVATE src/frontend)
@@ -1133,7 +1133,7 @@ if(FM11_BUILD_TESTS)
     add_executable(main6809_floppy_d88 tests/main6809_floppy_d88.cpp)
     target_link_libraries(main6809_floppy_d88 PRIVATE fm11_core)
     add_test(NAME main6809_floppy_d88 COMMAND main6809_floppy_d88)
-    # Stage 1-D: Z80 instruction fetch, prefixes, block and interrupt timing.
+    # Z80 instruction fetch, prefixes, block and interrupt timing.
     add_executable(mainz80_opcode_timing_coverage tests/mainz80_opcode_timing_coverage.cpp)
     target_link_libraries(mainz80_opcode_timing_coverage PRIVATE fm11_core)
     add_test(NAME mainz80_opcode_timing_coverage COMMAND mainz80_opcode_timing_coverage)
@@ -1142,13 +1142,13 @@ if(FM11_BUILD_TESTS)
     target_link_libraries(mainz80_timing_boundaries PRIVATE fm11_core)
     add_test(NAME mainz80_timing_boundaries COMMAND mainz80_timing_boundaries)
 
-    # Stage 1-A: portable reference/status-aware CPU cycle regression.
+    # portable reference/status-aware CPU cycle regression.
     add_executable(cpu_timing_matrix tests/cpu_timing_matrix.cpp)
     target_link_libraries(cpu_timing_matrix PRIVATE fm11_core)
     add_test(NAME cpu_timing_matrix COMMAND cpu_timing_matrix
              ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/cpu_timing_cases.csv)
 
-    # Stage 1-B: complete Motorola Appendix C opcode map and Appendix F
+    # complete Motorola Appendix C opcode map and Appendix F
     # indexed-postbyte legality/cycle audit for the MC6809 personality.
     add_test(NAME mc6809_opcode_coverage
              COMMAND ${Python3_EXECUTABLE}
@@ -1157,7 +1157,7 @@ if(FM11_BUILD_TESTS)
     target_link_libraries(cpu6809_indexed_postbytes PRIVATE fm11_core)
     add_test(NAME cpu6809_indexed_postbytes COMMAND cpu6809_indexed_postbytes)
 
-    # Stage 1-C: HD6309 emulation/native reference cycle regression.
+    # HD6309 emulation/native reference cycle regression.
     add_test(NAME hd6309_opcode_coverage
              COMMAND ${Python3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_hd6309_opcode_coverage.py)
