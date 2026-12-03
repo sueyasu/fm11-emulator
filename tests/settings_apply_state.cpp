@@ -80,5 +80,19 @@ int main() {
     if(!state.hasPendingReset())return 15;
     state.resetSucceeded(true);
     if(state.hasPendingReset())return 16;
+    // Main-menu HDD choice must survive opening/closing Settings and
+    // must request a reset even if Apply has not been clicked.
+    editor.ramKiB=1024;
+    state.stageHdd("menu.img",editor);
+    if(!state.hasPendingReset() || state.applied().hddImage!="menu.img" ||
+       editor.hddImage!="menu.img" || state.applied().ramKiB!=640 ||
+       editor.ramKiB!=1024)return 17;
+    state.discardEdits(editor);
+    if(editor.hddImage!="menu.img" || editor.ramKiB!=640)return 18;
+    state.resetSucceeded(true);
+    if(state.hasPendingReset())return 19;
+    state.stageHdd("",editor);
+    if(!state.hasPendingReset() || !state.applied().hddImage.empty() ||
+       !editor.hddImage.empty())return 20;
     return 0;
 }
