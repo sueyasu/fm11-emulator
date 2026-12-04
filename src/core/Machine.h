@@ -32,15 +32,15 @@ public:
     std::unique_lock<std::recursive_mutex> lockMainBus() const {
         return std::unique_lock<std::recursive_mutex>(mainBusMutex_);
     }
-    void startRealtimeDisks(double floppySpeed=1.0,double hddSpeed=1.0);
+    void startRealtimeDisks(double floppySpeed=1.0,double hddSpeed=1.0,bool paused=false);
     void stopRealtimeDisks() noexcept;
     void pauseRealtimeDisks();
     void resumeRealtimeDisks();
-    void startRealtimeSerial();
+    void startRealtimeSerial(bool paused=false);
     void stopRealtimeSerial() noexcept;
     void pauseRealtimeSerial();
     void resumeRealtimeSerial();
-    void startRealtimePtm();
+    void startRealtimePtm(bool paused=false);
     void stopRealtimePtm() noexcept;
     void pauseRealtimePtm();
     void resumeRealtimePtm();
@@ -63,7 +63,7 @@ public:
         auto lock=lockDisplay();
         return displayIdleDetector_.take();
     }
-    void startDisplayCpu();
+    void startDisplayCpu(bool paused=false);
     void stopDisplayCpu() noexcept;
     void pauseDisplayCpu();
     void resumeDisplayCpu();
@@ -284,7 +284,7 @@ private:
     std::mutex realtimeMutex_;
     bool ptmRunning_=false,ptmPaused_=false;
     bool nmiRunning_=false;
-    bool serialRunning_=false;
+    bool serialRunning_=false,serialPaused_=false;
     mutable std::recursive_mutex mainBusMutex_;
     bool disksRunning_=false,disksPaused_=false;
     bool advancingRealtimeDisks_=false,executingMainInstruction_=false;

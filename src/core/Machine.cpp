@@ -31,7 +31,7 @@ void Machine::setDisplayCpuSpeedMultiplier(unsigned multiplier,unsigned limit)
     displayCpuSpeedLimit_=limit;
 }
 
-void Machine::startDisplayCpu()
+void Machine::startDisplayCpu(bool paused)
 {
     if(displayWorker_ || !displayCpuClockHz_)return;
     const auto workerClockHz=displayCpuClockHz_;
@@ -44,6 +44,7 @@ void Machine::startDisplayCpu()
     displayIdleDetector_=DisplayIdleDetector{};
     mainBoard_->displayCpu().enableIdleTrace(diagnose);
     auto worker=std::make_unique<WorkerGroup>();
+    if(paused)worker->pause();
     using Clock=std::chrono::steady_clock;
     displayThreadActive_.store(true,std::memory_order_release);
     mainBoard_->setDisplayWakeObserver([wake=worker.get()] {wake->notify();});
@@ -190,9 +191,9 @@ void Machine::startDisplayCpu()
                 std::this_thread::yield();
             }
         });
-        setRealtimeNmi(true);
+        if(!paused)setRealtimeNmi(true);
         displayWorker_=std::move(worker);
-        displayPaused_=false;
+        displayPaused_=paused;
     }catch(...) {
         mainBoard_->setDisplayWakeObserver({});
         worker->stop();
@@ -251,7 +252,7 @@ void Machine::ensureRealtimeWorker()
                 std::lock_guard<std::mutex> lock(realtimeMutex_);
                 if(ptmRunning_ && !ptmPaused_)
                     deadline=mainBoard_->nextRealtimePtmDeadline();
-                if(serialRunning_) {
+                if(serialRunning_ && !serialPaused_) {
                     deadline=std::min(deadline,mainBoard_->usartRef().nextRealtimeDeadline());
                     const auto irq=mainBoard_->usartRef().irqSources();
                     if(irq!=serialIrqs) {
@@ -326,7 +327,7 @@ void Machine::stopRealtimeWorkerIfIdle() noexcept
     }
 }
 
-void Machine::startRealtimeDisks(double floppySpeed,double hddSpeed)
+void Machine::startRealtimeDisks(double floppySpeed,double hddSpeed,bool paused)
 {
     if(!std::isfinite(floppySpeed) || !std::isfinite(hddSpeed) ||
        floppySpeed<0.1 || floppySpeed>100 || hddSpeed<0.1 || hddSpeed>100)
@@ -339,7 +340,7 @@ void Machine::startRealtimeDisks(double floppySpeed,double hddSpeed)
         floppySpeed_=floppySpeed;hddSpeed_=hddSpeed;
         floppyRealtimeFraction_=hddRealtimeFraction_=0;
         disksLast_=std::chrono::steady_clock::now();
-        disksRunning_=true;disksPaused_=false;
+        disksRunning_=true;disksPaused_=paused;
         diskWorkPending_=true; // include commands already armed at startup
         auto before=[this] {
             // Active commands were caught up at the instruction boundary;
@@ -449,14 +450,14 @@ void Machine::advanceRealtimeDisksLocked()
                      mainBoard_->hddRef().nextEventNanoseconds()!=UINT64_MAX;
 }
 
-void Machine::startRealtimeSerial()
+void Machine::startRealtimeSerial(bool paused)
 {
     if(serialRunning_)return;
     ensureRealtimeWorker();
     {
         std::lock_guard<std::mutex> lock(realtimeMutex_);
-        mainBoard_->usartRef().startRealtime();
-        serialRunning_=true;
+        mainBoard_->usartRef().startRealtime(paused);
+        serialRunning_=true;serialPaused_=paused;
     }
     realtimeWorker_->notify();
 }
@@ -466,7 +467,7 @@ void Machine::stopRealtimeSerial() noexcept
     {
         std::lock_guard<std::mutex> lock(realtimeMutex_);
         mainBoard_->usartRef().stopRealtime();
-        serialRunning_=false;
+        serialRunning_=false;serialPaused_=false;
     }
     if(realtimeWorker_)realtimeWorker_->notify();
     stopRealtimeWorkerIfIdle();
@@ -475,16 +476,18 @@ void Machine::stopRealtimeSerial() noexcept
 void Machine::pauseRealtimeSerial()
 {
     std::lock_guard<std::mutex> lock(realtimeMutex_);
-    if(!serialRunning_)return;
+    if(!serialRunning_ || serialPaused_)return;
     mainBoard_->usartRef().pauseRealtime();
+    serialPaused_=true;
     realtimeWorker_->notify();
 }
 
 void Machine::resumeRealtimeSerial()
 {
     std::lock_guard<std::mutex> lock(realtimeMutex_);
-    if(!serialRunning_)return;
+    if(!serialRunning_ || !serialPaused_)return;
     mainBoard_->usartRef().resumeRealtime();
+    serialPaused_=false;
     realtimeWorker_->notify();
 }
 
@@ -509,15 +512,15 @@ void Machine::setRealtimeNmi(bool enabled)
     if(realtimeWorker_)realtimeWorker_->notify();
 }
 
-void Machine::startRealtimePtm()
+void Machine::startRealtimePtm(bool paused)
 {
     if(ptmRunning_)return;
     ensureRealtimeWorker();
     {
         std::lock_guard<std::mutex> lock(realtimeMutex_);
-        mainBoard_->startRealtimePtm();
+        mainBoard_->startRealtimePtm(paused);
         ptmRunning_=true;
-        ptmPaused_=false;
+        ptmPaused_=paused;
     }
     realtimeWorker_->notify();
 }
@@ -735,6 +738,8 @@ void Machine::reset()
     const bool wasRealtime=ptmRunning_;
     const bool wasSerial=serialRunning_;
     const bool wasDisks=disksRunning_;
+    const bool ptmWasPaused=ptmPaused_, serialWasPaused=serialPaused_;
+    const bool disksWerePaused=disksPaused_, displayWasPaused=displayPaused_;
     if(wasDisks)stopRealtimeDisks();
     if(wasSerial)stopRealtimeSerial();
     const bool hadDisplayWorker=bool(displayWorker_);
@@ -750,10 +755,16 @@ void Machine::reset()
     hddFraction_=hddClockHz_=0;
     deterministicDisplay_.reset();
     synchronizeFd05Selection();
-    if(wasRealtime)startRealtimePtm();
-    if(wasSerial)startRealtimeSerial();
-    if(wasDisks)startRealtimeDisks(floppySpeed_,hddSpeed_);
-    if(hadDisplayWorker)startDisplayCpu();
+    // Recreate every source without advancing guest time. Only after all
+    // sources are ready restore their independently saved run states.
+    if(wasRealtime)startRealtimePtm(true);
+    if(wasSerial)startRealtimeSerial(true);
+    if(wasDisks)startRealtimeDisks(floppySpeed_,hddSpeed_,true);
+    if(hadDisplayWorker)startDisplayCpu(true);
+    if(wasRealtime && !ptmWasPaused)resumeRealtimePtm();
+    if(wasSerial && !serialWasPaused)resumeRealtimeSerial();
+    if(wasDisks && !disksWerePaused)resumeRealtimeDisks();
+    if(hadDisplayWorker && !displayWasPaused)resumeDisplayCpu();
 }
 
 void Machine::advanceTimeNanoseconds(std::uint64_t nanoseconds)

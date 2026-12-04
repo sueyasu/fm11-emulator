@@ -603,7 +603,8 @@ int main(int argc,char** argv) {
         // Independent hardware clocks: the PTM and sub-CPU workers are
         // unrelated to SDL rendering and the main CPU instruction pacing.
         std::atomic<DebugMonitor*> monitorProbe{nullptr};
-        auto startWorkers=[&]() {
+        auto startWorkers=[&](bool startPaused=false) {
+        if(startPaused)cpuWorker.pause();
         if(monitorEnabled)machine->setDisplayBreakProbe([&](std::uint32_t pc) {
             auto* mon=monitorProbe.load(std::memory_order_acquire);
             return !mon || !mon->needsProbe() ||
@@ -621,11 +622,11 @@ int main(int argc,char** argv) {
             serial->startReadiness(notify);
             machine->systemBoard().usartDevice()->setHostOutputObserver(notify);
         }
-        if(machine->boardCount())machine->startRealtimePtm();
-        if(config.serialClocked)machine->startRealtimeSerial();
+        if(machine->boardCount())machine->startRealtimePtm(startPaused);
+        if(config.serialClocked)machine->startRealtimeSerial(startPaused);
         if(config.floppyTimed || config.hddTimed)
-            machine->startRealtimeDisks(config.floppySpeed,config.hddSpeed);
-        machine->startDisplayCpu();
+            machine->startRealtimeDisks(config.floppySpeed,config.hddSpeed,startPaused);
+        machine->startDisplayCpu(startPaused);
 
         if(machine->boardCount())cpuWorker.start("fm11-maincpu",
             [&,pacer=SdlCpuPacer(config.mainSpeed),
@@ -788,13 +789,7 @@ int main(int argc,char** argv) {
 
                 if(!apply) {
                     machine->reset();
-                    // Machine::reset() internally recreates its PTM/display
-                    // workers. Re-park them before the GUI restores the
-                    // pre-reset pause/running state.
-                    machine->pauseRealtimePtm();
-                    machine->pauseRealtimeSerial();
-                    machine->pauseRealtimeDisks();
-                    machine->pauseDisplayCpu();
+                    // Machine::reset preserves the parked state of each source.
                     cpuResumeGeneration.fetch_add(1,std::memory_order_release);
                 } else {
                     // No guest worker may retain references into old Machine.
@@ -821,12 +816,11 @@ int main(int argc,char** argv) {
                     auto startNewWorkers=[&](bool originalPause) {
                         cpuResumeGeneration.fetch_add(1,std::memory_order_release);
                         cpuWorker.resetForRestart();
-                        startWorkers();
-                        // Install monitor observers only while the new
-                        // workers are parked at an instruction boundary.
-                        wasPaused=false;
+                        startWorkers(true);
+                        // Workers are born parked; no guest instruction or
+                        // timer event can run before observer installation.
+                        wasPaused=true;
                         paused=true;
-                        applyPauseState();
                         if(monitorEnabled && !monitor) {
                             monitor=std::make_unique<DebugMonitor>(*machine,[&](bool stop) {
                                 paused=stop;

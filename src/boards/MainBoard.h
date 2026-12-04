@@ -181,10 +181,10 @@ public:
     // Runtime PTM mode is opt-in. All methods touching PTM state serialize
     // with the dedicated timer worker. Other bus state remains single-owner
     // until the later CPU-thread commits.
-    void startRealtimePtm() {
+    void startRealtimePtm(bool paused=false) {
         std::lock_guard<std::mutex> lock(ptmMutex_);
         realtimePtmLast_=std::chrono::steady_clock::now();
-        realtimePtmPaused_=false;
+        realtimePtmPaused_=paused;
         realtimePtm_.store(true,std::memory_order_release);
     }
     void stopRealtimePtm() {

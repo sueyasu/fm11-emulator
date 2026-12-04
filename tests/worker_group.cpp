@@ -108,7 +108,12 @@ int main() {
         try {workers.start([&]{++newSteps;});return 9;}
         catch(const std::logic_error&) {}
         workers.resetForRestart();
+        workers.pause(); // establish the gate before creating the thread
         workers.start([&]{++newSteps;});
+        workers.pause(); // wait for the newly created thread to park
+        std::this_thread::sleep_for(10ms);
+        if(newSteps.load()!=0)return 19;
+        workers.resume();
         if(!waitUntil([&]{return newSteps.load()>0;}))return 10;
         if(oldSteps.load()==0)return 11;
         workers.pause();
