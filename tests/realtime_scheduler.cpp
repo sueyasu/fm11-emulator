@@ -226,6 +226,38 @@ int main() {
         }
         m.stopRealtimeDisks();
     }
+    // Reset and reconfiguration must not briefly run a parked guest.
+    {
+        Machine m;
+        DisplaySubsystem::RomImage rom{};
+        // C000: INC $8000; BRA $C000 (persistent RAM detects any execution).
+        rom[0x1000]=0x7c;rom[0x1001]=0x80;rom[0x1002]=0;
+        rom[0x1003]=0x20;rom[0x1004]=0xfb;
+        rom[0x4ffe]=0xc0;rom[0x4fff]=0;
+        m.loadDisplayRom(rom);
+        m.setDisplayCpuClockHz(2000000);
+        m.reset();
+        m.startDisplayCpu(true);
+        m.startRealtimePtm(true);
+        m.startRealtimeSerial(true);
+        m.startRealtimeDisks(1.0,1.0,true);
+        for(unsigned i=0;i<100;++i) {
+            m.reset();
+            if(m.displayCpuPc()!=0xc000 || m.displayMemory(0x8000)!=0)
+                return fail("paused reset executed display instructions");
+        }
+        armPtm(m.systemBoard());
+        std::this_thread::sleep_for(50ms);
+        if(m.systemBoard().ptmIrqLevel() || m.displayCpuPc()!=0xc000 ||
+           m.displayMemory(0x8000)!=0)
+            return fail("paused reset advanced guest time");
+        m.resumeRealtimePtm();
+        if(!eventually([&]{return m.systemBoard().ptmIrqLevel();}))
+            return fail("reset PTM failed to resume");
+        m.resumeDisplayCpu();
+        if(!eventually([&]{auto lock=m.lockDisplay();return m.displayMemory(0x8000)!=0;}))
+            return fail("reset display failed to resume");
+    }
     // No main CPU execution and no virtual-time advances: both event
     // sources must make progress independently of the frontend.
     Machine machine;

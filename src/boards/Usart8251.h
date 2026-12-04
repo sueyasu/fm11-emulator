@@ -186,9 +186,9 @@ public:
         std::lock_guard<std::recursive_mutex> lock(mutex_);
         wake_=std::move(fn);
     }
-    void startRealtime() {
+    void startRealtime(bool paused=false) {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
-        realtime_=true; paused_=false; last_=Clock::now();
+        realtime_=true; paused_=paused; last_=Clock::now();
     }
     void stopRealtime() {
         Access access(*this);
