@@ -3,8 +3,31 @@
 #include "Main6809Board.h"
 #include "Main8088Board.h"
 #include <cstdint>
+#include <chrono>
+#include <thread>
+#include <iostream>
+#include "RealtimeCpuPacer.h"
 #include <memory>
 #include <vector>
+
+using namespace std::chrono_literals;
+using Clock=std::chrono::steady_clock;
+
+// All guest/bus inspection is serialized against the real disk worker.
+// Poll with a generous wall deadline rather than assuming a host sleep
+// expires exactly at the nominal disk deadline.
+template<class Predicate>
+static bool waitFor(Machine& machine,Predicate pred) {
+    const auto deadline=Clock::now()+3s;
+    do {
+        {
+            auto lock=machine.lockMainBus();
+            if(pred())return true;
+        }
+        std::this_thread::sleep_for(1ms);
+    } while(Clock::now()<deadline);
+    return false;
+}
 
 static std::vector<BYTE> formatStream(unsigned track,unsigned side,
                                       unsigned sectors,unsigned length) {
@@ -31,6 +54,8 @@ static int check6809(unsigned ch) {
     else fdc->load2d(std::vector<BYTE>(40u*2*16*256,0xe5));
     machine.reset();
     fdc->enableSeekTiming(true);
+    machine.startRealtimeDisks(1.0,1.0,true);
+    auto lock=machine.lockMainBus();
     const unsigned length=ch?10900:6400;
     const WORD addr=0x2000;
     const unsigned side=ch?1:0;
@@ -47,15 +72,20 @@ static int check6809(unsigned ch) {
     cpu->writeCpu(WORD(ch?0xfd35:0xfd1d),0);
     cpu->writeCpu(WORD(ch?0xfd30:0xfd18),0xf0);
     if((cpu->readCpu(WORD(ch?0xfd30:0xfd18))&1)==0)return 1;
-    machine.advanceTimeNanoseconds(30000000);
-    const unsigned rem=(unsigned(cpu->readCpu(WORD(ch?0xfd46:0xfd42))<<8))|
-                         cpu->readCpu(WORD(ch?0xfd47:0xfd43));
-    if(rem==0 || rem>=length ||
-       (cpu->readCpu(WORD(ch?0xfd51:0xfd50))&0xc0) ||
-       (cpu->readCpu(WORD(ch?0xfd30:0xfd18))&1)==0 ||
-       (ch?fdc->raw2hd()[side*26*256]:fdc->raw2d()[0])!=0xe5)
-        return 2;
-    machine.advanceTimeNanoseconds(200000000);
+    // Start with the command armed while paused; the first observation
+    // must not depend on host scheduling between I/O instructions.
+    lock.unlock();
+    machine.resumeRealtimeDisks();
+    if(!waitFor(machine,[&]{
+        const unsigned n=(unsigned(cpu->readCpu(WORD(ch?0xfd46:0xfd42))<<8))|
+                          cpu->readCpu(WORD(ch?0xfd47:0xfd43));
+        return n>0 && n<length &&
+            !(cpu->readCpu(WORD(ch?0xfd51:0xfd50))&0xc0) &&
+            (cpu->readCpu(WORD(ch?0xfd30:0xfd18))&1) &&
+            (ch?fdc->raw2hd()[side*26*256]:fdc->raw2d()[0])==0xe5;
+    }))return 2;
+    if(!waitFor(machine,[&]{return !fdc->trackBusy(ch,0);}))return 3;
+    lock.lock();
     if(cpu->readCpu(WORD(ch?0xfd30:0xfd18))!=0 ||
        (cpu->readCpu(WORD(ch?0xfd51:0xfd50))&0x80)==0 ||
        cpu->readCpu(WORD(ch?0xfd46:0xfd42))!=0 ||
@@ -75,6 +105,8 @@ static int check8088(unsigned ch,bool masked) {
     else fdc->load2d(std::vector<BYTE>(40u*2*16*256,0xe5));
     machine.reset();
     fdc->enableSeekTiming(true);
+    machine.startRealtimeDisks(1.0,1.0,true);
+    auto lock=machine.lockMainBus();
     auto& bus=cpu->bus();
     const unsigned length=ch?10900:6400;
     const unsigned side=ch?1:0;
@@ -94,14 +126,16 @@ static int check8088(unsigned ch,bool masked) {
     bus.writeIo(WORD(ch?0xfd35:0xfd1d),0);
     bus.writeIo(WORD(ch?0xfd30:0xfd18),0xf0);
     if((bus.readIo(WORD(ch?0xfd30:0xfd18))&1)==0)return 4;
-    machine.advanceTimeNanoseconds(30000000);
-    if((bus.readIo(WORD(ch?0xfd30:0xfd18))&1)==0 ||
-       (ch?fdc->raw2hd()[side*26*256]:fdc->raw2d()[0])!=0xe5)
-        return 5;
-    if(!masked && (bus.dmaChannel(ch).count==WORD(length-1) ||
-                   bus.dmaChannel(ch).count==0xffff))
-        return 6;
-    machine.advanceTimeNanoseconds(200000000);
+    lock.unlock();
+    machine.resumeRealtimeDisks();
+    if(!masked && !waitFor(machine,[&]{
+        const auto count=bus.dmaChannel(ch).count;
+        return count!=WORD(length-1) && count!=0xffff &&
+               (bus.readIo(WORD(ch?0xfd30:0xfd18))&1) &&
+               (ch?fdc->raw2hd()[side*26*256]:fdc->raw2d()[0])==0xe5;
+    }))return 6;
+    if(!waitFor(machine,[&]{return !fdc->trackBusy(ch,0);}))return 7;
+    lock.lock();
     if((bus.readIo(WORD(ch?0xfd30:0xfd18))&1)!=0 ||
        (bus.readIo(WORD(ch?0xfd37:0xfd1f))&0x40)==0)
         return 7;
@@ -128,6 +162,8 @@ static int check8088RejectedTrack(unsigned ch,bool seekPending) {
     else fdc->load2d(std::vector<BYTE>(40u*2*16*256,0xe5));
     machine.reset();
     fdc->enableSeekTiming(true);
+    machine.startRealtimeDisks(1.0,1.0,true);
+    auto lock=machine.lockMainBus();
     auto& bus=cpu->bus();
     const unsigned length=ch?10900:6400;
     const WORD addr=0x2000;
@@ -159,7 +195,10 @@ static int check8088RejectedTrack(unsigned ch,bool seekPending) {
     if(bus.readIo(cmd)!=0x20 || fdc->trackBusy(ch,0) ||
        bus.dmaChannel(ch).count!=before || fdc->seekBusy(ch,0))
         return 2;
-    machine.advanceTimeNanoseconds(300000000);
+    lock.unlock();
+    machine.resumeRealtimeDisks();
+    std::this_thread::sleep_for(250ms);
+    lock.lock();
     if(bus.readIo(cmd)!=0x20 || bus.dmaChannel(ch).count!=before ||
        (ch?fdc->raw2hd()[0]:fdc->raw2d()[0])!=0xe5)
         return 3;
@@ -167,7 +206,7 @@ static int check8088RejectedTrack(unsigned ch,bool seekPending) {
 }
 
 
-static int check8088SeekThenTrack(unsigned ch) {
+static int check8088SeekThenTrack(unsigned ch,unsigned speed) {
     Machine machine;
     auto card=std::make_unique<Main8088Board>(CpuType::I8088);
     auto* cpu=card.get();
@@ -177,6 +216,8 @@ static int check8088SeekThenTrack(unsigned ch) {
     else fdc->load2d(std::vector<BYTE>(40u*2*16*256,0xe5));
     machine.reset();
     fdc->enableSeekTiming(true);
+    machine.startRealtimeDisks(1.0,1.0,true);
+    auto lock=machine.lockMainBus();
     auto& bus=cpu->bus();
     const WORD cmd=WORD(ch?0xfd30:0xfd18);
     const WORD track=WORD(ch?0xfd31:0xfd19);
@@ -191,12 +232,17 @@ static int check8088SeekThenTrack(unsigned ch) {
     bus.writeIo(WORD(ch?0xfd35:0xfd1d),0);
     bus.writeIo(cmd,0x0b);
     if((bus.readIo(cmd)&1)==0)return 1;
-    machine.advanceTimeNanoseconds(50000000);
+    lock.unlock();
+    machine.resumeRealtimeDisks();
+    if(!waitFor(machine,[&]{return fdc->seekComplete(ch,0);}))return 2;
+    lock.lock();
     if(fdc->seekBusy(ch,0) || !fdc->seekComplete(ch,0))return 2;
     bus.writeIo(track,0);
     bus.writeIo(data,1);
     bus.writeIo(cmd,0x1b);
-    machine.advanceTimeNanoseconds(50000000);
+    lock.unlock();
+    if(!waitFor(machine,[&]{return fdc->seekComplete(ch,0);}))return 3;
+    lock.lock();
     if(fdc->seekBusy(ch,0) || !fdc->seekComplete(ch,0) ||
        fdc->headTrack(ch,0)!=1 || bus.readIo(cmd)!=0)return 3;
 
@@ -215,7 +261,47 @@ static int check8088SeekThenTrack(unsigned ch) {
     bus.writeIo(cmd,0xf0);
     if(!fdc->trackBusy(ch,0) || fdc->seekComplete(ch,0) ||
        bus.readIo(cmd)!=0x01)return 4;
-    machine.advanceTimeNanoseconds(230000000);
+    // Execute the same status polling and read-to-clear TC sequence as
+    // the guest formatter, through the SDL runtime instruction path.
+    machine.set8088ClockHz(4000000);
+    auto& core=static_cast<Main8088Board::Core&>(cpu->cpu());
+    std::array<WORD,8> regs{};
+    regs[2]=cmd; // DX
+    regs[4]=0x8000;
+    core.setConformanceState(regs,{0,0x1000,0,0},0,2);
+    const BYTE code[]={0xec,0xa8,3,0x75,0xfb,0xa2,0,2,
+                       0xe4,0x18,0xa2,1,2,0xc6,0x06,2,2,1,0xf4};
+    for(unsigned k=0;k<sizeof(code);++k)bus.writeMemory(0x10000+k,code[k]);
+    bus.writeMemory(0x200,0xff);
+    bus.writeMemory(0x201,0);
+    bus.writeMemory(0x202,0);
+    lock.unlock();
+    RealtimeCpuPacer pacer(speed);
+    auto last=Clock::now();
+    const auto deadline=last+3s;
+    bool completed=false;
+    while(Clock::now()<deadline) {
+        const auto now=Clock::now();
+        pacer.addElapsed(std::chrono::duration_cast<std::chrono::nanoseconds>(now-last));
+        last=now;
+        while(pacer.ready()) {
+            auto busLock=machine.lockMainBus();
+            if(bus.readMemory(0x202)==1) {completed=true;break;}
+            if(!machine.executeRealtimeOneLocked())break;
+            pacer.consume(machine.lastExecutionCycles(),machine.activeCpuClockHz());
+        }
+        if(completed)break;
+        std::this_thread::sleep_for(50us);
+    }
+    lock.lock();
+    if(!completed || bus.readMemory(0x200)!=0 ||
+       !(bus.readMemory(0x201)&(1u<<ch))) {
+        std::cerr<<"guest WRITE TRACK polling: ch="<<ch<<" speed="<<speed
+                 <<" completed="<<completed<<" FDC="<<unsigned(bus.readMemory(0x200))
+                 <<" TC="<<unsigned(bus.readMemory(0x201))
+                 <<" remaining="<<bus.dmaChannel(ch).count<<'\n';
+        return 5;
+    }
     const auto& medium=ch?fdc->raw2hd():fdc->raw2d();
     const unsigned offset=2*sectors*256; // C1/H0/S1
     if(bus.readIo(cmd)!=0 || (bus.readIo(irq)&0x40)==0 ||
@@ -231,7 +317,11 @@ int main() {
         if(int r=check8088(ch,true))return 50+ch*10+r;
         if(int r=check8088RejectedTrack(ch,false))return 70+ch*10+r;
         if(int r=check8088RejectedTrack(ch,true))return 90+ch*10+r;
-        if(int r=check8088SeekThenTrack(ch))return 110+ch*10+r;
+        for(unsigned speed:{1u,2u})
+            if(int r=check8088SeekThenTrack(ch,speed)) {
+                std::cerr<<"seek/write track: ch="<<ch<<" speed="<<speed<<" check="<<r<<'\n';
+                return 110+ch*10+r;
+            }
     }
     return 0;
 }
