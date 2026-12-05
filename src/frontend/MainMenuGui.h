@@ -156,7 +156,17 @@ public:
                 const auto& hdd=settings.edited().hddImage;
                 const auto hddLabel=std::string("HDD: ")+
                     (hdd.empty()?fm11::i18n::translate("(empty)"):std::filesystem::path(hdd).filename().string());
-                if(ImGui::MenuItem(hddLabel.c_str()))pendingHdd_=true;
+                if(ImGui::BeginMenu(hddLabel.c_str())) {
+                    ImGui::TextDisabled("%s",fm11::i18n::translate("Selected:"));
+                    ImGui::TextWrapped("%s",hdd.empty()?fm11::i18n::translate("(no disk)"):hdd.c_str());
+                    ImGui::TextDisabled("%s",fm11::i18n::translate("HDD changes take effect on Reset."));
+                    ImGui::Separator();
+                    if(ImGui::MenuItem(fm11::i18n::translate("Choose image...")))
+                        pendingHdd_=true;
+                    if(ImGui::MenuItem(fm11::i18n::translate("Eject on Reset"),nullptr,false,!hdd.empty()))
+                        pendingHddEject_=true;
+                    ImGui::EndMenu();
+                }
                 ImGui::Separator();
                 if(ImGui::MenuItem(fm11::i18n::translate("Exit"),"Ctrl+F12"))running=false;
                 ImGui::EndMenu();
@@ -294,7 +304,12 @@ public:
             pendingHdd_=false;
             if(filePicker_)filePicker_->open(window_,fm11::i18n::translate("Choose HDD image"),
                 settings.edited().hddImage,
-                [&settings](const std::string& path) {settings.stageHddPath(path);});
+                [&settings](const std::string& path) {settings.stageHddPath(path);},
+                FilePickerGui::hddImageFilters);
+        }
+        if(pendingHddEject_) {
+            pendingHddEject_=false;
+            settings.stageHddPath({});
         }
         // Eject is queued and performed under a guest-worker pause.
         if(pendingEject_>=0) {
@@ -341,7 +356,7 @@ private:
     bool continuousFrames_=false;
     FilePickerGui* filePicker_=nullptr;
     int pendingChoose_=-1,pendingEject_=-1;
-    bool pendingHdd_=false,pendingSettingsToggle_=false;
+    bool pendingHdd_=false,pendingHddEject_=false,pendingSettingsToggle_=false;
     bool openDiskError_=false;
     bool openResetError_=false;
     std::string resetError_;
