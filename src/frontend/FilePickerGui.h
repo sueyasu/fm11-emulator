@@ -58,6 +58,7 @@ public:
         ImGui_ImplSDLRenderer2_DestroyFontsTexture();
         fm11::replaceGuiFont(ImGui::GetIO(),atlas);
     }
+    static constexpr const char* hddImageFilters="HDD images{.img,.IMG,.raw,.RAW,.hdd,.HDD,.nhd,.NHD,.bin,.BIN},All files{.*}";
     bool open(SDL_Window* parent,const std::string& title,const std::string& selected,
               SelectionFn accept,const char* filters="Disk images{.d88,.raw,.img,.nhd},.*") {
         if(active_) {

@@ -103,7 +103,8 @@ public:
     void stageHddPath(const std::string& path) {
         try {
             pending_.stageHdd(path,edited_);
-            status_=std::string(fm11::i18n::translate("HDD image path selected (applies after Stage 4-C reset): "))+path;
+            status_=path.empty()?fm11::i18n::translate("HDD will be ejected on Reset."):
+                std::string(fm11::i18n::translate("HDD image selected (applies on Reset): "))+path;
         } catch(const std::exception& e) {
             status_=std::string(fm11::i18n::translate("Apply failed: "))+e.what();
             resetError_=status_;
@@ -329,7 +330,10 @@ private:
             edited_.ramKiB=std::size_t(step+1)*128;
     }
     void roms() {
-        fileEntry(fm11::i18n::translate("HDD image"),edited_.hddImage,"Disk images{.d88,.raw,.img,.nhd},.*");
+        fileEntry(fm11::i18n::translate("HDD image"),edited_.hddImage,FilePickerGui::hddImageFilters,"Change");
+        ImGui::SameLine();
+        if(ImGui::Button(fm11::i18n::translate("Remove HDD image")))edited_.hddImage.clear();
+        ImGui::TextDisabled("%s",fm11::i18n::translate("HDD changes take effect on Reset."));
         ImGui::Separator();
         fileEntry(fm11::i18n::translate("6809 boot ROM"),edited_.main6809Rom,"ROM files{.bin,.rom},.*","Change");
         fileEntry(fm11::i18n::translate("8088 boot ROM"),edited_.main8088Rom,"ROM files{.bin,.rom},.*","Change");

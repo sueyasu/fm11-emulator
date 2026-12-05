@@ -352,8 +352,20 @@ msgstr "取り出し"
 msgid "Mounted"
 msgstr "装着"
 
-msgid "HDD image path selected (applies after Stage 4-C reset): "
+msgid "HDD image selected (applies on Reset): "
 msgstr "HDD イメージを選択しました (リセット後に反映): "
+
+msgid "HDD will be ejected on Reset."
+msgstr "次回のリセットで HDD を取り外します。"
+
+msgid "HDD changes take effect on Reset."
+msgstr "HDD の変更はリセット時に反映されます。"
+
+msgid "Eject on Reset"
+msgstr "リセット時に取り外し"
+
+msgid "Remove HDD image"
+msgstr "HDD イメージを取り外す"
 
 msgid "Applied to next Reset; running machine is unchanged."
 msgstr "次回のリセットに適用しました。動作中のマシンは変更されません。"

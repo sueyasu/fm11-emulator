@@ -94,5 +94,20 @@ int main() {
     state.stageHdd("",editor);
     if(!state.hasPendingReset() || !state.applied().hddImage.empty() ||
        !editor.hddImage.empty())return 20;
+    // Eject is staged, not a live detach; preserve unrelated staged edits.
+    editor.ramKiB=768;
+    editor.hddImage="next.img";
+    state.apply(editor);
+    editor.ramKiB=1024;
+    state.stageHdd("",editor);
+    if(!state.hasPendingReset() || !state.applied().hddImage.empty() ||
+       !editor.hddImage.empty() || state.applied().ramKiB!=768 ||
+       editor.ramKiB!=1024)return 21;
+    state.discardEdits(editor);
+    if(!editor.hddImage.empty() || editor.ramKiB!=768)return 22;
+    state.resetSucceeded(true);
+    if(state.hasPendingReset())return 23;
+    state.stageHdd("replacement.hdd",editor);
+    if(!state.hasPendingReset() || state.applied().hddImage!="replacement.hdd")return 24;
     return 0;
 }
