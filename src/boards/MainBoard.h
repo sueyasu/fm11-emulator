@@ -117,7 +117,7 @@ public:
             realtimePtmLast_=std::chrono::steady_clock::now();
             if(realtimePtmEnabled() && ptmWakeObserver_)ptmWakeObserver_();
         }
-        floppy_->finishTransfer();
+        floppy_->resetRegisters();
         hdd_->reset();
     }
     // FD04 main-board event latch: ATENT bit 0, BREAK bit 1.

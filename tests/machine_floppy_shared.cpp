@@ -340,5 +340,44 @@ int main()
     guardedPtm.write(0x40,0xff);
     if(guardedPtm.channels[0].latch!=latch ||
        guardedPtm.status!=statusBefore)return 72;
+    // Whole-machine RESET must discard shared FDC registers and every
+    // deferred command, even when the controller is clocked by a parked
+    // realtime worker. CPU-card-only reset must not clear shared state.
+    auto fdc=machine.systemBoard().floppyDevice();
+    fdc->enableSeekTiming(true);
+    machine.startRealtimeDisks(1.0,1.0,true);
+    machine.setActiveBoard(1);
+    fdc->writeRegister(0x19,12);
+    fdc->writeRegister(0x1a,7);
+    fdc->writeRegister(0x31,23);
+    fdc->writeRegister(0x32,9);
+    if(!fdc->beginTypeI(0,0,0x00))return 76;
+    if(fdc->nextDiskEventNanoseconds()==UINT64_MAX)return 77;
+    p8088->reset();
+    p6809->reset();
+    if(fdc->registerValue(0x19)!=12 || !fdc->seekBusy(0,0))return 78;
+    const auto saved2d=fdc->raw2d();
+    const auto saved2hd=fdc->raw2hd();
+    machine.setActiveBoard(0);
+    machine.reset();
+    if(machine.activeBoard()!=p6809 || !fdc->seekTimingEnabled() ||
+       fdc->nextDiskEventNanoseconds()!=UINT64_MAX ||
+       fdc->seekBusy(0,0) || fdc->seekComplete(0,0) ||
+       fdc->transferStatus()!=0 || fdc->transferLength()!=0 ||
+       fdc->registerValue(0x19)!=0 || fdc->registerValue(0x1a)!=0 ||
+       fdc->registerValue(0x31)!=0 || fdc->registerValue(0x32)!=0 ||
+       fdc->raw2d()!=saved2d || fdc->raw2hd()!=saved2hd ||
+       !fdc->dirty2d())return 79;
+    // Exchange media and repeat RESET without executing a guest
+    // instruction. The newly mounted image must survive unchanged.
+    FloppyDevice replacement;
+    std::vector<BYTE> next(40u*2*16*256,0x5a);
+    replacement.load2d(next);
+    fdc->exchangeMedia(0,0,replacement);
+    fdc->writeRegister(0x19,1);
+    machine.reset();
+    if(fdc->raw2d()!=next || fdc->registerValue(0x19)!=0 ||
+       fdc->nextDiskEventNanoseconds()!=UINT64_MAX)return 80;
+    machine.stopRealtimeDisks();
     return 0;
 }

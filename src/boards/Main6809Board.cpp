@@ -40,8 +40,17 @@ void Main6809Board::reset()
     ioReadCounts_.fill(0);
     ioWriteCounts_.fill(0);
     lastIoWrites_.fill(0);
+    timedTypeIIDispatch_=false;
+    floppyWritePio_=false;
+    fastMultiPio_.fill(false);
+    fastMultiDma2d_=false;
+    floppyWriteOffset_=0;
+    floppySector_.fill(0);
+    floppyOffset_=256;
+    floppyStatus_=0;
     floppyTypeIStatus_=false;
     floppyIndexPolls_=0;
+    ptmIrqAcknowledged_=false;
     ioOutputLatch_.fill(0);
     ioStatusLatch_.fill(0);
     mainIrqSources_ = extendedIrqSources_ = 0;
@@ -51,6 +60,7 @@ void Main6809Board::reset()
     if(!mainBoard_) {
         usart_->reset();
         ptm_->reset();
+        floppy_->resetRegisters();
     }
     acceptedIrqCount_ = 0;
     ptmIrqAssertCount_ = 0;

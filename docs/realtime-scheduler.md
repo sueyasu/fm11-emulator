@@ -612,3 +612,16 @@ and CPU interrupt delivery remain unchanged. The compatible 8088 ROM's
 non-interrupting four-tick timer no longer requires 2425 wakeups/s.
 The realtime_ptm regression covers lazy status/counters, fractional
 phase, periodic IRQ rearming via status/counter reads and worker wakeup.
+
+## Whole-machine FDC reset
+
+Machine RESET now resets the shared FDC register bank and all timed
+seek/sector/track/force-interrupt states, including partial transfer
+buffers. Mounted images, dirty flags, host writer callbacks and timing
+configuration survive. The 6809 adapter also resets its private PIO and
+multi-sector state, and both adapters clear their timed dispatch guards.
+Individual attached CPU-card resets still preserve shared controller
+state. The regression in machine_floppy_shared exercises an armed
+command across a parked real-time reset, card selection and media exchange.
+This addresses a concrete reset-state omission; confirmation of the
+reported intermittent GUI boot failure requires guest testing.
