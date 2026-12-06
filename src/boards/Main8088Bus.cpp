@@ -14,7 +14,8 @@ void Main8088Bus::reset()
     picNeedsIcw4_=false;picSingle_=false;picAutoEoi_=false;
     resetDma();
     // Shared FDC transfer state survives an individual CPU-card reset.
-    if(!mainBoard_)floppy_->finishTransfer();
+    timedTypeIIDispatch_=false;
+    if(!mainBoard_)floppy_->resetRegisters();
 }
 
 void Main8088Bus::loadFloppy2d(const std::vector<BYTE>& image)

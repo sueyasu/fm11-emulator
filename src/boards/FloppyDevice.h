@@ -787,7 +787,18 @@ public:
     // Command and data ports are dispatched separately by DMA adapters.
     BYTE registerValue(unsigned reg) const {return registers_.at(reg);}
     void writeRegister(unsigned reg,BYTE value) {registers_.at(reg)=value;}
-    void resetRegisters() {registers_.fill(0);resetSeekTiming();}
+    // Whole-controller RESET: preserve mounted media, dirty flags, host
+    // writers and selected timing mode, but discard every command and
+    // partial sector. Never commit a partially transferred write.
+    void resetRegisters() {
+        registers_.fill(0);
+        resetSeekTiming();
+        transferBuffer_.fill(0);
+        transferOffset_=transferPosition_=transferLength_=0;
+        transferChannel_=transferDrive_=0;
+        transferWriting_=false;
+        status_=0;
+    }
     enum class Command : BYTE { Other, ReadSector, WriteSector, ReadAddress };
     static Command decodeCommand(BYTE value) {
         switch(value&0xf0) {
