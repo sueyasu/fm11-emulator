@@ -597,3 +597,18 @@ quiescence; its maximum requested timeout remains 1 ms and it is
 disabled under the display debugger. Host scheduling can overshoot
 requested waits. No further performance code changes are required
 by the reported results.
+
+## Lazy non-interrupting PTM updates
+
+The real-time worker schedules only PTM expiries that can newly assert
+an interrupt on a channel. IRQ-disabled channels and channels with an
+unacknowledged pending IRQ retain their counter/status semantics via
+elapsed-time catch-up, without periodic host wakeups. An acknowledged
+channel remains scheduled even if its status flag is still latched.
+Register reads that change the next IRQ deadline notify the worker;
+register writes retain their existing notification. Deterministic
+next-event calculations, 9700 Hz input, fractional phase, beeper pitch,
+and CPU interrupt delivery remain unchanged. The compatible 8088 ROM's
+non-interrupting four-tick timer no longer requires 2425 wakeups/s.
+The realtime_ptm regression covers lazy status/counters, fractional
+phase, periodic IRQ rearming via status/counter reads and worker wakeup.

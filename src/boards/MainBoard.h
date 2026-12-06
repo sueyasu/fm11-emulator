@@ -217,7 +217,7 @@ public:
         if(!realtimePtmEnabled() || realtimePtmPaused_)
             return Clock::time_point::max();
         advanceRealtimePtmLocked();
-        const auto ns=ptm_->nextEventNanoseconds(ptmPhase_);
+        const auto ns=ptm_->nextIrqEventNanoseconds(ptmPhase_);
         if(ns==UINT64_MAX)return Clock::time_point::max();
         // Anchor to the time at which counters were actually sampled.
         return realtimePtmLast_+std::chrono::ceil<Clock::duration>(
@@ -230,8 +230,15 @@ public:
     BYTE readPtmRegister(BYTE reg) {
         std::lock_guard<std::mutex> lock(ptmMutex_);
         advanceRealtimePtmLocked();
+        // A read can acknowledge a pending IRQ and thereby create a new
+        // deadline. Compare after catch-up, under the same lock as the
+        // scheduler; notify only if the next IRQ expiry actually changes.
+        const auto before=ptm_->nextIrqEventNanoseconds(ptmPhase_);
         const BYTE value=ptm_->read(reg);
         updatePtmIrqLocked();
+        if(realtimePtmEnabled() && !realtimePtmPaused_ && ptmWakeObserver_ &&
+           ptm_->nextIrqEventNanoseconds(ptmPhase_)!=before)
+            ptmWakeObserver_();
         return value;
     }
     void writePtmRegister(BYTE reg,BYTE value) {

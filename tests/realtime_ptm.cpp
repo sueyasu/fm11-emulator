@@ -1,6 +1,7 @@
 #include "Machine.h"
 #include "MainBoard.h"
 #include <chrono>
+#include <iostream>
 #include <cstdint>
 #include <thread>
 
@@ -108,6 +109,66 @@ int main() {
     while(!sys.ptmIrqLevel() && std::chrono::steady_clock::now()<idleDeadline)
         std::this_thread::sleep_for(1ms);
     if(!sys.ptmIrqLevel())return 15;
+    machine.stopRealtimePtm();
+
+    // Deterministic comparison: the boot ROM's four-tick non-IRQ
+    // timer must not shorten the real-time IRQ deadline.
+    Ptm6840 ptm;
+    ptm.write(0x39,1);
+    ptm.write(0x38,0x80);
+    ptm.write(0x3a,0);ptm.write(0x3b,4);
+    if(ptm.nextEventNanoseconds()!=412372 ||
+       ptm.nextIrqEventNanoseconds()!=UINT64_MAX)return 16;
+    ptm.write(0x39,0x50);
+    ptm.write(0x3c,0);ptm.write(0x3d,194);
+    if(ptm.nextIrqEventNanoseconds()!=20000000 ||
+       ptm.nextIrqEventNanoseconds(500000000)!=19948454)return 17;
+    ptm.advance(194);
+    if(!ptm.irqRequest() || (ptm.status&3)!=3 ||
+       ptm.channels[0].counter!=2 ||
+       ptm.nextIrqEventNanoseconds()!=UINT64_MAX)return 18;
+    // Status read acknowledges the IRQ, but not the status flag.
+    if((ptm.read(0x39)&0x83)!=0x83 || ptm.irqRequest() ||
+       ptm.nextIrqEventNanoseconds()!=20000000)return 19;
+    ptm.advance(193);
+    if(ptm.irqRequest() || ptm.nextIrqEventNanoseconds()!=103093)return 20;
+    ptm.advance(1);
+    if(!ptm.irqRequest() || ptm.nextIrqEventNanoseconds()!=UINT64_MAX)return 21;
+    ptm.read(0x3c); // counter read also re-arms the deadline
+    if(ptm.irqRequest() || ptm.nextIrqEventNanoseconds()!=20000000)return 22;
+
+    // Worker integration: with only non-IRQ timers it can sleep
+    // indefinitely, while status/counter reads catch up elapsed time.
+    machine.reset();
+    machine.startRealtimePtm();
+    sys.writePtmRegister(0x39,1);
+    sys.writePtmRegister(0x38,0x80);
+    latch(sys,4);
+    using Clock=std::chrono::steady_clock;
+    if(sys.nextRealtimePtmDeadline()!=Clock::time_point::max())return 23;
+    std::this_thread::sleep_for(20ms);
+    if((sys.readPtmRegister(0x39)&1)==0 || sys.ptmIrqLevel())return 24;
+    const auto count=counter(sys);
+    if(count<1 || count>4)return 25;
+    sys.writePtmRegister(0x39,0x50);
+    sys.writePtmRegister(0x3c,0);
+    sys.writePtmRegister(0x3d,194);
+    auto waitIrq=[&] {
+        const auto limit=Clock::now()+500ms;
+        while(!sys.ptmIrqLevel() && Clock::now()<limit)
+            std::this_thread::sleep_for(1ms);
+        return sys.ptmIrqLevel();
+    };
+    if(!waitIrq())return 26;
+    // Ensure the worker had time to park with a latched IRQ.
+    std::this_thread::sleep_for(30ms);
+    if((sys.readPtmRegister(0x39)&2)==0 || !waitIrq()) {
+        std::cerr<<"PTM status acknowledgement did not rearm worker\n";
+        return 27;
+    }
+    std::this_thread::sleep_for(30ms);
+    sys.readPtmRegister(0x3c);
+    if(!waitIrq())return 28;
     machine.stopRealtimePtm();
     return 0;
 }
