@@ -122,6 +122,23 @@ public:
         // phase is the elapsed fraction of a tick in billionths.
         return (soonest*1000000000ULL-phase+9699)/9700;
     }
+    // Runtime scheduling needs only expiries that can assert a new IRQ.
+    // Register reads/writes still catch up every channel, including status
+    // flags and counter phase. Keep nextEventNanoseconds() unchanged for
+    // deterministic callers. An acknowledged but still latched channel
+    // must be scheduled again: its next expiry clears the acknowledgement.
+    std::uint64_t nextIrqEventNanoseconds(std::uint64_t phase=0) const {
+        std::uint64_t soonest=UINT64_MAX;
+        for(unsigned i=0;i<channels.size();++i) {
+            const auto& ch=channels[i];
+            const auto bit=static_cast<BYTE>(1u<<i);
+            if(!ch.running || !ch.counter || !(ch.control&0x40))continue;
+            if((status&bit) && !(acknowledgedChannels&bit))continue;
+            if(ch.counter<soonest)soonest=ch.counter;
+        }
+        if(soonest==UINT64_MAX)return soonest;
+        return (soonest*1000000000ULL-phase+9699)/9700;
+    }
     std::array<Channel,3> channels{};
     std::array<BYTE,3> latchHigh{};
     std::array<BYTE,3> counterLowLatch{};
