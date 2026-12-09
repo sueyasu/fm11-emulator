@@ -789,6 +789,7 @@ int main(int argc,char** argv) {
 
                 if(!apply) {
                     machine->reset();
+                    if(monitor)monitor->clearResetStop();
                     // Machine::reset preserves the parked state of each source.
                     cpuResumeGeneration.fetch_add(1,std::memory_order_release);
                 } else {
@@ -887,19 +888,18 @@ int main(int argc,char** argv) {
                         machine->systemBoard().beeperDevice());
                     high=config.displayHeight==400;
                     if(high!=oldHigh)ui.setMode(high);
-                    startNewWorkers(restorePaused);
+                    startNewWorkers(guiResetPausedAfter(restorePaused,true));
                 }
                 std::cerr<<(apply?"reset with staged configuration":"machine reset")
-                         <<"\n";
+                         <<" (previously "<<(restorePaused?"paused":"running")<<")\n";
             } catch(const std::exception& e) {
                 error=e.what();
             }
-            // A simple reset, failed validation or failed host sync leaves
-            // the old worker set parked; restore precisely its prior state.
-            if(paused!=restorePaused) {
-                paused=restorePaused;
-                applyPauseState();
-            }
+            // A successful GUI reset starts a new boot even if the debugger
+            // or F2 had parked the old guest. Failed validation/rollback
+            // retains the previous guest run state.
+            paused=guiResetPausedAfter(restorePaused,error.empty());
+            applyPauseState();
             settingsGui->resetResult(error,apply && error.empty());
         };
 #endif

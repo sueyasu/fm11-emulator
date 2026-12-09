@@ -161,6 +161,13 @@ public:
         std::uint64_t none=0;
         hit_.compare_exchange_strong(none,event,std::memory_order_acq_rel);
     }
+    // Called with guest workers parked after a successful machine reset.
+    // Preserve configured breakpoints/watchpoints, not stale stop events.
+    void clearResetStop() noexcept {
+        hit_.store(0,std::memory_order_release);
+        skip_.store(0,std::memory_order_release);
+        stoppedAt_=0;
+    }
     bool breakPending() const {return hit_.load(std::memory_order_acquire)!=0;}
     // Cheap guard for instruction loops. Avoid reading CPU type or PC when
     // no execution breakpoint is configured and no stop is pending.
