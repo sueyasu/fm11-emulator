@@ -130,9 +130,11 @@ struct Window {
 };
 std::vector<BYTE> readDiskImage(const std::string& path) {
     std::ifstream file(path,std::ios::binary);
-    if(!file)throw std::runtime_error("cannot open floppy image: "+path);
-    return std::vector<BYTE>(std::istreambuf_iterator<char>(file),
-                             std::istreambuf_iterator<char>());
+    if(!file)throw std::runtime_error("cannot open disk image: "+path);
+    std::vector<BYTE> bytes(std::istreambuf_iterator<char>{file},
+                            std::istreambuf_iterator<char>{});
+    if(file.bad())throw std::runtime_error("cannot finish reading disk image: "+path);
+    return bytes;
 }
 // Preserve D88 sector headers and commit the whole image atomically.
 // Never truncate the mounted file before every byte of the replacement
@@ -281,7 +283,7 @@ int main(int argc,char** argv) {
         Main6809Board* mainBoard=nullptr;
         bool z80Enabled=false;
         bool main8088Enabled=false;
-        auto configureMachine=[&]() {
+        auto configureMachine=[&](bool startup) {
             mainBoard=nullptr;
             z80Enabled=false;
             main8088Enabled=false;
@@ -343,22 +345,47 @@ int main(int argc,char** argv) {
                         const auto& paths=channel?paths2hd:paths2d;
                         for(unsigned drive=0;drive<4;++drive) {
                             if(paths[drive].empty())continue;
-                            liveFloppies->exchange(channel,drive,paths[drive]);
+                            try {
+                                liveFloppies->exchange(channel,drive,paths[drive]);
+                            } catch(const std::exception& e) {
+                                if(!startup)throw;
+                                std::cerr<<"Warning: ejecting "<<(channel?"2HD":"2D")
+                                         <<" FDD"<<drive<<": "<<paths[drive]
+                                         <<" ("<<e.what()<<")\n";
+                                (channel?config.floppy2hd:config.floppy2d)[drive].clear();
+                                if(channel==floppyChannel && drive==floppyDrive)
+                                    floppyPath.clear();
+                                imageSync.pruneUnreferencedImages();
+                                continue;
+                            }
                             std::cerr<<"Mounted "<<(channel?"2HD":"2D")
                                      <<" FDD"<<drive<<": "<<paths[drive]<<"\n";
                         }
                     }
                 }
                 if(!config.hddImage.empty()) {
-                    const auto image=readDiskImage(config.hddImage);
                     auto hdd=machine->systemBoard().hddDevice();
-                    hdd->load(image);
-                    auto ownedImage=imageSync.open(config.hddImage);
-                    hdd->setHostWriter([ownedImage](std::size_t offset,
+                    std::shared_ptr<HostImageSync::Image> ownedImage;
+                    try {
+                        const auto image=readDiskImage(config.hddImage);
+                        // Open the writable backing file before installing
+                        // the medium, so an open failure leaves HDD absent.
+                        ownedImage=imageSync.open(config.hddImage);
+                        MdcHddDevice::HostWrite writer=[ownedImage](std::size_t offset,
                                                    const BYTE* data,std::size_t length) {
-                        return ownedImage->write(offset,data,length);
-                    });
-                    std::cerr<<"Mounted MDC HDD0: "<<config.hddImage<<"\n";
+                            return ownedImage->write(offset,data,length);
+                        };
+                        hdd->load(image);
+                        hdd->setHostWriter(std::move(writer));
+                    } catch(const std::exception& e) {
+                        imageSync.unregisterImage(ownedImage);
+                        if(!startup)throw;
+                        std::cerr<<"Warning: ejecting MDC HDD0: "<<config.hddImage
+                                 <<" ("<<e.what()<<")\n";
+                        config.hddImage.clear();
+                    }
+                    if(!config.hddImage.empty())
+                        std::cerr<<"Mounted MDC HDD0: "<<config.hddImage<<"\n";
                 }
             }
         }
@@ -408,7 +435,7 @@ int main(int argc,char** argv) {
             throw std::invalid_argument("--run-for-ms requires --no-gui");
         if(noGui && testKanji)
             throw std::invalid_argument("--test-kanji requires a GUI");
-        configureMachine();
+        configureMachine(true);
         // Headless mode does not initialize SDL video, events or audio.
         std::unique_ptr<Sdl> sdl;
         if(!noGui)sdl=std::make_unique<Sdl>();
@@ -848,7 +875,7 @@ int main(int argc,char** argv) {
                         // in SettingsGui. Do not reapply its old override.
                         floppyPath.clear();
                         machine=std::make_unique<Machine>();
-                        configureMachine();
+                        configureMachine(false);
                         configureSerial();
                     } catch(...) {
                         // Keep the old machine and its mounts unchanged.

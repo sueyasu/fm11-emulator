@@ -79,6 +79,41 @@ def main() -> int:
                 print("CLI floppy mount failed:", mounted, file=sys.stderr)
                 return 6
 
+        # Missing or invalid saved media must not prevent startup, and
+        # must not suppress mounting of other, valid drives.
+        missing = root / "deleted.d88"
+        bad = root / "bad.img"
+        bad.write_bytes(b"invalid")
+        cfg = root / "machine.conf"
+        original = cfg.read_text(encoding="ascii")
+        try:
+            cfg.write_text(
+                original + "\n[floppy_2d]\n"
+                + f"drive0 = {missing}\ndrive1 = {raw2d}\n"
+                + f"[floppy_2hd]\ndrive0 = {bad}\ndrive2 = {raw2hd}\n"
+                + f"[hdd]\nimage = {root / 'deleted-hdd.img'}\n",
+                encoding="ascii",
+            )
+            recovered = subprocess.run(
+                base + ["--run-for-ms", "80"], cwd=root,
+                env=env, capture_output=True, text=True, timeout=12,
+            )
+            expected = (
+                "Warning: ejecting 2D FDD0:",
+                "Warning: ejecting 2HD FDD0:",
+                "Warning: ejecting MDC HDD0:",
+                f"Mounted 2D FDD1: {raw2d}",
+                f"Mounted 2HD FDD2: {raw2hd}",
+            )
+            if recovered.returncode or any(msg not in recovered.stderr for msg in expected):
+                print("Saved media recovery failed:", recovered, file=sys.stderr)
+                return 8
+            # Recovery is session-local: never rewrite a user's config.
+            if str(missing) not in cfg.read_text(encoding="ascii"):
+                return 9
+        finally:
+            cfg.write_text(original, encoding="ascii")
+
         # Removed options must be rejected rather than silently accepted.
         for option in ("--floppy2d", "--floppy-d88", "--beep-test", "--test-pattern",
                        "--trace-boot", "--trace-fdc", "--trace-inkey",
