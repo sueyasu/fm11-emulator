@@ -150,5 +150,22 @@ int main() {
         if(!waitUntil([&]{return steps.load()>=3;}))return 16;
         workers.stop();
     }
+    // Repeated apply/reset transitions: a new worker born parked must
+    // execute after the reset-and-run gate opens, even if old was paused.
+    {
+        WorkerGroup workers;
+        for(unsigned i=0;i<32;++i) {
+            std::atomic<unsigned> steps{0};
+            workers.pause();
+            workers.start([&]{++steps;workers.waitFor(1ms,workers.wakeGeneration());});
+            workers.pause();
+            if(steps.load()!=0)return 20;
+            workers.resume();
+            if(!waitUntil([&]{return steps.load()>0;}))return 21;
+            workers.pause();
+            workers.stop();
+            workers.resetForRestart();
+        }
+    }
     return 0;
 }

@@ -7,6 +7,12 @@
 // Stage 4-D: independent, headless-testable state for the Settings/Reset UI.
 // Editing, applying, booting and saving are deliberately different actions.
 // This model never manipulates a running Machine or writes a config file.
+// A GUI Reset is a new boot, not a debugger single-step. A failed reset
+// must leave the previous guest's run state unchanged.
+constexpr bool guiResetPausedAfter(bool wasPaused,bool succeeded) noexcept {
+    return succeeded ? false : wasPaused;
+}
+
 class PendingMachineSettings {
 public:
     explicit PendingMachineSettings(MachineConfig initial)
