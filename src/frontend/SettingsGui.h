@@ -73,17 +73,17 @@ public:
     };
     void stageFddPath(unsigned channel,unsigned drive,const std::string& path) {
         if(channel>1 || drive>3)return;
-        pendingFdd_=FddRequest{channel,drive,path};
+        pendingFdd_[channel*4+drive]=FddRequest{channel,drive,path};
     }
     std::optional<std::string> takeFddError() {
         auto error=std::move(fddError_);
         fddError_.reset();
         return error;
     }
-    std::optional<FddRequest> takeFddRequest() {
-        auto request=std::move(pendingFdd_);
-        pendingFdd_.reset();
-        return request;
+    std::array<std::optional<FddRequest>,8> takeFddRequests() {
+        auto requests=std::move(pendingFdd_);
+        pendingFdd_={};
+        return requests;
     }
     void finishFddRequest(const FddRequest& request,const std::string& error) {
         if(!error.empty()) {
@@ -406,7 +406,8 @@ private:
     PendingMachineSettings pending_;
     std::string status_;
     FilePickerGui* filePicker_=nullptr;
-    std::optional<FddRequest> pendingFdd_;
+    // Keep the latest request independently for each physical drive.
+    std::array<std::optional<FddRequest>,8> pendingFdd_{};
     std::optional<std::string> fddError_;
     bool resetRequested_=false;
     std::optional<std::string> resetError_;

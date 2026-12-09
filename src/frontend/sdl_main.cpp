@@ -770,10 +770,9 @@ int main(int argc,char** argv) {
         // Reset without applying keeps the existing hardware and mounted
         // images. Apply+Reset stages a completely new Machine while its
         // predecessor remains available for rollback if configuration fails.
-        auto runGuiReset=[&]() {
+        auto runGuiReset=[&](bool restorePaused) {
             redrawRequested=true;
             const bool apply=settingsGui->hasPendingApply();
-            const bool restorePaused=paused;
             std::string error;
             try {
                 if(apply) {
@@ -888,7 +887,8 @@ int main(int argc,char** argv) {
                         machine->systemBoard().beeperDevice());
                     high=config.displayHeight==400;
                     if(high!=oldHigh)ui.setMode(high);
-                    startNewWorkers(guiResetPausedAfter(restorePaused,true));
+                    // Leave the new workers parked until reset finalization.
+                    startNewWorkers(true);
                 }
                 std::cerr<<(apply?"reset with staged configuration":"machine reset")
                          <<" (previously "<<(restorePaused?"paused":"running")<<")\n";
@@ -898,9 +898,9 @@ int main(int argc,char** argv) {
             // A successful GUI reset starts a new boot even if the debugger
             // or F2 had parked the old guest. Failed validation/rollback
             // retains the previous guest run state.
+            settingsGui->resetResult(error,apply && error.empty());
             paused=guiResetPausedAfter(restorePaused,error.empty());
             applyPauseState();
-            settingsGui->resetResult(error,apply && error.empty());
         };
 #endif
         if(noGui) {
@@ -1036,29 +1036,45 @@ int main(int argc,char** argv) {
             }
             applyPauseState();
 #ifdef FM11_SETTINGS_GUI
-            if(settingsGui && settingsGui->takeResetRequest())
-                runGuiReset();
             if(settingsGui) {
-            if(const auto request=settingsGui->takeFddRequest()) {
-                redrawRequested=true;
-                const bool restorePaused=paused;
-                paused=true;
-                applyPauseState(); // CPU, display CPU and PTM are quiescent.
-                std::string error;
-                try {
-                    if(!liveFloppies)
-                        throw std::runtime_error("no FDD controller has been initialized");
-                    liveFloppies->exchange(request->channel,request->drive,request->path);
-                    std::cerr<<(request->path.empty()?"Ejected ":"Mounted ")
-                             <<(request->channel?"2HD":"2D")<<" FDD"
-                             <<request->drive<<": "<<request->path<<"\n";
-                } catch(const std::exception& e) {
-                    error=e.what();
+                const bool resetRequested=settingsGui->takeResetRequest();
+                const auto requests=settingsGui->takeFddRequests();
+                const bool hasFddRequests=std::any_of(requests.begin(),requests.end(),
+                    [](const auto& request){return request.has_value();});
+                if(resetRequested || hasFddRequests) {
+                    redrawRequested=true;
+                    const bool restorePaused=paused;
+                    paused=true;
+                    applyPauseState();
+                    bool exchangeFailed=false;
+                    // Finish every pending live exchange before taking the
+                    // staged configuration snapshot or resetting the CPUs.
+                    // Do not let the guest run between exchanges and reset.
+                    for(const auto& request:requests) {
+                        if(!request)continue;
+                        std::string error;
+                        try {
+                            if(!liveFloppies)
+                                throw std::runtime_error("no FDD controller has been initialized");
+                            liveFloppies->exchange(request->channel,request->drive,request->path);
+                            std::cerr<<(request->path.empty()?"Ejected ":"Mounted ")
+                                     <<(request->channel?"2HD":"2D")<<" FDD"
+                                     <<request->drive<<": "<<request->path<<"\n";
+                        } catch(const std::exception& e) {
+                            error=e.what();
+                            exchangeFailed=true;
+                        }
+                        settingsGui->finishFddRequest(*request,error);
+                    }
+                    if(resetRequested && !exchangeFailed) {
+                        runGuiReset(restorePaused);
+                    } else {
+                        // A failed exchange must not boot the wrong medium.
+                        // Retain staged hardware settings for a later Reset.
+                        paused=restorePaused;
+                        applyPauseState();
+                    }
                 }
-                settingsGui->finishFddRequest(*request,error);
-                paused=restorePaused;
-                applyPauseState();
-            }
             }
 #endif
             if(monitorInput) {
