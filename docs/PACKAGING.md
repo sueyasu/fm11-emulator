@@ -30,6 +30,8 @@ recommended. External MAME unidasm is optional and not bundled.
 The native package includes all seven compatible ROMs, configuration
 examples, desktop entry, icon, catalogs, and third-party notices. The
 `builtin` INI token selects installed ROMs; existing settings are preserved.
+With no saved configuration, all three CPU cards (6809, 8088 and Z80)
+are installed, and the DIP-selected boot CPU is the 6809.
 Run from an unrelated directory using a fresh XDG_CONFIG_HOME for initial
 launch testing. Uninstall with `sudo apt remove fm11-emulator`.
 
