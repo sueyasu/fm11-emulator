@@ -41,6 +41,12 @@ inline bool hasSavedConfig(const std::string& explicitPath) {
 
 inline void setBundledDefaults(MachineConfig& cfg,const std::string& explicitPath) {
     if(installedResources().empty() || hasSavedConfig(explicitPath))return;
+    // Fresh installed-package startup exposes every supported CPU card.
+    // Keep the 6809 as the DIP-selected boot master; FD05 selects Z80.
+    cfg.main6809Installed=true;
+    cfg.main8088Installed=true;
+    cfg.z80Installed=true;
+    cfg.mainSelected=MachineConfig::MainSelection::Cpu6809;
     cfg.main6809Rom=bundledRom;
     cfg.main8088Rom=bundledRom;
     cfg.displayRom=bundledRom;
