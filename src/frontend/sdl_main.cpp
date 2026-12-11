@@ -146,13 +146,14 @@ std::uint64_t parseCount(const std::string& text) {
     return value;
 }
 void usage() {
-    std::cout<<"usage: fm11-sdl [--no-gui] [--run-for-ms N] [--rom FILE] [--6809-rom FILE] [--high] [--cycles N] [--test-kanji] [--main-rom FILE] [--ank-rom FILE] [--kanji-rom FILE] [--kanji2-rom FILE] [--test-kanji-level 1|2] [--floppy-2d FILE | --floppy-2hd FILE] [--floppy-drive 0..3] [--boot-dip VALUE] [--config FILE] [--8088-rom FILE] [--cpu-speed] [--display-idle off|auto] [--speed 0..20] [--display-speed auto|0..20] [--display-speed-limit auto|0..20] [--renderer auto|gl|software] [--scanlines] [--monitor]\n"
+    std::cout<<"usage: fm11-sdl [--no-gui] [--run-for-ms N] [--rom FILE] [--6809-rom FILE] [--high] [--cycles N] [--test-kanji] [--main-rom FILE] [--ank-rom FILE] [--kanji-rom FILE] [--kanji2-rom FILE] [--test-kanji-level 1|2] [--floppy-2d FILE | --floppy-2hd FILE] [--floppy-drive 0..3] [--boot-dip VALUE] [--config FILE] [--8088-rom FILE] [--cpu-speed] [--display-idle off|auto] [--speed 0..20] [--display-speed auto|0..20] [--display-speed-limit auto|0..20] [--renderer auto|gl|software] [--scanlines] [--monitor] [--breakpoint ADDR]...\n"
              <<"  Floppy options accept RAW or D88 (format detected by image size/content).\n"
              <<"  ROM defaults to [display_cpu].rom (external/roms/display6809.bin); CPU ROM paths may be set in the config file\n"
              <<"  Initial window height: [display].height=200|400 (default 400); --high forces 400\n"
              <<"  File / Settings / Help in CRT menu; Ctrl+F10 settings; F2 pause; Ctrl+F12 quit\n"
              <<"  --no-gui: run CPU, display CPU, PTM, disks and serial without initializing SDL.\n"
              <<"            Use --monitor to control the guest through stdin. Ctrl+C/SIGTERM exits cleanly.\n"
+             <<"  --breakpoint ADDR: initial CPU hex breakpoint; repeatable, implies --monitor.\n"
              <<"  --run-for-ms N: exit headless mode after N milliseconds (integration testing).\n"
              <<"  --test-kanji: ROM glyph gallery, PgUp/PgDn change page (40x25 glyphs).\n"
              <<"                Uses --kanji-rom FILE or external/roms/kanji.bin.\n"
@@ -186,6 +187,7 @@ int main(int argc,char** argv) {
         bool bootDipOverridden=false;
         bool high=false, highOverridden=false, cpuSpeed=false, monitorEnabled=false;
         std::string displayIdleOverride;
+        std::vector<std::string> startupBreakpoints;
         std::uint64_t instructions=10000;
         for(int i=1;i<argc;++i) {
             const std::string arg=argv[i];
@@ -196,6 +198,12 @@ int main(int argc,char** argv) {
             if(arg=="--test-kanji"){testKanji=true;continue;}
             if(arg=="--cpu-speed"){cpuSpeed=true;continue;}
             if(arg=="--monitor"){monitorEnabled=true;continue;}
+            if(arg=="--breakpoint") {
+                if(i+1>=argc)throw std::invalid_argument("--breakpoint requires an address");
+                startupBreakpoints.emplace_back(argv[++i]);
+                monitorEnabled=true;
+                continue;
+            }
             if((arg=="--rom" || arg=="--cycles" || arg=="--main-rom" || arg=="--6809-rom" || arg=="--ank-rom" || arg=="--kanji-rom" || arg=="--kanji2-rom" || arg=="--test-kanji-level" || arg=="--floppy-2d" || arg=="--floppy-2hd" || arg=="--floppy-drive" || arg=="--boot-dip" || arg=="--config" || arg=="--8088-rom" || arg=="--speed" || arg=="--display-speed" || arg=="--display-speed-limit" || arg=="--display-idle" || arg=="--renderer" || arg=="--run-for-ms") && i+1<argc) {
                 if(arg=="--run-for-ms")runForMs=parseCount(argv[++i]);
                 else if(arg=="--rom")displayRomOverride=argv[++i];
@@ -745,7 +753,6 @@ int main(int argc,char** argv) {
             });
 
         };
-        startWorkers();
         // Command execution is serialized on the SDL/UI thread.
         auto applyPauseState=[&]() {
             if(paused==wasPaused)return;
@@ -774,20 +781,25 @@ int main(int argc,char** argv) {
         std::unique_ptr<DebugMonitor> monitor;
         std::unique_ptr<MonitorInput> monitorInput;
         if(monitorEnabled) {
-            // Install memory access hooks only while every guest worker is
-            // paused; std::function replacement is not thread-safe.
-            const bool startupPaused=paused;
-            paused=true;
-            applyPauseState();
+            // Install hooks and initial breakpoints before starting any worker.
             monitor=std::make_unique<DebugMonitor>(*machine,[&](bool stop) {
                 paused=stop;applyPauseState();
             });
-            monitorProbe.store(monitor.get(),std::memory_order_release);
+            for(const auto& addr:startupBreakpoints) {
+                // Accept exactly one address token, using the monitor's CPU
+                // selection, parsing and range checks.
+                if(addr.empty() || addr.find_first_of(" \t\r\n")!=std::string::npos)
+                    throw std::invalid_argument("invalid --breakpoint address: "+addr);
+                const auto result=monitor->execute("b "+addr,paused);
+                if(result.rfind("Breakpoint set: ",0)!=0)
+                    throw std::invalid_argument("--breakpoint "+addr+": "+result);
+                monitor->emit(result);
+            }
             monitorInput=std::make_unique<MonitorInput>();
             monitor->emit("FM-11 Debug Monitor. Type help.\n"+monitor->prompt());
-            paused=startupPaused;
-            applyPauseState();
+            monitorProbe.store(monitor.get(),std::memory_order_release);
         }
+        startWorkers();
 #ifdef FM11_SETTINGS_GUI
         // GUI Reset always cold-boots a new Machine. Keep the old guest
         // parked for rollback until ROMs and current media are reopened.

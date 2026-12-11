@@ -331,6 +331,8 @@ if(FM11_BUILD_SDL)
             endif()
             add_test(NAME sdl_guest_keyboard COMMAND sdl_guest_keyboard)
             add_test(NAME sdl_help COMMAND fm11-sdl --help)
+            add_test(NAME sdl_breakpoint_missing_address COMMAND fm11-sdl --breakpoint)
+            set_tests_properties(sdl_breakpoint_missing_address PROPERTIES WILL_FAIL TRUE)
             if(UNIX)
                 find_package(Python3 COMPONENTS Interpreter REQUIRED)
                 add_test(NAME sdl_no_gui_integration
