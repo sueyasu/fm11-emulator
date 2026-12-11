@@ -492,11 +492,29 @@ public:
     // Fully prepare a replacement in a temporary FloppyDevice, then swap
     // the media records without allocating or invalidating a failed mount.
     // The old media remains intact if validation or file opening fails.
-    void exchangeMedia(unsigned channel,unsigned drive,FloppyDevice& replacement) {
-        if(!canExchangeMedia(channel,drive))
-            throw std::runtime_error("FDC drive is busy; retry after disk I/O finishes");
+    // A physical eject interrupts unfinished I/O. Completed sectors have
+    // already passed through the host writer; never commit a partial FIFO
+    // or WRITE TRACK stream to either the old or the replacement medium.
+    // Return whether a command was aborted, for CPU-local FDC latches.
+    bool exchangeMedia(unsigned channel,unsigned drive,FloppyDevice& replacement) {
         if(channel>1 || drive>3)
             throw std::invalid_argument("FDD channel/drive out of range");
+        const bool aborted=!canExchangeMedia(channel,drive);
+        if(typeIIBusy(channel,drive))cancelTypeII(channel);
+        if(lastCompleted_[channel].drive==drive)
+            lastCompleted_[channel]=TypeIIState{};
+        if(trackBusy(channel,drive))cancelTrackWrite(channel);
+        if(transferChannel_==channel && transferDrive_==drive &&
+           transferPosition_<transferLength_) {
+            finishTransfer();
+            status_=0x04; // lost data, no DRQ
+        }
+        if(aborted) {
+            const unsigned statusReg=channel?0x30:0x18;
+            registers_[statusReg]=0x04;
+            if(channel==0)registers_[0x1c]&=0x01;
+            registers_[channel?0x37:0x1f]=0x40;
+        }
         using std::swap;
         swap(medium(channel,drive),replacement.medium(channel,drive));
         // Reset per-drive head/rotation on media insertion, and discard
@@ -504,6 +522,7 @@ public:
         seek_[channel][drive]=SeekState{};
         rotationNs_[channel][drive]=0;
         if(force_[channel].drive==drive)force_[channel]=ForceInterruptState{};
+        return aborted;
     }
     void load2d(const std::vector<BYTE>& raw,unsigned drive=0) {
         if(drive>3)throw std::invalid_argument("2D drive must be 0..3");

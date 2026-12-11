@@ -101,6 +101,7 @@ public:
     // convert emulated CPU time to these PTM ticks.
     void advancePtm(std::uint64_t ticks);
     void syncPtmIrq(); // shared main-board clock changed PTM independently
+    void abortFloppyMediaTransfer(unsigned channel);
     void serviceTimedFloppy(); // elapsed Type-II disk events
     bool floppyPioSelected(unsigned channel) const {
         return !(ioRegisters_[channel?0x51:0x50]&4);

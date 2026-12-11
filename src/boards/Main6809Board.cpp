@@ -1678,6 +1678,27 @@ CpuType Main6809Board::Core::type() const
     return variant_;
 }
 
+void Main6809Board::abortFloppyMediaTransfer(unsigned channel)
+{
+    if(channel>1)return;
+    fastMultiPio_[channel]=false;
+    if(channel==0) {
+        fastMultiDma2d_=false;
+        floppyOffset_=256;
+        floppyWritePio_=false;
+        floppyTypeIStatus_=false;
+        floppyStatus_=0x04;
+        setMainIrqSource(0x08,true);
+    } else {
+        ioRegisters_[0x30]=0x04;
+        ioRegisters_[0x37]=0x40;
+        setExtendedIrqSource(0x40,true);
+    }
+    // Do not manufacture DMA terminal count for an interrupted block.
+    ioRegisters_[0x50+channel]&=static_cast<BYTE>(~0x40u);
+    refreshDmaCompletion();
+}
+
 void Main6809Board::serviceTimedFloppy()
 {
     for(unsigned channel=0;channel<2;++channel) {
