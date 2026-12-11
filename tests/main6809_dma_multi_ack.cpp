@@ -1,5 +1,6 @@
 #include "Main6809Board.h"
 #include <vector>
+#include <memory>
 
 int main()
 {
@@ -31,7 +32,10 @@ int main()
     for(unsigned i=0;i<256;++i)
         if(board.readCpu(WORD(0x2000+i))!=BYTE(i^0x5a))return 7;
     // Two real completions, independently masked and acknowledged.
-    board.loadFloppy2hd(std::vector<BYTE>(77u*2*26*256,0x33));
+    auto floppy=std::make_shared<FloppyDevice>();
+    floppy->load2d(image);
+    floppy->load2hd(std::vector<BYTE>(77u*2*26*256,0x33));
+    board.setFloppyDevice(floppy);
     board.writeCpu(0xfd42,1);board.writeCpu(0xfd43,0);
     board.writeCpu(0xfd50,4);
     board.writeCpu(0xfd18,0x80);
