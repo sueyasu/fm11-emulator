@@ -38,6 +38,7 @@ public:
         resetEngine();
         nmiPhaseNs_=0;
         nmiPending_=false;
+        keyboardTickPending_=false;
         interruptActivity_=0;
     }
     void setInstructionObserver(std::function<void(std::uint16_t)> fn) {instructionObserver_=std::move(fn);}
@@ -54,8 +55,11 @@ public:
         // MC6809/MC6809E Programming Manual 1.11.10.1 and 1.11.13:
         // NMI is edge-sensitive and latched during HALT, not a FIFO.
         // Coalesce all unserviced edges while retaining source phase.
-        if(ticks && !display_.nmiMask())
-            return !nmiPending_.exchange(true,std::memory_order_acq_rel);
+        if(ticks && !display_.nmiMask()) {
+            keyboardTickPending_.store(true,std::memory_order_release);
+            nmiPending_.store(true,std::memory_order_release);
+            return true;
+        }
         return false;
     }
     // Called only by the current timebase owner, like advanceNmiTime.
@@ -67,13 +71,17 @@ public:
     std::uint64_t interruptActivity() const {return interruptActivity_;}
     bool nmiPending() const {return nmiPending_.load(std::memory_order_acquire);}
     bool executeOne() {
+        // Keyboard scanning is a peripheral operation, not a sub-CPU
+        // instruction. Keep it running even with the CPU held in HALT.
+        if(keyboardTickPending_.load(std::memory_order_acquire) &&
+           keyboardTickPending_.exchange(false,std::memory_order_acq_rel))
+            display_.processKeyCode();
         if(display_.haltRequested())return false;
         setInterruptLines(display_.subIrqPending(),display_.subFirqPending());
         // Most instructions have no pending NMI. Avoid a locked RMW in
         // that case; the exchange still atomically consumes a pending edge.
         if(nmiPending_.load(std::memory_order_acquire) && !display_.nmiMask() &&
            nmiPending_.exchange(false,std::memory_order_acq_rel)) {
-            display_.processKeyCode();
             latchNmi();
         }
         if(instructionObserver_ && atBoundary())instructionObserver_(programCounter());
@@ -100,6 +108,7 @@ private:
     std::uint64_t nmiPhaseNs_=0;
     std::uint64_t interruptActivity_=0;
     std::atomic<bool> nmiPending_{false};
+    std::atomic<bool> keyboardTickPending_{false};
     DisplaySubsystem& display_;
     std::function<void(WORD,bool,BYTE)> memoryAccessObserver_;
     std::function<void(std::uint16_t)> instructionObserver_;
