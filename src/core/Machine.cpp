@@ -152,7 +152,6 @@ void Machine::stopDisplayCpu() noexcept
         displayWorker_->stop();
         displayWorker_.reset();
     }
-    mainBoard_->displayCpu().enableIdleTrace(false);
     setRealtimeNmi(false);
     stopRealtimeWorkerIfIdle();
     displayThreadActive_.store(false,std::memory_order_release);
