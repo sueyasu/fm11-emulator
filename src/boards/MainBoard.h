@@ -36,9 +36,9 @@ public:
             std::lock_guard<std::mutex> lock(eventMutex_);
             const BYTE previous=eventControl_;
             eventControl_=0;
-            // FD04 read claims the event until the corresponding write ACK.
-            // AFF3 retries must not generate a second PIC edge in that gap.
-            if(!(previous&0x80) && !(eventStatus_&1) && !attentionClaimed_) {
+            // AFF3 retries reassert the hardware event whenever ACK and
+            // ATTENTION are both clear, even after an FD04 read.
+            if(!(previous&0x80) && !(eventStatus_&1)) {
                 eventStatus_|=1;
                 notifyMainWake();
             }
@@ -143,7 +143,7 @@ public:
     void signalAttention() {
         std::lock_guard<std::mutex> lock(eventMutex_);
         eventControl_=0;
-        attentionClaimed_=false;
+        picAttentionClaimed_=false;
         eventStatus_|=1;
         notifyMainWake();
     }
@@ -155,7 +155,7 @@ public:
     void resetEvents() {
         std::lock_guard<std::mutex> lock(eventMutex_);
         eventStatus_=eventControl_=0;
-        attentionClaimed_=false;
+        picAttentionClaimed_=false;
     }
     BYTE eventStatus() const {
         return eventStatus_.load(std::memory_order_acquire);
@@ -343,16 +343,18 @@ public:
                ((irqMask_&0x10) && ptmIrqLevel()?0x01:0) |
                (hdd_->irqPending()?0x20:0));
     }
-    BYTE irqLines() const {
-        // USART is a shared device, not owned by either CPU card.
-        const BYTE events=eventStatus();
-        return static_cast<BYTE>(externalIrqLines_ |
-               (keyboardIrqPending()?0x02:0) |
-               ((events&0x01)?0x08:0) | // ATTENTION -> PIC IRQ3
-               ((events&0x02)?0x02:0) | // BREAK -> PIC IRQ1
-               (ptmIrqLevel()?0x01:0) |
-               (serialIrqPending()?0x10:0) |
-               (hdd_->irqPending()?0x04:0));
+    BYTE irqLines() const {return irqLinesForEvents(eventStatus());}
+    // The 8088 adapter must not turn AFF3 retries of an already claimed
+    // event into additional PIC edges before FD04 ACK. This filter does
+    // not change FD04 or the 6809's level-sensitive FIRQ source.
+    BYTE picIrqLines() const {
+        BYTE events=eventStatus();
+        if(events&1) {
+            std::lock_guard<std::mutex> lock(eventMutex_);
+            events=eventStatus_;
+            if(picAttentionClaimed_)events&=static_cast<BYTE>(~1u);
+        }
+        return irqLinesForEvents(events);
     }
 
     // Called under the main bus at controller access boundaries. No
@@ -391,7 +393,7 @@ public:
             std::lock_guard<std::mutex> lock(eventMutex_);
             value=eventStatus_;
             eventStatus_=0;
-            if(value&1)attentionClaimed_=true;
+            if(value&1)picAttentionClaimed_=true;
             return true;
         }
         if(reg>=0x38 && reg<=0x3f) {
@@ -447,7 +449,7 @@ public:
                 std::lock_guard<std::mutex> lock(eventMutex_);
                 eventStatus_&=static_cast<BYTE>(~0x01);
                 eventControl_=0x80;
-                attentionClaimed_=false;
+                picAttentionClaimed_=false;
             }
             // The compatible firmware may be waiting for this ACK
             // with another event queued. Publish before notifying.
@@ -468,6 +470,15 @@ public:
         return true;
     }
 private:
+    BYTE irqLinesForEvents(BYTE events) const {
+        return static_cast<BYTE>(externalIrqLines_ |
+               (keyboardIrqPending()?0x02:0) |
+               ((events&0x01)?0x08:0) | // ATTENTION -> PIC IRQ3
+               ((events&0x02)?0x02:0) | // BREAK -> PIC IRQ1
+               (ptmIrqLevel()?0x01:0) |
+               (serialIrqPending()?0x10:0) |
+               (hdd_->irqPending()?0x04:0));
+    }
     // Display state (VRAM/CPU registers) is protected separately from
     // dual-ported mailbox RAM. Main CPU never needs this mutex merely to
     // read or write FC80-FCFF.
@@ -494,7 +505,8 @@ private:
     mutable std::mutex eventMutex_;
     std::atomic<BYTE> eventStatus_{0};
     BYTE eventControl_=0;
-    bool attentionClaimed_=false;
+    // PIC-only retry suppression; protected by eventMutex_.
+    bool picAttentionClaimed_=false;
     BYTE externalIrqLines_=0;
     std::atomic<BYTE> irqMask_{0};
     // Low 16 bits retain the most recent key; bit 16 is unread data.
