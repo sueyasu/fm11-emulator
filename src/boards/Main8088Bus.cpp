@@ -174,7 +174,10 @@ void Main8088Bus::floppyCommand(BYTE command,unsigned channel)
             else floppy_->transferError();
             break;
         }
-        if(!multi || dmaChannels_[channel].count==0xffff ||
+        // A failed host write must terminate a multi-sector command.
+        // Starting another sector would clear the FIFO error status.
+        if(floppy_->transferStatus()!=0 || !multi ||
+           dmaChannels_[channel].count==0xffff ||
            (dmaMask_&(1u<<channel))!=0)break;
         const unsigned nextSector=sector+1;
         std::size_t nextOffset=0;

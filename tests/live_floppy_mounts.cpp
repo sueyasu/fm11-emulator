@@ -134,6 +134,13 @@ int main() {
        !fdc->takeTrackByte(0,0x55) ||
        !mounts->exchange(0,0,{}) || fdc->trackBusy(0,0) ||
        firstByte(imageA)!=0x99)return 34;
+    // Reopen media from disk after reset, rather than checking only
+    // the controller's cached bytes. Exercise completed and aborted writes.
+    mounts->exchange(0,0,imageA);
+    fdc->resetRegisters();
+    mounts->exchange(0,0,{});
+    mounts->exchange(0,0,imageA);
+    if(fdc->raw2d(0)[0]!=0x99 || fdc->raw2d(0)[256]!=0x11)return 35;
     if(!sync.shutdown())return 20;
     std::filesystem::remove_all(base);
     return 0;

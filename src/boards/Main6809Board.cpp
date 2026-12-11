@@ -1522,7 +1522,8 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
             else if(floppy_->transferPosition()==floppy_->transferLength()) {
                 floppyOffset_=256;
                 floppyWritePio_=false;
-                floppyStatus_=0;
+                floppyStatus_=floppy_->transferStatus();
+                if(floppyStatus_!=0)fastMultiPio_[0]=false;
                 if(fastMultiPio_[0]) {
                     const unsigned next=unsigned(floppy_->registerValue(0x1a))+1;
                     std::size_t offset=0;
