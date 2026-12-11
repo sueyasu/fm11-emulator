@@ -224,6 +224,13 @@ int main() {
         eventBoard.advanceDisplayNmiTime(20000000);
         if(wakes!=beforeNmi+1 || cpu.executeOne() || cpu.pc()!=haltPc)return 31;
         if(cpu.nextNmiEventNanoseconds()!=19999993)return 32;
+        // HALT retains the NMI but executeOne consumes the keyboard scan.
+        // A fresh scan must wake the worker once, even with NMI pending.
+        const auto beforeKeyboardScan=wakes;
+        eventBoard.advanceDisplayNmiTime(20000000);
+        eventBoard.advanceDisplayNmiTime(20000000);
+        if(wakes!=beforeKeyboardScan+1 || !cpu.nmiPending() ||
+           cpu.executeOne() || cpu.pc()!=haltPc)return 45;
         eventBoard.writeIo(0xfd05,0);
         for(unsigned i=0;i<32;++i)cpu.executeOne();
         if(eventBoard.displaySubsystem().readMemory(0x8002)!=1)return 33;
