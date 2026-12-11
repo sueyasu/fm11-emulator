@@ -214,6 +214,7 @@ public:
             if(command=="help" || command=="?")return
                 "help, info cpus, info machine, info io FDXX, cpu NAME, stop, cont, step [COUNT], regs, "
                 "x HEXADDR [HEXLEN], xp HEXADDR [HEXLEN], dis [HEXADDR] [COUNT], "
+                "setm HEXADDR BYTE ..., setmp PHYSADDR BYTE ..., "
                 "b HEXADDR, bl, bc [HEXADDR], w r|w|rw HEXADDR, wp r|w|rw PHYSADDR, wl, wc [HEXADDR], wpc [PHYSADDR], "
                 "wi r|w|rw PORT, wil, wic [PORT], "
                 "log start FILE, log stop, log status\n";
@@ -505,6 +506,48 @@ public:
                 if(pc>=disLimit())return "Disassembly address out of range.\n";
                 return externalDisassemble(cpu,static_cast<std::uint32_t>(pc),static_cast<unsigned>(amount));
             }
+            if(command=="setm" || command=="setmp") {
+                if(args.size()<3)return "Usage: setm HEXADDR BYTE ... | setmp PHYSADDR BYTE ...\n";
+                const bool physical=command=="setmp";
+                const auto addr=physical?number(args[1]):address(args[1]);
+                const auto len=args.size()-2;
+                const auto limit=(physical || selected_=="main8088")?0x100000u:0x10000u;
+                if(len>4096 || addr>=limit || len>limit-addr)
+                    return "Invalid range (maximum 4096 bytes).\n";
+                // Validate the entire input before changing any guest memory.
+                std::vector<BYTE> values;
+                values.reserve(len);
+                for(std::size_t i=2;i<args.size();++i) {
+                    const auto value=number(args[i]);
+                    if(value>0xff)return "Byte value out of range (00..FF).\n";
+                    values.push_back(static_cast<BYTE>(value));
+                }
+                pause_(true);paused=true;
+                auto lock=m_.lockDisplay();
+                // Do not silently issue device commands via a RAM patch.
+                // Logical writes follow the guest mapping, including ROM protection.
+                if(!physical) {
+                    for(std::size_t i=0;i<len;++i) {
+                        const auto a=addr+i;
+                        if(((selected_=="main6809" || selected_=="z80") && a>=0xfd00 && a<=0xfdff) ||
+                           (selected_=="sub" && a>=0xa000 && a<0xb000))
+                            return "Memory-mapped I/O is not supported by setm.\n";
+                    }
+                }
+                for(std::size_t i=0;i<len;++i)poke(addr+i,values[i],physical);
+                // Report actual readback, including any ROM-protected bytes.
+                std::ostringstream out;
+                bool matches=true;
+                for(std::size_t i=0;i<len;++i) {
+                    const auto value=peek(addr+i,physical);
+                    matches &= value==values[i];
+                    if(i%16==0)out<<hex(addr+i,limit>65536?5:4)<<":";
+                    out<<" "<<hex(value,2);
+                    if(i%16==15 || i+1==len)out<<"\n";
+                }
+                if(!matches)out<<"Warning: readback differs (ROM or protected memory).\n";
+                return out.str();
+            }
             if(command=="x" || command=="xp") {
                 if(args.size()<2 || args.size()>3)return "Usage: x|xp HEXADDR [HEXLEN]\n";
                 auto addr=address(args[1]),len=args.size()==3?count(args[2]):128;
@@ -687,13 +730,44 @@ private:
         return output.empty()?"No instructions decoded.\n":output;
 #endif
     }
+    void poke(std::uint64_t addr,BYTE value,bool physical) {
+        if(physical) {
+            for(std::size_t i=0;i<m_.boardCount();++i) {
+                auto& b=m_.board(i);
+                if(auto* p=dynamic_cast<Main6809Board*>(&b)) {
+                    p->writePhysical(static_cast<std::uint32_t>(addr),value);return;
+                }
+                if(auto* p=dynamic_cast<Main8088Board*>(&b)) {
+                    (*p->bus().physicalMemory())[addr%(p->bus().ramKiB()*1024)]=value;return;
+                }
+                if(auto* p=dynamic_cast<MainZ80Board*>(&b)) {
+                    (*p->physicalMemory())[addr%(p->ramKiB()*1024)]=value;return;
+                }
+            }
+            throw std::runtime_error("no main memory");
+        }
+        if(selected_=="sub") {
+            m_.displaySubsystem().writeMemory(static_cast<WORD>(addr),value);return;
+        }
+        auto* b=board(selected_);
+        if(auto* p=dynamic_cast<Main6809Board*>(b)) {
+            p->writeCpu(static_cast<WORD>(addr),value);return;
+        }
+        if(auto* p=dynamic_cast<Main8088Board*>(b)) {
+            p->bus().writeMemory(static_cast<std::uint32_t>(addr),value);return;
+        }
+        if(auto* p=dynamic_cast<MainZ80Board*>(b)) {
+            p->writeMemory(static_cast<WORD>(addr),value);return;
+        }
+        throw std::runtime_error("CPU not installed");
+    }
     BYTE peek(std::uint64_t addr,bool physical) const {
         if(physical) {
             for(std::size_t i=0;i<m_.boardCount();++i) {
                 auto& b=m_.board(i);
                 if(auto* p=dynamic_cast<Main6809Board*>(&b))return p->peekPhysical(addr);
                 if(auto* p=dynamic_cast<Main8088Board*>(&b))return p->bus().readRam(addr);
-                if(auto* p=dynamic_cast<MainZ80Board*>(&b))return (*p->physicalMemory())[addr];
+                if(auto* p=dynamic_cast<MainZ80Board*>(&b))return (*p->physicalMemory())[addr%(p->ramKiB()*1024)];
             }
             throw std::runtime_error("no main memory");
         }

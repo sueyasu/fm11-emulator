@@ -315,7 +315,7 @@ provides a finite headless test run.
 
 Use `--monitor` in GUI or headless mode. Example commands:
 `help`, `info cpus`, `cpu sub`, `stop`, `regs`, `dis`,
-`x C900 32`, `step`, `b C901`, `cont`,
+`x C900 32`, `setm EE5E 12 12`, `setmp 32E5E 26 F4`, `step`, `b C901`, `cont`,
 `log start debug.log`, `log stop`.
 See the [monitor manual](stage3-monitor.md), including external
 MAME unidasm setup and CPU-specific watchpoints.
@@ -355,3 +355,9 @@ The previous lengthy README is preserved in Git history (blob
 
 See [LICENSE](../LICENSE) for the repository license. External ROM images
 and font inputs have their own rights and distribution conditions.
+
+Memory patch commands `setm HEXADDR BYTE ...` and `setmp PHYSADDR BYTE ...`
+stop execution and leave it paused. Addresses and byte values are hexadecimal.
+`setm` uses the selected CPU's current mapping (including MMR and ROM protection);
+`setmp` addresses main physical RAM directly. Both report actual readback.
+Memory-mapped I/O writes through setm are not supported.
