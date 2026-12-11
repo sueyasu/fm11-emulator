@@ -78,6 +78,8 @@ public:
     bool nmiPending() const {return nmiPending_.load(std::memory_order_acquire);}
     // Called under the display bus lock when FD05 asserts external HALT.
     void clearReadyWait() {readyWait_=false;}
+    // Inspect under the display bus lock, at an instruction boundary.
+    bool readyWaiting() const {return readyWait_ && atBoundary();}
     bool executeOne() {
         // Keyboard scanning is a peripheral operation, not a sub-CPU
         // instruction. Keep it running even with the CPU held in HALT.

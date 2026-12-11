@@ -2705,7 +2705,8 @@ int main(int argc,char** argv) {
         call(0x55);
         if(m.displaySharedByte(0)!=0x46)return 13;
         // Exercise the actual realtime worker, not deterministic stepping.
-        // The opt-in marker must work for both assembled personalities.
+        // READY waiting and the legacy ACK-polling marker must work
+        // for both assembled personalities.
         using namespace std::chrono_literals;
         const auto idlePc=d.compatibleIdlePc();
         if(!idlePc)throw std::runtime_error("compatible idle marker missing");
@@ -2726,7 +2727,11 @@ int main(int argc,char** argv) {
         auto readyNow=[&]{return main->readCpu(0xfd05)==0;};
         auto idleNow=[&] {
             auto lock=m.lockDisplay();
-            return m.displayCpuPc()==idlePc;
+            // AFE0 READY can park the CPU before it reaches the legacy
+            // ROM idle marker. Outstanding asynchronous ACKs may still
+            // use that marker; accept either real waiting path.
+            const auto& sub=m.systemBoard().displayCpu();
+            return sub.readyWaiting() || sub.pc()==idlePc;
         };
         auto require=[&](bool ok,const char* reason) {
             if(!ok)throw std::runtime_error(reason);
