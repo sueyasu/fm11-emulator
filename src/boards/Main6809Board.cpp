@@ -778,6 +778,13 @@ BYTE Main6809Board::readIoUnobserved(WORD address)
         // The shared device currently supports drive zero only.
         return static_cast<BYTE>(0xc0 | ([&](){unsigned ready=0;for(unsigned d=0;d<4;++d)if(floppy_->has2hd(d))ready|=1u<<d;return ready;}()));
     case 0x37: {
+        // Fast conditional INTRQ must progress on the IRQ latch itself,
+        // not only when software happens to poll command status.
+        if(floppy_->pollFastForceInterrupt(1)) {
+            floppy_->takeForceInterrupt(1);
+            ioRegisters_[0x37]=0x40;
+            setExtendedIrqSource(0x40,true);
+        }
         // Timed Type-I completion is latched by the shared FDC; other
         // commands still use the board-local completion status.
         const unsigned drive=ioRegisters_[0x35]&3;
@@ -792,6 +799,11 @@ BYTE Main6809Board::readIoUnobserved(WORD address)
         return result;
     }
     case 0x1f:
+        if(floppy_->pollFastForceInterrupt(0)) {
+            floppy_->takeForceInterrupt(0);
+            floppy_->writeRegister(0x1f,0x40);
+            setMainIrqSource(0x08,true);
+        }
         if(floppy_->seekTimingEnabled())floppy_->ackSeek(0,floppy_->registerValue(0x1d)&3);
         // Reading the MiniFDC IRQ latch acknowledges its IRQ request.
         mainIrqSources_&=static_cast<BYTE>(~0x08);

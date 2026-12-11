@@ -151,6 +151,16 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
                     std::cerr<<"Incorrect stock IPL handoff register/work area\n";
                     return false;
                 }
+                if(media<2) {
+                    const auto& dma=card->bus().dmaChannel(media);
+                    const WORD expectedCount=media==0?0xfeff:0xff7f;
+                    if(card->bus().dmaMask()!=0x0f ||
+                       dma.baseCount!=0xffff || dma.count!=expectedCount ||
+                       dma.address!=0x7e00 || dma.mode!=BYTE(0x44+media)) {
+                        std::cerr<<"Incorrect floppy IPL DMA handoff\n";
+                        return false;
+                    }
+                }
                 // Exercise the fixed ROM entry points as actual guest
                 // far calls, after verifying the original IPL transfer.
                 // Read sector 1 (HDD record 0) into bank 1, offset 0800.
@@ -184,6 +194,12 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
                             media==0?BYTE(k^0x5a):
                             media==1?BYTE(k^0x3c):BYTE(k^0xa5);
                         if(card->bus().readRam(0x10800+k)!=expected)readOkay=false;
+                    }
+                    if(media<2) {
+                        const auto& dma=card->bus().dmaChannel(media);
+                        readOkay=readOkay && card->bus().dmaMask()==0x0f &&
+                            dma.baseCount==0xffff && dma.count==WORD(0xffff-len) &&
+                            dma.address==WORD(0x0800+len) && dma.bank==1;
                     }
                     if(readOkay)return true;
                     break;

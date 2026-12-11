@@ -262,8 +262,14 @@ BYTE Main8088Bus::readIoUnobserved(WORD port) const
     // The 2HD ROM waits for FD37 bit 6 (INTRQ), not FD30 BUSY.
     // The shared latch remains low during rotational search and
     // transfers, and rises only at FDC command completion.
-    if(port==0xfd37)
-        return floppy_->registerValue(0x37);
+    if(port==0xfd37 || (port==0xfd1f && floppy_->hasAny2d())) {
+        const unsigned channel=port==0xfd37?1:0;
+        if(floppy_->pollFastForceInterrupt(channel)) {
+            floppy_->takeForceInterrupt(channel);
+            floppy_->writeRegister(channel?0x37:0x1f,0x40);
+        }
+        return floppy_->registerValue(channel?0x37:0x1f);
+    }
     if(port==0xfd36 && mainBoard_) {
         BYTE ready=0xc0;
         for(unsigned d=0;d<4;++d)
