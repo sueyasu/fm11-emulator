@@ -875,12 +875,8 @@ int main(int argc,char** argv) {
                         } else {
                             // Retain actual running settings, including CLI
                             // ROM/DIP overrides and live media changes.
-                            if(oldFloppies) {
-                                for(unsigned ch=0;ch<2;++ch)
-                                    for(unsigned drive=0;drive<4;++drive)
-                                        (ch?config.floppy2hd:config.floppy2d)[drive]=
-                                            oldFloppies->path(ch,drive);
-                            }
+                            if(oldFloppies)
+                                oldFloppies->copyMountedPaths(config.floppy2d,config.floppy2hd);
                         }
                         // Explicit CLI startup media was already reflected
                         // in SettingsGui. Do not reapply its old override.
