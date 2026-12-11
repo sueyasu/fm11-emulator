@@ -43,15 +43,21 @@ int main() {
     mounts->exchange(0,0,imageA);
     if(!fdc->has2d(0) || fdc->raw2d(0)[0]!=0x11)return 2;
     if(!fdc->beginSector(0,0,0,1,0,true))return 3;
-    // A partial sector write must block media exchange, not be lost.
-    fdc->transferWrite(0x99);
-    try { mounts->exchange(0,0,imageB);return 4; }
-    catch(const std::runtime_error&) {}
-    if(mounts->path(0,0)!=imageA || fdc->raw2d(0)[0]!=0x11)return 5;
-    for(unsigned n=1;n<256;++n)fdc->transferWrite(0x99);
+    // Commit one complete sector, then interrupt a different partial
+    // write. Neither that sector nor the replacement may be modified.
+    for(unsigned n=0;n<256;++n)fdc->transferWrite(0x99);
     if(firstByte(imageA)!=0x99)return 6;
-
-    mounts->exchange(0,0,imageB);
+    if(!fdc->beginSector(0,0,0,2,0,true))return 3;
+    fdc->transferWrite(0x88);
+    if(!mounts->exchange(0,0,imageB))return 4;
+    if(fdc->transferPosition()!=fdc->transferLength() ||
+       (fdc->transferStatus()&2))return 5;
+    for(unsigned n=1;n<256;++n)fdc->transferWrite(0x88);
+    {
+        std::ifstream old(imageA,std::ios::binary);
+        old.seekg(256);
+        if(BYTE(old.get())!=0x11 || firstByte(imageB)!=0x22)return 27;
+    }
     if(mounts->path(0,0)!=imageB || fdc->raw2d(0)[0]!=0x22)return 7;
     if(!fdc->beginSector(0,0,0,1,0,true))return 8;
     for(unsigned n=0;n<256;++n)fdc->transferWrite(0x66);
@@ -109,6 +115,25 @@ int main() {
     mounts->exchange(1,0,{});
     mounts->exchange(1,0,compact);
     if(fdc->image2hd(0)!=packed)return 26;
+    // A busy drive may be ejected without cancelling another drive's
+    // independent timed operation. Invalid media must not abort I/O.
+    fdc->enableSeekTiming(true);
+    if(!fdc->beginTypeII(0,0,0,0,1,0x80) ||
+       !fdc->beginTypeII(1,3,0,0,1,0x80))return 28;
+    try {mounts->exchange(0,0,invalid);return 29;}
+    catch(const std::invalid_argument&) {}
+    if(!fdc->typeIIBusy(0,0) || !fdc->typeIIBusy(1,3))return 30;
+    if(!mounts->exchange(0,0,{}) || fdc->typeIIBusy(0,0) ||
+       !fdc->typeIIBusy(1,3) || fdc->has2d(0))return 31;
+    mounts->exchange(0,0,imageA);
+    if(firstByte(imageA)!=0x99)return 32;
+    if(!fdc->beginTypeI(0,0,0x00) || !mounts->exchange(0,0,{}) ||
+       fdc->seekBusy(0,0))return 33;
+    mounts->exchange(0,0,imageA);
+    if(!fdc->beginTrackWrite(0,0,0,0) ||
+       !fdc->takeTrackByte(0,0x55) ||
+       !mounts->exchange(0,0,{}) || fdc->trackBusy(0,0) ||
+       firstByte(imageA)!=0x99)return 34;
     if(!sync.shutdown())return 20;
     std::filesystem::remove_all(base);
     return 0;

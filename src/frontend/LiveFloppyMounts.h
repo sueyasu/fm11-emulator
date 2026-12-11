@@ -43,14 +43,13 @@ public:
     const std::string& path(unsigned ch,unsigned drive) const {
         return paths_.at(ch).at(drive);
     }
-    // Called only when all guest workers have stopped; throw on a busy FDC,
-    // duplicate physical file, malformed image or failed final disk sync.
+    // Called only when all guest workers have stopped. Validate and sync
+    // before aborting any active I/O; return true if a command was aborted.
+    // Duplicate physical files, malformed images and sync errors still fail.
     // No settings file is saved here.
-    void exchange(unsigned ch,unsigned drive,const std::string& path) {
+    bool exchange(unsigned ch,unsigned drive,const std::string& path) {
         if(ch>1 || drive>3)throw std::invalid_argument("invalid FDD channel/drive");
-        if(!floppy_->canExchangeMedia(ch,drive))
-            throw std::runtime_error("FDC operation is active; retry after I/O finishes");
-        if(paths_[ch][drive]==path)return;
+        if(paths_[ch][drive]==path)return false;
         std::shared_ptr<HostImageSync::Image> newImage;
         FloppyDevice candidate;
         if(!path.empty()) {
@@ -87,10 +86,11 @@ public:
         }
         // No throwing allocations after this point: swapping the prepared
         // image and callback slot is safe while guest workers are paused.
-        floppy_->exchangeMedia(ch,drive,candidate);
+        const bool aborted=floppy_->exchangeMedia(ch,drive,candidate);
         images_[ch][drive].swap(newImage);
         paths_[ch][drive].swap(committedPath);
         sync_.unregisterImage(oldImage);
+        return aborted;
     }
 private:
     std::shared_ptr<FloppyDevice> floppy_;

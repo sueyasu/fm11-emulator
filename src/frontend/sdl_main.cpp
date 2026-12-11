@@ -1083,7 +1083,19 @@ int main(int argc,char** argv) {
                         try {
                             if(!liveFloppies)
                                 throw std::runtime_error("no FDD controller has been initialized");
-                            liveFloppies->exchange(request->channel,request->drive,request->path);
+                            auto bus=machine->lockMainBus();
+                            const bool aborted=liveFloppies->exchange(
+                                request->channel,request->drive,request->path);
+                            if(aborted) {
+                                for(std::size_t n=0;n<machine->boardCount();++n) {
+                                    auto& board=machine->board(n);
+                                    if(auto* cpu=dynamic_cast<Main6809Board*>(&board))
+                                        cpu->abortFloppyMediaTransfer(request->channel);
+                                    if(auto* cpu=dynamic_cast<Main8088Board*>(&board))
+                                        cpu->bus().setDmaRequest(request->channel,false);
+                                }
+                                std::cerr<<"Interrupted active FDD operation for media exchange\n";
+                            }
                             std::cerr<<(request->path.empty()?"Ejected ":"Mounted ")
                                      <<(request->channel?"2HD":"2D")<<" FDD"
                                      <<request->drive<<": "<<request->path<<"\n";
