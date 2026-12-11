@@ -94,6 +94,14 @@ int main() {
         }
     }
     if(persist!=3)return 11;
+    floppy.load2hd(std::vector<BYTE>(FloppyDevice::compact2hdSize,0xe5),0);
+    if(!floppy.formatTrack(1,0,0,0,stream(0,0,26,128,10900)))return 17;
+    if(persisted.size()!=FloppyDevice::compact2hdSize ||
+       persisted!=floppy.image2hd(0) || persisted[25*128]!=26 ||
+       persisted[26*128]!=0xe5)return 18;
+    if(!floppy.formatTrack(1,0,1,0,stream(0,1,26,256,10900)))return 19;
+    if(persisted.size()!=FloppyDevice::compact2hdSize ||
+       persisted[26*128]!=1 || persisted[26*128+26*256]!=0xe5)return 20;
 
     // Exercise both real 8088 FDC command ports and 8237 channels,
     // not just the shared track parser.

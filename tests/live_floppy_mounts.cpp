@@ -84,6 +84,31 @@ int main() {
     if(!fdc->has2hd(3) || !fdc->has2d(1))return 18;
     mounts->exchange(0,0,imageA);
     if(fdc->raw2d(0)[0]!=0x99)return 19;
+    // Packed native 2HD: 26 x 128-byte boot sectors, then 256-byte sectors.
+    const auto compact=(base/"compact.img").string();
+    writeImage(compact,FloppyDevice::compact2hdSize,0x55);
+    mounts->exchange(1,0,compact);
+    if(fdc->sectorLength(1,0,0,26,0)!=128 ||
+       fdc->sectorLength(1,0,1,1,0)!=256)return 21;
+    for(const auto& address:std::array<std::array<unsigned,3>,3>{
+            {{0,0,26},{0,1,1},{76,1,26}}}) {
+        const auto [track,side,sector]=address;
+        if(!fdc->beginSector(1,track,side,sector,0,true))return 22;
+        const auto length=fdc->transferLength();
+        for(std::size_t n=0;n<length;++n)fdc->transferWrite(0x77);
+        if(fdc->transferStatus()!=0)return 23;
+    }
+    std::ifstream packedIn(compact,std::ios::binary);
+    std::vector<BYTE> packed(std::istreambuf_iterator<char>{packedIn},
+                             std::istreambuf_iterator<char>{});
+    if(packed.size()!=FloppyDevice::compact2hdSize ||
+       packed!=fdc->image2hd(0))return 24;
+    if(packed[25*128-1]!=0x55 || packed[25*128]!=0x77 ||
+       packed[26*128+255]!=0x77 || packed[26*128+256]!=0x55 ||
+       packed[packed.size()-257]!=0x55 || packed.back()!=0x77)return 25;
+    mounts->exchange(1,0,{});
+    mounts->exchange(1,0,compact);
+    if(fdc->image2hd(0)!=packed)return 26;
     if(!sync.shutdown())return 20;
     std::filesystem::remove_all(base);
     return 0;

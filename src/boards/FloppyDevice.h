@@ -512,6 +512,7 @@ public:
         auto& disk=media2d_[drive];
         disk.raw=raw;
         disk.d88.clear();
+        disk.compact2hd=false;
         disk.sectorsPerTrack=16;
         disk.slotSize=256;
         disk.offsets.assign(40u*2*16,0);
@@ -519,18 +520,33 @@ public:
         disk.dirty=false;
         if(commandWake_)commandWake_();
     }
+    static constexpr std::size_t padded2hdSize=77u*2*26*256;
+    static constexpr std::size_t compact2hdSize=padded2hdSize-26u*128;
+    static bool isRaw2hdSize(std::size_t size) {
+        return size==padded2hdSize || size==compact2hdSize || size==77u*2*8*1024;
+    }
     void load2hd(const std::vector<BYTE>& raw,unsigned drive=0) {
         if(drive>3)throw std::invalid_argument("2HD drive must be 0..3");
-        const bool native=raw.size()==77u*2*26*256;
-        if(!native && raw.size()!=77u*2*8*1024)
-            throw std::invalid_argument("FM-11 2HD raw image must be 77x2x26x256 or 77x2x8x1024 bytes");
+        const bool compact=raw.size()==compact2hdSize;
+        const bool native=compact || raw.size()==padded2hdSize;
+        if(!isRaw2hdSize(raw.size()))
+            throw std::invalid_argument("unsupported FM-11 2HD raw image size");
         auto& disk=media2hd_[drive];
-        disk.raw=raw;
+        disk.compact2hd=compact;
+        if(compact) {
+            // Normalize to 256-byte slots internally, preserving the
+            // packed 128-byte boot-side sectors in the host image.
+            disk.raw.assign(padded2hdSize,0);
+            for(unsigned i=0;i<26;++i)
+                std::copy_n(raw.begin()+i*128,128,disk.raw.begin()+i*256);
+            std::copy(raw.begin()+26*128,raw.end(),disk.raw.begin()+26*256);
+        } else disk.raw=raw;
         disk.d88.clear();
         disk.sectorsPerTrack=native?26:8;
         disk.slotSize=native?256:1024;
         disk.offsets.assign(77u*2*disk.sectorsPerTrack,0);
         disk.lengths.assign(disk.offsets.size(),disk.slotSize);
+        if(compact)std::fill_n(disk.lengths.begin(),26,128);
         disk.dirty=false;
         if(commandWake_)commandWake_();
     }
@@ -720,7 +736,9 @@ public:
         }
         // Persist the complete (possibly resized) D88 before publishing
         // the format to the running machine. For RAW, size stays fixed.
-        const auto& output=newD88.empty()?newRaw:newD88;
+        std::vector<BYTE> packed;
+        if(disk.compact2hd)packed=packCompact2hd(newRaw);
+        const auto& output=disk.compact2hd?packed:(newD88.empty()?newRaw:newD88);
         if(imageWriter_ && !imageWriter_(channel,drive,output))return false;
         disk.raw=std::move(newRaw);
         disk.d88=std::move(newD88);
@@ -781,6 +799,11 @@ public:
         const auto& disk=medium(channel,drive);
         if(!disk.d88.empty())
             return disk.offsets.at(rawOffset/disk.slotSize)+(rawOffset%disk.slotSize);
+        if(disk.compact2hd) {
+            if(rawOffset<26u*256)
+                return (rawOffset/256)*128+rawOffset%256;
+            return rawOffset-26u*128;
+        }
         return rawOffset;
     }
     // FDC control/data registers are system-side, not CPU-card local.
@@ -898,6 +921,7 @@ public:
     }
     std::vector<BYTE> image2hd(unsigned drive=0) const {
         const auto& disk=media2hd_.at(drive);
+        if(disk.compact2hd)return packCompact2hd(disk.raw);
         return disk.d88.empty()?disk.raw:disk.d88;
     }
     bool dirty2d(unsigned drive=0) const {return media2d_.at(drive).dirty;}
@@ -942,8 +966,17 @@ private:
     std::array<TypeIIState,2> typeII_{};
     std::array<TypeIIState,2> lastCompleted_{};
     std::array<BYTE,2> typeIIResult_{};
+    static std::vector<BYTE> packCompact2hd(const std::vector<BYTE>& raw) {
+        std::vector<BYTE> packed;
+        packed.reserve(compact2hdSize);
+        for(unsigned i=0;i<26;++i)
+            packed.insert(packed.end(),raw.begin()+i*256,raw.begin()+i*256+128);
+        packed.insert(packed.end(),raw.begin()+26*256,raw.end());
+        return packed;
+    }
     struct Disk {
         std::vector<BYTE> raw,d88;
+        bool compact2hd=false;
         std::vector<std::size_t> offsets;
         std::vector<unsigned> lengths;
         unsigned sectorsPerTrack=16,slotSize=256;
