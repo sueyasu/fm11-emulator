@@ -158,6 +158,7 @@ private:
     void refreshPtmIrq();
     BYTE mainIrqStatus();
     BYTE aggregateMainIrqStatus(BYTE serialMask, BYTE serialSources);
+    void completeDmaChannel(unsigned ctl);
     void refreshDmaCompletion();
     BYTE extendedIrqStatus();
     void readFloppySector();
@@ -235,6 +236,7 @@ private:
     BYTE hdLastTrack_=0,hdLastSector_=0,hdLastSide_=0;
     std::shared_ptr<Usart8251> usart_=std::make_shared<Usart8251>();
     BYTE mainIrqSources_ = 0;
+    BYTE dmaAcknowledged_ = 0; // FD57 acknowledges IRQ without clearing DEND
     BYTE extendedIrqSources_ = 0;
     BYTE mainIrqResult_ = 0;
     BYTE extendedIrqResult_ = 0;

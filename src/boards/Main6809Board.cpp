@@ -54,6 +54,7 @@ void Main6809Board::reset()
     ioOutputLatch_.fill(0);
     ioStatusLatch_.fill(0);
     mainIrqSources_ = extendedIrqSources_ = 0;
+    dmaAcknowledged_=0;
     mainIrqResult_ = extendedIrqResult_ = 0;
     // Shared devices are reset by Machine/MainBoard, never by a CPU-card
     // reset. Standalone CPU cards still own and reset their own devices.
@@ -233,7 +234,7 @@ void Main6809Board::writeFloppySector()
     ioRegisters_[0x43]=BYTE(remaining);
 
     if(!remaining)
-        ioRegisters_[0x50]=static_cast<BYTE>((ioRegisters_[0x50]|0x80)&~0x40);
+        completeDmaChannel(0x50);
     else ioRegisters_[0x50]|=0x40;
     // Completion is visible both in the per-channel status and in the
     // DMA common completion latch, until the channel status is read.
@@ -284,7 +285,7 @@ void Main6809Board::readFloppySector()
         ioRegisters_[0x43]=BYTE(remaining);
         floppyOffset_=256;
         floppyStatus_=0;
-        if(remaining==0)ioRegisters_[0x50]=static_cast<BYTE>((ioRegisters_[0x50]|0x80)&~0x40);
+        if(remaining==0)completeDmaChannel(0x50);
         else ioRegisters_[0x50]|=0x40;
         // Completion is visible both in the per-channel status and in the
         // DMA common completion latch, until the channel status is read.
@@ -380,12 +381,20 @@ BYTE Main6809Board::extendedIrqStatus()
     return value;
 }
 
+void Main6809Board::completeDmaChannel(unsigned ctl)
+{
+    const unsigned channel=ctl-0x50;
+    dmaAcknowledged_&=static_cast<BYTE>(~(1u<<channel));
+    ioRegisters_[ctl]=static_cast<BYTE>((ioRegisters_[ctl]|0x80)&~0x40);
+}
+
 void Main6809Board::refreshDmaCompletion()
 {
     bool irqComplete=false;
     for(unsigned channel=0;channel<4;++channel) {
         if((ioRegisters_[0x50+channel]&0x80)==0)continue;
-        if((ioRegisters_[0x55]&(1u<<channel))!=0)irqComplete=true;
+        if((ioRegisters_[0x55]&(1u<<channel))!=0 &&
+           !(dmaAcknowledged_&(1u<<channel)))irqComplete=true;
     }
     // HD6844 ICR bit 7 reflects the enabled DEND sources (IRQ output).
     if(irqComplete)ioRegisters_[0x55]|=0x80;
@@ -685,6 +694,7 @@ BYTE Main6809Board::readIoUnobserved(WORD address)
         // DMA channel-control reads acknowledge completion.
         const BYTE status=ioRegisters_[reg];
         ioRegisters_[reg]=static_cast<BYTE>(status&~0x80);
+        dmaAcknowledged_&=static_cast<BYTE>(~(1u<<(reg-0x50)));
         // A read acknowledges only this channel. Keep the common DMA
         // completion/IRQ indication while another channel is still done.
         refreshDmaCompletion();
@@ -925,7 +935,7 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
                         ioRegisters_[base+2]=BYTE(remaining>>8);
                         ioRegisters_[base+3]=BYTE(remaining);
                         if(remaining==0)
-                            ioRegisters_[0x50+channel]=BYTE((ctrl|0x80)&~0x40);
+                            completeDmaChannel(0x50+channel);
                         else ioRegisters_[0x50+channel]=BYTE(ctrl|0x40);
                         refreshDmaCompletion();
                         return true;
@@ -1063,7 +1073,7 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
             const unsigned remaining=count-n;
             ioRegisters_[countReg]=BYTE(remaining>>8);
             ioRegisters_[countReg+1]=BYTE(remaining);
-            if(!remaining)ioRegisters_[ctl]=BYTE((ioRegisters_[ctl]|0x80)&~0x40);
+            if(!remaining)completeDmaChannel(ctl);
             else ioRegisters_[ctl]|=0x40;
             refreshDmaCompletion();
                 ioRegisters_[0x32]=floppy_->registerValue(0x32);
@@ -1117,7 +1127,7 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
                 ioRegisters_[0x46]=BYTE(left>>8);
                 ioRegisters_[0x47]=BYTE(left);
                 if(!left) {
-                    ioRegisters_[0x51]=BYTE((ioRegisters_[0x51]|0x80)&~0x40);
+                    completeDmaChannel(0x51);
                     refreshDmaCompletion();
                     break;
                 }
@@ -1200,7 +1210,7 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
                             ioRegisters_[0x46]=BYTE(rest>>8);
                             ioRegisters_[0x47]=BYTE(rest);
                             if(rest==0) {
-                                ioRegisters_[0x51]=static_cast<BYTE>((ioRegisters_[0x51]|0x80)&~0x40);
+                                completeDmaChannel(0x51);
                                 refreshDmaCompletion();
                             } else {
                                 ioRegisters_[0x51]|=0x40;
@@ -1240,7 +1250,7 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
                     const unsigned rest=count-length;
                     ioRegisters_[0x46]=BYTE(rest>>8);
                     ioRegisters_[0x47]=BYTE(rest);
-                    if(rest==0)ioRegisters_[0x51]=BYTE((ioRegisters_[0x51]|0x80)&~0x40);
+                    if(rest==0)completeDmaChannel(0x51);
                     else ioRegisters_[0x51]|=0x40;
                     refreshDmaCompletion();
                 }
@@ -1368,7 +1378,7 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
             const unsigned remaining=count-n;
             ioRegisters_[countReg]=BYTE(remaining>>8);
             ioRegisters_[countReg+1]=BYTE(remaining);
-            if(!remaining)ioRegisters_[ctl]=BYTE((ioRegisters_[ctl]|0x80)&~0x40);
+            if(!remaining)completeDmaChannel(ctl);
             else ioRegisters_[ctl]|=0x40;
             refreshDmaCompletion();
                 floppyStatus_=floppy_->transferStatus();
@@ -1436,7 +1446,7 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
                     const unsigned rest=count-length;
                     ioRegisters_[0x42]=BYTE(rest>>8);
                     ioRegisters_[0x43]=BYTE(rest);
-                    if(rest==0)ioRegisters_[0x50]=BYTE((ioRegisters_[0x50]|0x80)&~0x40);
+                    if(rest==0)completeDmaChannel(0x50);
                     else ioRegisters_[0x50]|=0x40;
                     refreshDmaCompletion();
                 }
@@ -1522,6 +1532,17 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
         // DEND and BUSY are hardware status; reprogramming any channel
         // acknowledges only that channel's completed transfer.
         ioRegisters_[reg]=static_cast<BYTE>(value&~0xc0);
+        dmaAcknowledged_&=static_cast<BYTE>(~(1u<<(reg-0x50)));
+        refreshDmaCompletion();
+        break;
+    case 0x57:
+        // FM-11 board-level DMA IRQ acknowledge. Unlike a channel
+        // status read, this does not consume individual DEND flags.
+        // Suppress the completed sources until a new completion occurs.
+        for(unsigned ch=0;ch<4;++ch)
+            if(ioRegisters_[0x50+ch]&0x80)
+                dmaAcknowledged_|=static_cast<BYTE>(1u<<ch);
+        ioRegisters_[0x57]&=static_cast<BYTE>(~0x40);
         refreshDmaCompletion();
         break;
     case 0x06:
@@ -1710,7 +1731,7 @@ void Main6809Board::serviceTimedFloppy()
                     ioRegisters_[ch]=BYTE(remaining>>8);
                     ioRegisters_[ch+1]=BYTE(remaining);
                     if(!remaining) {
-                        ioRegisters_[ctl]=BYTE((ioRegisters_[ctl]|0x80)&~0x40);
+                        completeDmaChannel(ctl);
                         refreshDmaCompletion();
                     }
                 }
@@ -1841,7 +1862,7 @@ void Main6809Board::serviceTimedFloppy()
         ioRegisters_[countH]=BYTE(remaining>>8);
         ioRegisters_[countH+1]=BYTE(remaining);
         if(!remaining) {
-            ioRegisters_[ctl]=BYTE((ioRegisters_[ctl]|0x80)&~0x40);
+            completeDmaChannel(ctl);
             refreshDmaCompletion();
             floppy_->traceTiming("DMA ch="+std::to_string(channel)+
                 " mode="+std::to_string(ioRegisters_[ctl])+

@@ -74,5 +74,25 @@ int main()
     if((board.readCpu(0xfd51)&0x80)==0)return 11;
     if(board.readCpu(0xfd55)!=0x0f ||
        (board.readCpu(0xfd03)&0x10))return 12;
+    // FD57 acknowledges the common IRQ without consuming channel DEND.
+    board.writeCpu(0xfd42,1);board.writeCpu(0xfd43,0);
+    board.writeCpu(0xfd50,4);board.writeCpu(0xfd18,0x80);
+    board.writeCpu(0xfd46,1);board.writeCpu(0xfd47,0);
+    board.writeCpu(0xfd51,4);board.writeCpu(0xfd30,0x80);
+    if(board.readCpu(0xfd55)!=0x8f)return 16;
+    board.writeCpu(0xfd57,0xff);
+    if(board.readCpu(0xfd57)!=0 || board.readCpu(0xfd55)!=0x0f ||
+       (board.readCpu(0xfd03)&0x10))return 17;
+    // Mask changes do not resurrect an acknowledged completion.
+    board.writeCpu(0xfd55,0);
+    board.writeCpu(0xfd55,0x0f);
+    if(board.readCpu(0xfd55)!=0x0f)return 18;
+    if((board.readCpu(0xfd50)&0x80)==0)return 19;
+    if((board.readCpu(0xfd51)&0x80)==0)return 20;
+    // A fresh transfer raises a new IRQ, even after FD57 acknowledge.
+    board.writeCpu(0xfd42,1);board.writeCpu(0xfd43,0);
+    board.writeCpu(0xfd50,4);board.writeCpu(0xfd18,0x80);
+    if(board.readCpu(0xfd55)!=0x8f ||
+       !(board.readCpu(0xfd03)&0x10))return 21;
     return 0;
 }
