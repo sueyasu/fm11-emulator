@@ -450,7 +450,7 @@ void Main8088Bus::writeIoUnobserved(WORD port,BYTE value)
 void Main8088Bus::refreshSystemIrq()
 {
     if(!mainBoard_)return;
-    const BYTE lines=mainBoard_->irqLines();
+    const BYTE lines=mainBoard_->picIrqLines();
     const BYTE rising=static_cast<BYTE>(lines & ~systemIrqPrevious_);
     // Main-board IRQ wiring is converted to 8259 edge requests on this card.
     // A continuously asserted source must not retrigger on PIC EOI.

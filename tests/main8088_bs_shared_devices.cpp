@@ -146,6 +146,33 @@ int main() {
         std::fputs("FAIL: shared FDC media lost on reset\n",stderr);
         return 4;
     }
+    // Real PIC edge delivery must not retrigger on AFF3 retries, even
+    // though the shared FD04 hardware latch is asserted again.
+    auto& bus=cpu->bus();
+    auto& sys=machine.systemBoard();
+    auto& display=sys.displaySubsystem();
+    bus.writeIo(0x00,0x13); // ICW1: edge, single, ICW4
+    bus.writeIo(0x01,0x08);
+    bus.writeIo(0x01,0x01);
+    bus.writeIo(0x01,0xf7); // only IRQ3 unmasked
+    (void)display.readMemory(0xafe7);
+    bus.refreshSystemIrq();
+    if(!bus.interruptPending() || bus.acknowledgeInterrupt()!=0x0b)return 16;
+    if(bus.readIo(0xfd04)!=1)return 17;
+    bus.refreshSystemIrq(); // sample the cleared line
+    if(display.readMemory(0xaff3)!=0 || sys.eventStatus()!=1)return 18;
+    bus.refreshSystemIrq();
+    if(bus.readIo(0x00)&8)return 19; // IRR must not latch a retry
+    bus.writeIo(0xfd04,0);
+    bus.writeIo(0x00,0x20); // EOI
+    if(bus.interruptPending() || display.readMemory(0xaff3)!=0x80)return 20;
+    (void)display.readMemory(0xafe7);
+    bus.refreshSystemIrq();
+    if(!bus.interruptPending() || bus.acknowledgeInterrupt()!=0x0b)return 21;
+    if(bus.readIo(0xfd04)!=1)return 22;
+    bus.writeIo(0xfd04,0);
+    bus.writeIo(0x00,0x20);
+    if(bus.interruptPending())return 23;
     std::puts("PASS: FM-11 BS V20-only CPU with shared FDC and USART");
     return 0;
 }
