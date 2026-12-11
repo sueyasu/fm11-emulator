@@ -13,10 +13,11 @@ public:
     explicit DisplayCpu6809(DisplaySubsystem& display):Cpu6x09(false),display_(display) {}
     BYTE read(WORD address) override {
         const BYTE value=display_.readMemory(address);
+        if(stockReadyWait_ && address==0xafe0 && (value&1))readyWait_=true;
         if(idleTraceEnabled_) {
-            // AFE0 and plain memory are side-effect-free for reads.
-            // All other device reads are conservatively excluded.
-            if(address>=0xa000 && address<0xb000 && address!=0xafe0)
+            // Stock READY reads arm the wait latch; other device reads
+            // are also conservatively excluded from heuristic idle scans.
+            if(address>=0xa000 && address<0xb000 && (address!=0xafe0 || stockReadyWait_))
                 idleTraceUnsafe_=true;
             idleTraceReads_^=(std::uint64_t(address)<<8)|value;
             idleTraceReads_*=1099511628211ULL;
@@ -27,6 +28,7 @@ public:
     void write(WORD address,BYTE value) override {
         if(idleTraceEnabled_)idleTraceUnsafe_=true;
         display_.writeMemory(address,value);
+        if(stockReadyWait_ && address==0xafe0 && (value&1))readyWait_=true;
         if(memoryAccessObserver_)memoryAccessObserver_(address,true,value);
     }
     void setMemoryAccessObserver(std::function<void(WORD,bool,BYTE)> fn) {
@@ -35,6 +37,8 @@ public:
     void set6309Enabled(bool enabled) {selectModel(enabled);}
     bool is6309Enabled() const {return isEnhanced();}
     void resetCpu() {
+        readyWait_=false;
+        stockReadyWait_=display_.stockReadyWait();
         resetEngine();
         nmiPhaseNs_=0;
         nmiPending_=false;
@@ -80,7 +84,18 @@ public:
            keyboardTickPending_.exchange(false,std::memory_order_acq_rel))
             display_.processKeyCode();
         if(display_.haltRequested())return false;
-        setInterruptLines(display_.subIrqPending(),display_.subFirqPending());
+        const bool irq=display_.subIrqPending();
+        const bool firq=display_.subFirqPending();
+        const bool nmi=nmiPending_.load(std::memory_order_acquire) && !display_.nmiMask();
+        // v128's AFE0 READY wait is released by a raw interrupt request,
+        // even if the CPU masks that interrupt. HALT has priority and
+        // must not consume a pending NMI. Never manufacture an interrupt
+        // or alter the architectural SYNC/CWAI state.
+        if(readyWait_ && atBoundary()) {
+            if(!irq && !firq && !nmi)return false;
+            readyWait_=false;
+        }
+        setInterruptLines(irq,firq);
         // Most instructions have no pending NMI. Avoid a locked RMW in
         // that case; the exchange still atomically consumes a pending edge.
         if(nmiPending_.load(std::memory_order_acquire) && !display_.nmiMask() &&
@@ -106,6 +121,7 @@ public:
     std::uint64_t idleTraceReads() const {return idleTraceReads_;}
     std::uint16_t pc() const {return programCounter();}
 private:
+    bool stockReadyWait_=false,readyWait_=false;
     bool idleTraceEnabled_=false,idleTraceUnsafe_=false;
     std::uint64_t idleTraceReads_=0;
     std::uint64_t nmiPhaseNs_=0;
