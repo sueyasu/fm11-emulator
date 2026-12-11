@@ -38,6 +38,17 @@ int main() {
     if(!board.displaySubsystem().subIrqPending())return 11;
     board.reset();
     if(board.displaySubsystem().subIrqPending())return 12;
-    std::cout<<"PASS: sub RAM, AFE5 acknowledgment, FD05 CANCEL IRQ\\n";
+    // The main keyboard destination has no sub FIRQ; the common
+    // IRQ1 signal is available to the 8088 card as well.
+    board.writeIo(0xfd02,0x80);
+    auto& display=board.displaySubsystem();
+    display.enqueueKeyCode(0x0058);
+    display.processKeyCode();
+    BYTE value=0;
+    if(!(board.irqLines()&2) || display.subFirqPending() ||
+       !(board.mainIrqStatus()&0x40))return 13;
+    if(!board.readIo(0xfd00,value) || value!=0 || !(board.irqLines()&2))return 14;
+    if(!board.readIo(0xfd01,value) || value!=0x58 || (board.irqLines()&2))return 15;
+    std::cout<<"PASS: sub RAM, AFE5 acknowledgment, FD05 CANCEL IRQ, keyboard routing\\n";
     return 0;
 }

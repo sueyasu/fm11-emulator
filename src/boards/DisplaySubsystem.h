@@ -158,9 +158,21 @@ public:
         const auto next=(keyTail_+1)%keyQueue_.size();
         if(next!=keyHead_) {keyQueue_[keyTail_]=code;keyTail_=next;}
     }
+    // The system board selects one interrupt destination for the keyboard.
+    // These callbacks run under the display bus lock, like the sub I/O.
+    void setKeyboardRouting(std::function<bool()> mainSelected,
+                            std::function<bool()> mainBusy,
+                            std::function<void(std::uint16_t)> mainInput,
+                            std::function<void()> breakInput) {
+        mainKeySelected_=std::move(mainSelected);
+        mainKeyBusy_=std::move(mainBusy);
+        mainKeyInput_=std::move(mainInput);
+        breakInput_=std::move(breakInput);
+    }
     void processKeyCode() const {
         std::lock_guard<std::mutex> lock(keyQueueMutex_);
-        if(subFirqLatch_&1)return;
+        const bool main=mainKeySelected_ && mainKeySelected_();
+        if(main ? mainKeyBusy_() : bool(subFirqLatch_&1))return;
         if(!keyboardRecognitionPending_ && keyHead_==keyTail_)return;
         // A connected keyboard's power-on recognition precedes host
         // keystrokes, even if a key was queued during ROM initialization.
@@ -169,7 +181,9 @@ public:
         else keyHead_=(keyHead_+1)%keyQueue_.size();
         keyboardStatusLatch_=static_cast<BYTE>(code>>8);
         keyboardDataLatch_=static_cast<BYTE>(code);
-        if(!(code&0x0200))subFirqLatch_|=1;
+        if(code==0x0201 && breakInput_)breakInput_();
+        if(main)mainKeyInput_(code);
+        else if(!(code&0x0200))subFirqLatch_|=1;
     }
     bool nmiMask() const {return nmiMask_.load(std::memory_order_acquire);}
     void setSubIrq(bool pending) {subIrq_=pending;}
@@ -559,6 +573,9 @@ private:
     mutable std::mutex keyQueueMutex_;
     std::array<std::uint16_t,256> keyQueue_{};
     mutable std::size_t keyHead_=0,keyTail_=0;
+    std::function<bool()> mainKeySelected_,mainKeyBusy_;
+    std::function<void(std::uint16_t)> mainKeyInput_;
+    std::function<void()> breakInput_;
     mutable bool keyboardRecognitionPending_=false;
     mutable BYTE subFirqLatch_=0,keyboardStatusLatch_=0,keyboardDataLatch_=0;
     BYTE videoFlags_=0;

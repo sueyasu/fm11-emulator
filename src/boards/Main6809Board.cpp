@@ -358,7 +358,11 @@ std::uint64_t Main6809Board::nextPtmEventNanoseconds() const
 
 bool Main6809Board::irqPending() const
 {
-    return mainIrqResult_ != 0;
+    // The keyboard latch is published by the display worker. Do not
+    // rely on a cached FD03 value when waking from SYNC/CWAI.
+    return (mainIrqResult_&~0x40u)!=0 ||
+           ((mainIrqSources_&0x40) && (ioOutputLatch_[0x02]&0x80)) ||
+           (mainBoard_ && mainBoard_->keyboardIrqPending());
 }
 
 bool Main6809Board::firqPending() const
@@ -412,7 +416,8 @@ BYTE Main6809Board::aggregateMainIrqStatus(BYTE serialMask, BYTE serialSources)
     if ((serialMask & 0x06) != 0 &&
         ((mainIrqSources_ & 0x80) != 0 || (serialSources & serialMask & 0x06) != 0))
         value |= 0x80;
-    if ((mainIrqSources_ & 0x40) != 0 && (mask & 0x80) != 0)
+    if (((mainIrqSources_ & 0x40) != 0 && (mask & 0x80) != 0) ||
+        (mainBoard_ && mainBoard_->keyboardIrqPending()))
         value |= 0x40;
     if ((mainIrqSources_ & 0x10) != 0)
         value |= 0x10;
@@ -683,6 +688,13 @@ BYTE Main6809Board::readIoUnobserved(WORD address)
             return value;
         }
         return readPtm(reg);
+    }
+    case 0x00: case 0x01: {
+        BYTE value=ioRegisters_[reg];
+        if(mainBoard_ && mainBoard_->readIo(address,value)) {
+            if(reg==0x01)mainIrqStatus();
+        }
+        return value;
     }
     case 0x03:
         return mainIrqStatus();

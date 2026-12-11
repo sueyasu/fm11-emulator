@@ -114,5 +114,37 @@ int main()
     if (!maskedAtBoardDoesNotEnterCpu()) return 2;
     if (!waitInstructions(CpuType::MC6809)) return 3;
     if (!waitInstructions(CpuType::HD6309)) return 4;
+    for(auto type:{CpuType::MC6809,CpuType::HD6309}) {
+        auto system=std::make_shared<MainBoard>();
+        Main6809Board board(type);
+        board.setMainBoard(system);
+        init(board);
+        board.writeCpu(0xfd02,0x90);
+        auto& display=system->displaySubsystem();
+        display.enqueueKeyCode(0x0041);
+        display.enqueueKeyCode(0x0142);
+        display.processKeyCode();
+        if(!board.irqPending() || !(board.readCpu(0xfd03)&0x40) ||
+           display.subFirqPending())return 5;
+        if(board.readCpu(0xfd00)!=0 || !board.irqPending() ||
+           board.readCpu(0xfd01)!=0x41)return 6;
+        if(!board.irqPending() || board.readCpu(0xfd00)!=1 ||
+           board.readCpu(0xfd01)!=0x42 || board.irqPending())return 7;
+        board.writeCpu(0xfd02,0x10);
+        display.enqueueKeyCode(0x0043);
+        display.processKeyCode();
+        if(board.irqPending() || !display.subFirqPending() ||
+           display.readMemory(0xafe4)!=1 ||
+           display.readMemory(0xafec)!=0 ||
+           display.readMemory(0xafed)!=0x43)return 8;
+        board.writeCpu(0xfd02,0x90);
+        display.enqueueKeyCode(0x0201);
+        display.processKeyCode();
+        if(!board.irqPending() || !board.firqPending() ||
+           board.readCpu(0xfd00)!=2 || board.readCpu(0xfd01)!=1 ||
+           !(board.readCpu(0xfd04)&2))return 9;
+        system->reset();
+        if(board.irqPending() || board.firqPending())return 10;
+    }
     return 0;
 }

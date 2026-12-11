@@ -24,6 +24,14 @@ public:
     MainBoard() {
         display_.setBeeperSink([this](bool on){beeper_->gate(1,on);});
         display_.setAttentionSink([this](){signalAttention();});
+        display_.setKeyboardRouting(
+            [this]{return (irqMask()&0x80)!=0;},
+            [this]{return (mainKey_.load(std::memory_order_acquire)&0x10000)!=0;},
+            [this](std::uint16_t code){
+                mainKey_.store(0x10000u|code,std::memory_order_release);
+                notifyMainWake();
+            },
+            [this]{signalBreak();});
         display_.setAttentionHandshake([this](){
             std::lock_guard<std::mutex> lock(eventMutex_);
             const BYTE previous=eventControl_;
@@ -108,6 +116,7 @@ public:
         resetTimebase();
         externalIrqLines_=0;
         irqMask_=0;
+        mainKey_=0;
         usart_->reset();
         beeper_->reset();
         {
@@ -316,7 +325,11 @@ public:
         if(asserted) externalIrqLines_|=bit;
         else externalIrqLines_&=static_cast<BYTE>(~bit);
     }
-    BYTE irqMask() const {return irqMask_;}
+    BYTE irqMask() const {return irqMask_.load(std::memory_order_acquire);}
+    bool keyboardIrqPending() const {
+        return (irqMask()&0x80) &&
+               (mainKey_.load(std::memory_order_acquire)&0x10000);
+    }
     bool serialIrqPending() const {
         return (irqMask_&0x06)!=0 && (usart_->irqSources() & irqMask_ & 0x06)!=0;
     }
@@ -324,7 +337,7 @@ public:
     // BREAK/ATTENTION belong to FD04, not this register.
     BYTE mainIrqStatus() const {
         return static_cast<BYTE>((serialIrqPending()?0x80:0) |
-               ((irqMask_&0x80) && (externalIrqLines_&0x02)?0x40:0) |
+               (keyboardIrqPending() || ((irqMask()&0x80) && (externalIrqLines_&0x02))?0x40:0) |
                ((irqMask_&0x20) && (externalIrqLines_&0x40)?0x08:0) |
                ((irqMask_&0x01) && (externalIrqLines_&0x80)?0x02:0) |
                ((irqMask_&0x10) && ptmIrqLevel()?0x01:0) |
@@ -334,6 +347,7 @@ public:
         // USART is a shared device, not owned by either CPU card.
         const BYTE events=eventStatus();
         return static_cast<BYTE>(externalIrqLines_ |
+               (keyboardIrqPending()?0x02:0) |
                ((events&0x01)?0x08:0) | // ATTENTION -> PIC IRQ3
                ((events&0x02)?0x02:0) | // BREAK -> PIC IRQ1
                (ptmIrqLevel()?0x01:0) |
@@ -359,6 +373,16 @@ public:
         catchUpDiskAccess(address);
         const unsigned reg=address&0xff;
         if(reg>=0xc0 && reg<=0xc3) {value=hdd_->read(reg);return true;}
+        if(reg==0x00) {
+            value=BYTE(mainKey_.load(std::memory_order_acquire)>>8);
+            return true;
+        }
+        if(reg==0x01) {
+            auto lock=lockDisplay();
+            value=BYTE(mainKey_.fetch_and(0xffffu,std::memory_order_acq_rel));
+            display_.processKeyCode();
+            return true;
+        }
         if(reg==0x23) {value=bootDip_;return true;}
         if(reg==0x03) {value=mainIrqStatus();return true;}
         if(reg==0x05) {value=subCpuStatus();return true;}
@@ -387,7 +411,12 @@ public:
         catchUpDiskAccess(address);
         const unsigned reg=address&0xff;
         if(reg>=0xc0 && reg<=0xc3) {hdd_->write(reg,value);return true;}
-        if(reg==0x02) {irqMask_=value;return true;}
+        if(reg==0x02) {
+            // Serialize destination changes with delivery and acknowledgment.
+            auto lock=lockDisplay();
+            irqMask_=value;
+            return true;
+        }
         if(reg==0x03) {beeper_->writeControl(value);return true;}
         if(reg==0xa0) {
             auto lock=lockDisplay();
@@ -467,7 +496,9 @@ private:
     BYTE eventControl_=0;
     bool attentionClaimed_=false;
     BYTE externalIrqLines_=0;
-    BYTE irqMask_=0;
+    std::atomic<BYTE> irqMask_{0};
+    // Low 16 bits retain the most recent key; bit 16 is unread data.
+    std::atomic<std::uint32_t> mainKey_{0};
     mutable std::mutex ptmMutex_;
     std::atomic<bool> realtimePtm_{false};
     bool realtimePtmPaused_=false; // protected by ptmMutex_
