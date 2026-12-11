@@ -2714,6 +2714,7 @@ int main(int argc,char** argv) {
         m.systemBoard().displayCpu().setInstructionObserver(
             [instructions](std::uint16_t){instructions->fetch_add(1,std::memory_order_relaxed);});
         m.setDisplayCpuSpeedMultiplier(0,0);
+        m.setDisplayIdleMode(DisplayIdleDetector::Mode::Off);
         m.reset();
         m.startDisplayCpu();
         auto eventually=[&](auto pred) {
@@ -2725,6 +2726,10 @@ int main(int argc,char** argv) {
             return pred();
         };
         auto readyNow=[&]{return main->readCpu(0xfd05)==0;};
+        auto readyWaitNow=[&] {
+            auto lock=m.lockDisplay();
+            return m.systemBoard().displayCpu().readyWaiting();
+        };
         auto idleNow=[&] {
             auto lock=m.lockDisplay();
             // AFE0 READY can park the CPU before it reaches the legacy
@@ -2736,13 +2741,13 @@ int main(int argc,char** argv) {
         auto require=[&](bool ok,const char* reason) {
             if(!ok)throw std::runtime_error(reason);
         };
-        require(eventually(readyNow) && eventually(idleNow),"realtime compatible READY/idle");
+        require(eventually(readyNow) && eventually(readyWaitNow),"realtime AFE0 READY wait without idle optimization");
         const auto before=instructions->load(std::memory_order_relaxed);
         std::this_thread::sleep_for(100ms);
         const auto executed=instructions->load(std::memory_order_relaxed)-before;
         // Periodic NMI still runs. A busy 2 MHz polling loop would
         // execute tens of thousands of instructions over this interval.
-        require(executed<2000,"realtime compatible idle did not park");
+        require(executed<2000,"AFE0 READY wait did not park with idle optimization off");
         auto realtimeCall=[&](BYTE cmd,BYTE arg=0) {
             require(eventually(readyNow),"realtime command pre-READY");
             main->writeCpu(0xfd05,0x80);
@@ -2755,11 +2760,11 @@ int main(int argc,char** argv) {
             require(eventually(readyNow),"realtime command completion");
         };
         for(unsigned i=0;i<16;++i) {
-            require(eventually(idleNow),"idle before command");
+            require(eventually(readyWaitNow),"AFE0 READY wait before command");
             realtimeCall(0x12,'A');
             require(m.displaySharedByte(0)==0,"realtime character result");
         }
-        require(eventually(idleNow),"idle before empty HALT");
+        require(eventually(readyWaitNow),"AFE0 READY wait before empty HALT");
         main->writeCpu(0xfd05,0x80);
         main->writeCpu(0xfc82,0);
         main->writeCpu(0xfd05,0);
@@ -2776,8 +2781,13 @@ int main(int argc,char** argv) {
         realtimeCall(0x2d);
         require(m.displaySharedByte(3)==0 && m.displaySharedByte(4)==0x50,
                 "real P lost after recognition");
+        // ACK is not an IRQ and therefore still needs the firmware's
+        // opt-in polling hint. Re-enable Auto without resetting the guest.
+        m.stopDisplayCpu();
+        m.setDisplayIdleMode(DisplayIdleDetector::Mode::Auto);
+        m.startDisplayCpu();
         realtimeCall(0x0f,12);
-        require(eventually(idleNow),"idle with keyboard events enabled");
+        require(eventually(readyWaitNow),"AFE0 READY wait with keyboard events enabled");
         m.enqueueDisplayKeyCode(0x0043);
         m.enqueueDisplayKeyCode(0x0044);
         auto attention=[&]{return (m.systemBoard().eventStatus()&1)!=0;};
@@ -2803,7 +2813,8 @@ int main(int argc,char** argv) {
         }
         std::this_thread::sleep_for(60ms);
         require(main->readCpu(0xfd22)=='C',"realtime event overwritten before ACK");
-        require(eventually(idleNow),"idle while waiting for ACK");
+        require(eventually([&] {auto lock=m.lockDisplay();return m.displayCpuPc()==idlePc;}),
+                "legacy idle marker while waiting for ACK");
         (void)main->readCpu(0xfd04);
         main->writeCpu(0xfd04,0);
         require(eventually(attention) && main->readCpu(0xfd22)=='D',

@@ -450,8 +450,8 @@ reset_ready
         clr     kbd_init_ticks
         andcc   #$af
 ready
-* Service queued events before publishing READY. AFE0 READY is a
-* hardware wait boundary; HALT or an interrupt resumes at wait_cmd.
+* AFE0 READY is a wait boundary. HALT or an interrupt resumes at
+* wait_cmd. Ordinary idle uses AFE0, not a firmware-specific idle hint.
         lda     shadow
         ora     #1
         sta     shadow
@@ -466,13 +466,16 @@ wait_cmd
         lda     mail+2
         bne     dispatch_cmd
         tst     eventbusy
-        bne     idle_wait
+        bne     ack_wait
         tst     end_pending
-        bne     idle_wait
+        bne     ack_wait
         lda     ctl
         bita    #1
         beq     ready
+        bra     wait_cmd
+ack_wait
 idle_wait
+* Legacy host idle hint is needed only while polling for FD04 ACK.
         bra     wait_cmd
 dispatch_cmd
         sta     end_cmd
