@@ -172,6 +172,10 @@ if(FM11_BUILD_SDL)
             target_include_directories(live_floppy_mounts PRIVATE src/frontend)
             target_link_libraries(live_floppy_mounts PRIVATE fm11_core)
             add_test(NAME live_floppy_mounts COMMAND live_floppy_mounts)
+            add_executable(cold_reset_media tests/cold_reset_media.cpp)
+            target_include_directories(cold_reset_media PRIVATE src/frontend)
+            target_link_libraries(cold_reset_media PRIVATE fm11_core)
+            add_test(NAME cold_reset_media COMMAND cold_reset_media)
         endif()
         # settings window: pinned Dear ImGui, independent SDL2
         # renderer so the guest can keep its existing OpenGL/software backend.

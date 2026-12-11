@@ -43,6 +43,13 @@ public:
     const std::string& path(unsigned ch,unsigned drive) const {
         return paths_.at(ch).at(drive);
     }
+    // Capture actual mounted paths, not the startup configuration.
+    // Empty slots are significant: an ejected startup disk stays absent.
+    void copyMountedPaths(std::array<std::string,4>& paths2d,
+                          std::array<std::string,4>& paths2hd) const {
+        paths2d=paths_[0];
+        paths2hd=paths_[1];
+    }
     // Called only when all guest workers have stopped. Validate and sync
     // before aborting any active I/O; return true if a command was aborted.
     // Duplicate physical files, malformed images and sync errors still fail.
