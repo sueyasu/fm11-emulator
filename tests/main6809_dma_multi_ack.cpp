@@ -30,5 +30,30 @@ int main()
     if(board.readCpu(0xfd51)!=0x01)return 6;
     for(unsigned i=0;i<256;++i)
         if(board.readCpu(WORD(0x2000+i))!=BYTE(i^0x5a))return 7;
+    // Two real completions, independently masked and acknowledged.
+    board.loadFloppy2hd(std::vector<BYTE>(77u*2*26*256,0x33));
+    board.writeCpu(0xfd42,1);board.writeCpu(0xfd43,0);
+    board.writeCpu(0xfd50,4);
+    board.writeCpu(0xfd18,0x80);
+    board.writeCpu(0xfd35,0);
+    board.writeCpu(0xfd31,0);
+    board.writeCpu(0xfd34,1);
+    board.writeCpu(0xfd32,1);
+    board.writeCpu(0xfd44,0x30);board.writeCpu(0xfd45,0);
+    board.writeCpu(0xfd46,1);board.writeCpu(0xfd47,0);
+    board.writeCpu(0xfd51,4);
+    board.writeCpu(0xfd30,0x80);
+    for(unsigned mask=0;mask<16;++mask) {
+        board.writeCpu(0xfd55,BYTE(mask));
+        const bool irq=(mask&3)!=0;
+        if(board.readCpu(0xfd55)!=BYTE(mask|(irq?0x80:0)) ||
+           bool(board.readCpu(0xfd03)&0x10)!=irq)return 8;
+    }
+    if((board.readCpu(0xfd50)&0x80)==0)return 9;
+    if(board.readCpu(0xfd55)!=0x8f ||
+       !(board.readCpu(0xfd03)&0x10))return 10;
+    if((board.readCpu(0xfd51)&0x80)==0)return 11;
+    if(board.readCpu(0xfd55)!=0x0f ||
+       (board.readCpu(0xfd03)&0x10))return 12;
     return 0;
 }
