@@ -313,7 +313,20 @@ With `serial0 = pty`, the emulator reports the PTY endpoint.
 Ctrl+C or SIGTERM exits headless mode cleanly; `--run-for-ms N`
 provides a finite headless test run.
 
-Use `--monitor` in GUI or headless mode. Example commands:
+Use `--monitor` in GUI or headless mode. For boot debugging, repeat
+`--breakpoint ADDR` to register hexadecimal instruction addresses on the
+initially selected CPU before any guest worker starts. This implies
+`--monitor`. For example:
+
+```sh
+./build/fm11-sdl --config fm11emu.conf --breakpoint EE4A --breakpoint EE5A
+```
+
+The addresses are ordinary monitor breakpoints (list with `bl`, clear
+with `bc`, resume with `cont`). They are startup options, not persistent
+configuration.
+
+Example commands:
 `help`, `info cpus`, `cpu sub`, `stop`, `regs`, `dis`,
 `x C900 32`, `setm EE5E 12 12`, `setmp 32E5E 26 F4`, `step`, `b C901`, `cont`,
 `log start debug.log`, `log stop`.
