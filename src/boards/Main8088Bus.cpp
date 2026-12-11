@@ -279,8 +279,21 @@ BYTE Main8088Bus::readIoUnobserved(WORD port) const
     // Preserve other sources provided by an optional system adapter.
     if(port==0xfd03 && mainBoard_) {
         BYTE status=mainBoard_->mainIrqStatus();
-        if(systemReader_)status=static_cast<BYTE>((systemReader_(port)&0x7f)|(status&0x80));
+        if(systemReader_)status=static_cast<BYTE>((systemReader_(port)&0x3f)|(status&0xc0));
         return status;
+    }
+    if((port==0xfd00 || port==0xfd01) && mainBoard_) {
+        BYTE value=0;
+        const bool consumed=port==0xfd01 && mainBoard_->keyboardIrqPending();
+        mainBoard_->readIo(port,value);
+        // The next queued key may replace the acknowledged key within
+        // this read. Preserve its PIC edge even without an intervening
+        // CPU instruction observing the inactive IRQ line.
+        if(consumed && mainBoard_->keyboardIrqPending()) {
+            const_cast<Main8088Bus*>(this)->systemIrqPrevious_&=BYTE(~0x02u);
+        }
+        const_cast<Main8088Bus*>(this)->refreshSystemIrq();
+        return value;
     }
     if(((port==0xfd04 || port==0xfd05 || port==0xfd06 || port==0xfd07 ||
          port==0xfd23 || (port>=0xfd20 && port<=0xfd22)) ||
