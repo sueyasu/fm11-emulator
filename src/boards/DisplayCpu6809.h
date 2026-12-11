@@ -44,7 +44,7 @@ public:
     void setInstructionObserver(std::function<void(std::uint16_t)> fn) {instructionObserver_=std::move(fn);}
     // Exactly one timebase owner: deterministic scheduler or realtime
     // timer worker. Reset only after both workers are quiescent.
-    // Only the mask and pending latch cross threads.
+    // Only the mask and pending latches cross threads.
     static constexpr std::uint64_t nmiPeriodNs=20000000;
     bool advanceNmiTime(std::uint64_t ns) {
         const auto sum=nmiPhaseNs_+ns%nmiPeriodNs;
@@ -56,9 +56,12 @@ public:
         // NMI is edge-sensitive and latched during HALT, not a FIFO.
         // Coalesce all unserviced edges while retaining source phase.
         if(ticks && !display_.nmiMask()) {
-            keyboardTickPending_.store(true,std::memory_order_release);
-            nmiPending_.store(true,std::memory_order_release);
-            return true;
+            // Notify only when at least one independent latch transitions
+            // from idle to pending. HALT can leave NMI pending while the
+            // keyboard scan latch is consumed and rearmed every period.
+            const bool keyboardNew=!keyboardTickPending_.exchange(true,std::memory_order_acq_rel);
+            const bool nmiNew=!nmiPending_.exchange(true,std::memory_order_acq_rel);
+            return keyboardNew || nmiNew;
         }
         return false;
     }
