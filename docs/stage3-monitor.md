@@ -1,4 +1,4 @@
-# Stage 3-A: terminal debugger
+# Terminal debugger
 
 Use `./build/fm11-sdl --monitor` to open the debug prompt on the
 launching terminal. SDL rendering remains active. A polling stdin
@@ -36,7 +36,7 @@ independently. Device I/O locations return FF from `x`, without
 consuming FIFOs, acknowledging interrupts or changing emulation state.
 Bus-accurate I/O inspection can be added later as an explicit operation.
 
-Stage 3-B (in progress): execution breakpoints are checked before instruction
+Execution breakpoints are checked before instruction
 execution for main6809, main8088, z80 and the independent display CPU (sub).
 They do not patch guest memory. On a hit, all CPU/PTM workers pause and the
 monitor prints the CPU and PC. `cont` skips the triggering breakpoint once
@@ -49,6 +49,9 @@ or mutex acquisitions to test breakpoints. UI commands retain an ordered set
 for listing entries; atomic bitmaps allow the execution workers to read them
 safely without blocking. Main8088 breakpoints
 are matched against the 20-bit physical CS:IP address.
+Repeat `--breakpoint HEXADDR` on the command line to register startup
+breakpoints on the initially selected CPU before workers start. This
+option implies `--monitor`; use `bl`, `bc` and `cont` as usual.
 
 ## External MAME `unidasm` integration
 
