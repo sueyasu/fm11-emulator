@@ -64,8 +64,6 @@ void Main6809Board::reset()
     }
     acceptedIrqCount_ = 0;
     ptmIrqAssertCount_ = 0;
-    ptmCycleFraction_ = 0;
-    waitNanosecondFraction_ = 0;
 
     // The original board copies the reset vector from the last two bytes of
     // the boot ROM into the fixed on-board RAM at FFFE/FFFF before RESET.
@@ -338,16 +336,9 @@ Cpu6x09::WaitState Main6809Board::cpuWaitState() const
 
 void Main6809Board::advanceWaitTime(std::uint64_t nanoseconds)
 {
-    if(mainBoard_ && mainBoard_->realtimePtmEnabled())return;
-    // Time passes while a real MC6809 is halted by SYNC or CWAI.
-    // Advance the PTM's independent 9700 Hz clock from elapsed host time.
-    constexpr std::uint64_t tickHz = 9700;
-    const auto seconds = nanoseconds / 1000000000ULL;
-    const auto remain = nanoseconds % 1000000000ULL;
-    const auto numerator = remain * tickHz + waitNanosecondFraction_;
-    const auto ticks = seconds * tickHz + numerator / 1000000000ULL;
-    waitNanosecondFraction_ = numerator % 1000000000ULL;
-    advancePtm(ticks);
+    if(mainBoard_)mainBoard_->advanceTimeNanoseconds(nanoseconds);
+    else ptm_->advanceElapsed(nanoseconds,1000000000ULL);
+    refreshPtmIrq();
 }
 
 std::uint64_t Main6809Board::nextPtmEventNanoseconds() const
@@ -447,30 +438,17 @@ void Main6809Board::setCpuClockHz(std::uint64_t hz)
         throw std::invalid_argument("CPU clock must be between 1 and 1e9 Hz");
     if (hz != cpuClockHz_) {
         cpuClockHz_ = hz;
-        ptmCycleFraction_ = 0;
     }
 }
 
 void Main6809Board::advanceCpuCycles(std::uint64_t cycles)
 {
     if(mainBoard_ && mainBoard_->realtimePtmEnabled())return;
-    if (cpuClockHz_ == 0)
+    if(cpuClockHz_==0)
         throw std::logic_error("setCpuClockHz must be called before advanceCpuCycles");
-    // Divide before multiplying to avoid overflow on large cycle batches.
-    // The fractional numerator is preserved across calls, so splitting a
-    // scheduler interval into smaller pieces does not change timer behavior.
-    constexpr std::uint64_t kPtmInputHz = 19400 / 2;
-    const std::uint64_t wholeSeconds = cycles / cpuClockHz_;
-    const std::uint64_t remainderCycles = cycles % cpuClockHz_;
-    if (wholeSeconds > UINT64_MAX / kPtmInputHz)
-        throw std::overflow_error("PTM interval too large");
-    const std::uint64_t extra = remainderCycles * kPtmInputHz + ptmCycleFraction_;
-    const std::uint64_t fractionalTicks = extra / cpuClockHz_;
-    const std::uint64_t wholeTicks = wholeSeconds * kPtmInputHz;
-    if (wholeTicks > UINT64_MAX - fractionalTicks)
-        throw std::overflow_error("PTM interval too large");
-    ptmCycleFraction_ = extra % cpuClockHz_;
-    advancePtm(wholeTicks + fractionalTicks);
+    if(mainBoard_)mainBoard_->advanceCpuCycles(cycles,cpuClockHz_);
+    else ptm_->advanceElapsed(cycles,cpuClockHz_);
+    refreshPtmIrq();
 }
 
 void Main6809Board::refreshPtmIrq()

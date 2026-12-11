@@ -245,8 +245,6 @@ private:
     bool ptmIrqAcknowledged_ = false;
     bool externalClocking_=false;
     std::uint64_t cpuClockHz_ = 0;
-    std::uint64_t ptmCycleFraction_ = 0;
-    std::uint64_t waitNanosecondFraction_ = 0;
 
     std::array<std::array<BYTE, 16>, 16> mmr_{};
     std::array<BYTE, 4> mmrControl_{};

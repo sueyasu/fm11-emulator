@@ -2,6 +2,7 @@
 #include "portable_types.h"
 #include <array>
 #include <cstdint>
+#include <stdexcept>
 
 // MC6840 state belongs to the main board, not the optional main CPU card.
 // The 6809 adapter retains register decoding and clock stepping for now.
@@ -19,6 +20,7 @@ public:
         acknowledgedChannels=0;
         latchHigh.fill(0);
         counterLowLatch.fill(0);
+        resetTimebase();
     }
     bool irqRequest() const {
         for(unsigned i=0;i<channels.size();++i) {
@@ -36,25 +38,57 @@ public:
         if(active)status|=0x80;
         else status&=0x7f;
     }
+    // Match the FM-11 reference clock sources. Keep fractional phase
+    // independently for each timer, including mixed clock selections.
+    static constexpr std::uint64_t externalHz=9700, internalHz=1940000;
+    static constexpr std::uint64_t phaseUnit=1000000000ULL;
+    std::uint64_t clockHz(unsigned i) const {
+        return (channels[i].control&2)?internalHz:externalHz;
+    }
+    void resetTimebase() {phase_.fill(0);}
+    void advanceChannel(unsigned i,std::uint64_t ticks) {
+        auto& ch=channels[i];
+        if(!ch.running || ticks==0)return;
+        if(ticks<ch.counter) {
+            ch.counter-=static_cast<std::uint32_t>(ticks);
+            return;
+        }
+        const auto remaining=ticks-ch.counter;
+        status|=static_cast<BYTE>(1u<<i);
+        acknowledgedChannels&=static_cast<BYTE>(~(1u<<i));
+        const bool continuous=(ch.control&0x28)==0;
+        if(continuous) {
+            const std::uint64_t period=ch.latch==0?0x10000u:ch.latch;
+            ch.counter=static_cast<std::uint32_t>(period-(remaining%period));
+        } else {
+            ch.counter=0;
+            ch.running=false;
+        }
+    }
+    // Raw input ticks are retained for direct controller tests.
     void advance(std::uint64_t ticks) {
+        for(unsigned i=0;i<channels.size();++i)advanceChannel(i,ticks);
+        refreshIrq();
+    }
+    // Elapsed time expressed as units of 1/denominator seconds.
+    // Split before multiplying; retain sub-tick phase across clock domains.
+    void advanceElapsed(std::uint64_t units,std::uint64_t denominator) {
+        if(!denominator || denominator>phaseUnit)
+            throw std::invalid_argument("invalid PTM time denominator");
+        const auto whole=units/denominator;
+        const auto remainder=units%denominator;
+        if(whole>UINT64_MAX/internalHz)
+            throw std::overflow_error("PTM time interval too large");
         for(unsigned i=0;i<channels.size();++i) {
-            auto& ch=channels[i];
-            if(!ch.running || ticks==0)continue;
-            if(ticks<ch.counter) {
-                ch.counter-=static_cast<std::uint32_t>(ticks);
-                continue;
-            }
-            const auto remaining=ticks-ch.counter;
-            status|=static_cast<BYTE>(1u<<i);
-            acknowledgedChannels&=static_cast<BYTE>(~(1u<<i));
-            const bool continuous=(ch.control&0x28)==0;
-            if(continuous) {
-                const std::uint64_t period=ch.latch==0?0x10000u:ch.latch;
-                ch.counter=static_cast<std::uint32_t>(period-(remaining%period));
-            } else {
-                ch.counter=0;
-                ch.running=false;
-            }
+            const auto hz=clockHz(i);
+            const auto scaled=remainder*hz;
+            const auto fraction=(scaled%denominator)*phaseUnit/denominator;
+            const auto phase=phase_[i]+fraction;
+            const auto extra=scaled/denominator+phase/phaseUnit;
+            if(whole*hz>UINT64_MAX-extra)
+                throw std::overflow_error("PTM time interval too large");
+            phase_[i]=phase%phaseUnit;
+            advanceChannel(i,whole*hz+extra);
         }
         refreshIrq();
     }
@@ -84,6 +118,7 @@ public:
     void write(BYTE port,BYTE value) {
         if(port==0x38 || port==0x39) {
             const unsigned index=port==0x39?1:((channels[1].control&1)?0:2);
+            if((channels[index].control^value)&2)phase_[index]=0;
             channels[index].control=value;
             if(index==0 && (value&1)) {
                 reset();
@@ -114,34 +149,42 @@ public:
             refreshIrq();
         }
     }
-    std::uint64_t nextEventNanoseconds(std::uint64_t phase=0) const {
-        std::uint64_t soonest=UINT64_MAX;
-        for(const auto& ch:channels)
-            if(ch.running && ch.counter && ch.counter<soonest)soonest=ch.counter;
-        if(soonest==UINT64_MAX)return soonest;
-        // phase is the elapsed fraction of a tick in billionths.
-        return (soonest*1000000000ULL-phase+9699)/9700;
+    // An explicit phase is accepted for legacy deterministic tests.
+    // Normal callers use the channel's own fractional clock phase.
+    std::uint64_t channelDeadline(unsigned i,std::uint64_t phase) const {
+        const auto hz=clockHz(i);
+        const auto elapsed=phase==UINT64_MAX?phase_[i]:phase;
+        return (std::uint64_t(channels[i].counter)*phaseUnit-elapsed+hz-1)/hz;
     }
-    // Runtime scheduling needs only expiries that can assert a new IRQ.
-    // Register reads/writes still catch up every channel, including status
-    // flags and counter phase. Keep nextEventNanoseconds() unchanged for
-    // deterministic callers. An acknowledged but still latched channel
-    // must be scheduled again: its next expiry clears the acknowledgement.
-    std::uint64_t nextIrqEventNanoseconds(std::uint64_t phase=0) const {
+    std::uint64_t nextEventNanoseconds(std::uint64_t phase=UINT64_MAX) const {
+        std::uint64_t soonest=UINT64_MAX;
+        for(unsigned i=0;i<channels.size();++i) {
+            const auto& ch=channels[i];
+            if(!ch.running || !ch.counter)continue;
+            const auto ns=channelDeadline(i,phase);
+            if(ns<soonest)soonest=ns;
+        }
+        return soonest;
+    }
+    // Schedule only expiries that can assert a new IRQ. A status-read
+    // acknowledgement re-arms a continuous timer's next deadline.
+    std::uint64_t nextIrqEventNanoseconds(std::uint64_t phase=UINT64_MAX) const {
         std::uint64_t soonest=UINT64_MAX;
         for(unsigned i=0;i<channels.size();++i) {
             const auto& ch=channels[i];
             const auto bit=static_cast<BYTE>(1u<<i);
             if(!ch.running || !ch.counter || !(ch.control&0x40))continue;
             if((status&bit) && !(acknowledgedChannels&bit))continue;
-            if(ch.counter<soonest)soonest=ch.counter;
+            const auto ns=channelDeadline(i,phase);
+            if(ns<soonest)soonest=ns;
         }
-        if(soonest==UINT64_MAX)return soonest;
-        return (soonest*1000000000ULL-phase+9699)/9700;
+        return soonest;
     }
     std::array<Channel,3> channels{};
     std::array<BYTE,3> latchHigh{};
     std::array<BYTE,3> counterLowLatch{};
     BYTE status=0;
     BYTE acknowledgedChannels=0;
+private:
+    std::array<std::uint64_t,3> phase_{};
 };

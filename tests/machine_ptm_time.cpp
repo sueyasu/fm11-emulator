@@ -90,5 +90,32 @@ int main()
     if(deadline.nextPtmEventNanoseconds()!=1)return 14;
     deadline.advanceTimeNanoseconds(1);
     if(deadline.nextPtmEventNanoseconds()!=103093)return 15;
+    // FUZIX's exact CR2 reset/start sequence, plus an independent
+    // external-clock timer. Both must advance on the same elapsed time.
+    MainBoard fuzix;
+    fuzix.writePtmRegister(0x39,1);
+    fuzix.writePtmRegister(0x38,1);
+    fuzix.writePtmRegister(0x39,1);
+    fuzix.writePtmRegister(0x38,0);
+    fuzix.writePtmRegister(0x39,0x42);
+    fuzix.writePtmRegister(0x3c,0x9c);
+    fuzix.writePtmRegister(0x3d,0x40);
+    fuzix.writePtmRegister(0x3a,0x01);
+    fuzix.writePtmRegister(0x3b,0x00);
+    if(fuzix.nextPtmEventNanoseconds()!=20618557)return 16;
+    fuzix.advanceTimeNanoseconds(20618556);
+    if(fuzix.ptmIrqLevel())return 17;
+    fuzix.advanceTimeNanoseconds(1);
+    if(!fuzix.ptmIrqLevel() ||
+       fuzix.ptmDevice()->channels[0].counter!=56)return 18;
+    if((fuzix.readPtmRegister(0x39)&0x82)!=0x82)return 19;
+    fuzix.readPtmRegister(0x3c);
+    // 250 ticks: the five-second FUZIX sleep, at reference clock rate.
+    for(unsigned i=0;i<250;++i) {
+        fuzix.advanceTimeNanoseconds(fuzix.ptmDevice()->nextIrqEventNanoseconds());
+        if(!fuzix.ptmIrqLevel())return 20;
+        fuzix.readPtmRegister(0x39);
+        fuzix.readPtmRegister(0x3c);
+    }
     return 0;
 }
