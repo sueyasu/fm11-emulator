@@ -55,7 +55,9 @@ bool dmaUsesFd55Mask()
     b.writeCpu(0xfd42, 1);    // 256 bytes
     b.writeCpu(0xfd43, 0);
     b.writeCpu(0xfd50, 0x04); // CH0 DMA enable
-    b.writeCpu(0xfd02, 0xff);
+    // Isolate DMA IRQs: the FDC also raises its own completion IRQ.
+    // Keep the MiniFDC source masked while testing FD55 independently.
+    b.writeCpu(0xfd02, 0xdf);
     b.writeCpu(0xfd55, 0);    // all DMA IRQs disabled
     b.writeCpu(0xfd18, 0x80); // actual FDD-to-memory DMA completion
     if ((b.readCpu(0xfd55) & 0x80) != 0 || b.irqPending()) return false;
