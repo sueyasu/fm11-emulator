@@ -73,8 +73,7 @@ public:
                 if(bytes.size()==40u*2*16*256)candidate.load2d(bytes,drive);
                 else candidate.loadD88(bytes,drive);
             } else {
-                if(bytes.size()==77u*2*8*1024 ||
-                   bytes.size()==77u*2*26*256)candidate.load2hd(bytes,drive);
+                if(FloppyDevice::isRaw2hdSize(bytes.size()))candidate.load2hd(bytes,drive);
                 else candidate.loadD882hd(bytes,drive);
             }
             newImage=sync_.open(path);
