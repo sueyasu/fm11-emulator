@@ -80,7 +80,7 @@ height = 400
 # Raw 320 KiB images and 2D D88 containers are accepted.
 [floppy]
 # timing = fast  # default: immediate FDC commands
-# timing = timed # optional simulated SEEK/RESTORE/STEP timing
+# timing = timed # mechanical movement, rotation and byte-paced DRQ
 
 [floppy_2d]
 # drive0 = /path/to/system.d88
