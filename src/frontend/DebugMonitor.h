@@ -747,7 +747,7 @@ private:
             throw std::runtime_error("no main memory");
         }
         if(selected_=="sub") {
-            m_.displaySubsystem().writeMemory(static_cast<WORD>(addr),value);return;
+            m_.writeDisplayMemory(static_cast<WORD>(addr),value);return;
         }
         auto* b=board(selected_);
         if(auto* p=dynamic_cast<Main6809Board*>(b)) {
