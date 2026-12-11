@@ -69,5 +69,19 @@ int main()
     if (!fractionalCpuClock()) return 1;
     if (!chunkIndependence()) return 2;
     if (!noSilentClockAssumption()) return 3;
+    Main6809Board internal;
+    internal.setCpuClockHz(1940000);
+    internal.writeCpu(0xfd02,0x10);
+    internal.writeCpu(0xfd39,0x42);
+    internal.writeCpu(0xfd3c,0x9c);
+    internal.writeCpu(0xfd3d,0x40);
+    internal.advanceCpuCycles(39999);
+    if(internal.irqPending())return 4;
+    internal.advanceCpuCycles(1);
+    if(!internal.irqPending())return 5;
+    internal.readCpu(0xfd39);
+    internal.readCpu(0xfd3c);
+    internal.advanceWaitTime(20618557);
+    if(!internal.irqPending())return 6;
     return 0;
 }

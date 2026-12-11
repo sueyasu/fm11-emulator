@@ -226,7 +226,7 @@ public:
         if(!realtimePtmEnabled() || realtimePtmPaused_)
             return Clock::time_point::max();
         advanceRealtimePtmLocked();
-        const auto ns=ptm_->nextIrqEventNanoseconds(ptmPhase_);
+        const auto ns=ptm_->nextIrqEventNanoseconds();
         if(ns==UINT64_MAX)return Clock::time_point::max();
         // Anchor to the time at which counters were actually sampled.
         return realtimePtmLast_+std::chrono::ceil<Clock::duration>(
@@ -242,11 +242,11 @@ public:
         // A read can acknowledge a pending IRQ and thereby create a new
         // deadline. Compare after catch-up, under the same lock as the
         // scheduler; notify only if the next IRQ expiry actually changes.
-        const auto before=ptm_->nextIrqEventNanoseconds(ptmPhase_);
+        const auto before=ptm_->nextIrqEventNanoseconds();
         const BYTE value=ptm_->read(reg);
         updatePtmIrqLocked();
         if(realtimePtmEnabled() && !realtimePtmPaused_ && ptmWakeObserver_ &&
-           ptm_->nextIrqEventNanoseconds(ptmPhase_)!=before)
+           ptm_->nextIrqEventNanoseconds()!=before)
             ptmWakeObserver_();
         return value;
     }
@@ -277,37 +277,26 @@ public:
     std::uint64_t nextPtmEventNanoseconds() {
         std::lock_guard<std::mutex> lock(ptmMutex_);
         advanceRealtimePtmLocked();
-        return ptm_->nextEventNanoseconds(ptmPhase_);
+        return ptm_->nextEventNanoseconds();
     }
     // Legacy timebase remains available for headless tests and standalone
     // emulation. A running real-time timer MUST NOT advance twice.
     void advanceTimeNanoseconds(std::uint64_t nanoseconds) {
         std::lock_guard<std::mutex> lock(ptmMutex_);
         if(realtimePtmEnabled())return;
-        constexpr std::uint64_t second=1000000000ULL, ptmHz=9700;
-        const auto whole=nanoseconds/second;
-        if(whole>std::numeric_limits<std::uint64_t>::max()/ptmHz)
-            throw std::overflow_error("PTM time interval too large");
-        advancePtmFraction(whole*ptmHz,(nanoseconds%second)*ptmHz);
+        ptm_->advanceElapsed(nanoseconds,1000000000ULL);
+        updatePtmIrqLocked();
     }
     void advanceCpuCycles(std::uint64_t cycles,std::uint64_t hz) {
         std::lock_guard<std::mutex> lock(ptmMutex_);
         if(realtimePtmEnabled())return;
-        if(hz==0 || hz>1000000000ULL)
-            throw std::invalid_argument("invalid main CPU clock frequency");
-        constexpr std::uint64_t ptmHz=9700, phaseUnit=1000000000ULL;
-        const auto whole=cycles/hz;
-        if(whole>std::numeric_limits<std::uint64_t>::max()/ptmHz)
-            throw std::overflow_error("PTM CPU interval too large");
-        const auto scaled=(cycles%hz)*ptmHz;
-        const auto integer=scaled/hz;
-        // (scaled % hz)*phaseUnit is below 1e18, within uint64_t.
-        const auto fraction=((scaled%hz)*phaseUnit)/hz;
-        if(whole*ptmHz>std::numeric_limits<std::uint64_t>::max()-integer)
-            throw std::overflow_error("PTM CPU interval too large");
-        advancePtmFraction(whole*ptmHz+integer,fraction);
+        ptm_->advanceElapsed(cycles,hz);
+        updatePtmIrqLocked();
     }
-    void resetTimebase() {std::lock_guard<std::mutex> lock(ptmMutex_);ptmPhase_=0;}
+    void resetTimebase() {
+        std::lock_guard<std::mutex> lock(ptmMutex_);
+        ptm_->resetTimebase();
+    }
 
     // Main-board sources presented to the 8088 card's 8259 inputs.
     // CPU-card interrupt line assignments; a group may combine device signals.
@@ -530,24 +519,9 @@ private:
             now-realtimePtmLast_).count();
         if(ns<=0)return;
         realtimePtmLast_=now;
-        constexpr std::uint64_t second=1000000000ULL,ptmHz=9700;
-        const auto elapsed=static_cast<std::uint64_t>(ns);
-        advancePtmFraction((elapsed/second)*ptmHz,(elapsed%second)*ptmHz);
-    }
-    void advancePtmFraction(std::uint64_t ticks,std::uint64_t fraction) {
-        constexpr std::uint64_t phaseUnit=1000000000ULL;
-        // fraction may exceed one tick for nanosecond intervals.
-        const auto extra=fraction/phaseUnit;
-        const auto phase=ptmPhase_+(fraction%phaseUnit);
-        const auto carry=phase/phaseUnit;
-        if(ticks>std::numeric_limits<std::uint64_t>::max()-extra ||
-           ticks+extra>std::numeric_limits<std::uint64_t>::max()-carry)
-            throw std::overflow_error("PTM time interval too large");
-        ptmPhase_=phase%phaseUnit;
-        ptm_->advance(ticks+extra+carry);
+        ptm_->advanceElapsed(static_cast<std::uint64_t>(ns),1000000000ULL);
         updatePtmIrqLocked();
     }
-    std::uint64_t ptmPhase_=0;
     const std::shared_ptr<FloppyDevice> floppy_=std::make_shared<FloppyDevice>();
     const std::shared_ptr<MdcHddDevice> hdd_=std::make_shared<MdcHddDevice>();
     const std::shared_ptr<Usart8251> usart_=std::make_shared<Usart8251>();

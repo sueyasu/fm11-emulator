@@ -170,5 +170,22 @@ int main() {
     sys.readPtmRegister(0x3c);
     if(!waitIrq())return 28;
     machine.stopRealtimePtm();
+    // The real-time worker must schedule the FUZIX internal-clock timer
+    // without guest I/O or CPU-cycle catch-up.
+    machine.reset();
+    machine.startRealtimePtm();
+    sys.writePtmRegister(0x39,1);
+    sys.writePtmRegister(0x38,1);
+    sys.writePtmRegister(0x39,1);
+    sys.writePtmRegister(0x38,0);
+    sys.writePtmRegister(0x39,0x42);
+    sys.writePtmRegister(0x3c,0x9c);
+    sys.writePtmRegister(0x3d,0x40);
+    for(unsigned i=0;i<5;++i) {
+        if(!waitIrq())return 29;
+        if((sys.readPtmRegister(0x39)&0x82)!=0x82)return 30;
+        sys.readPtmRegister(0x3c);
+    }
+    machine.stopRealtimePtm();
     return 0;
 }
