@@ -15,7 +15,7 @@
 Ubuntu 24.04 LTS（amd64）用の deb パッケージを [Releases](https://github.com/sueyasu/fm11-emulator/releases) から入手してください。必要な共有ライブラリは APT がインストールします。
 
 ```sh
-sudo apt install ./fm11-emulator_0.1_amd64.deb
+sudo apt install ./fm11-emulator_0.3_amd64.deb
 fm11-sdl
 ```
 
@@ -31,9 +31,9 @@ fm11-sdl
 
 | 種類 | 対応形式 |
 |---|---|
-| 2D | D88、RAW |
+| 2D | D88、RAW（固定256バイト形式 327,680バイト） |
 | 2HD | D88、RAW（先頭面128バイトセクタの詰め込み形式 1,021,696バイト、固定256バイト形式 1,025,024バイト、8×1024バイトセクタ形式 1,261,568バイト） |
-| HDD | 対応する MDC ドライブ構成の RAW イメージ（256バイトレコード） |
+| HDD | 対応する MDC ドライブ構成の RAW イメージ（固定256バイト形式） |
 
 イメージ形式は拡張子だけでなく内容から判定します。FDDとHDDの動作モードは、高速動作をする「fast」と、実機に近いタイミングを再現する「timed」のいずれかを選べます。デフォルトはfastモードです。
 
@@ -43,20 +43,20 @@ timedモードではCPU速度とディスクの動作時間が独立している
 
 FileメニューのHDDサブメニューから、現在選択中のパスの確認、イメージの変更、リセット時の取り外しができます。HDDはFDDと異なり、OSのキャッシュやコントローラ状態を保護するため動作中には交換せず、次回のResetで反映します。Fileメニューからの操作はApply不要です。設定画面からの変更・取り外しはApplyしてからResetしてください。
 
-## 動作確認済みの OS・ソフトウエアと CPU 構成
+## 動作確認済みのOS
 
-以下は開発中に起動・基本動作を確認した組み合わせです。すべてのバージョンやアプリケーションの動作を保証するものではありません。
+開発中に起動・基本動作を確認したOS等です。バージョン0.3から動作するOSが増えていますので、それより古いバージョンをお使いの方は更新してください。
 
-| OS・ソフトウエア | CPU構成 |
-|---|---|
-| 富士通製 OS-9 Level 2 | メインCPU 6809 |
-| [NitrOS-9 Level 1 / Level 2](https://github.com/sueyasu/fm11-nitros9) | メインCPU 6809/6309 |
-| [CP/M-80](https://github.com/sueyasu/fm11-cpm80) | メインCPU 6809/6309 + Z80, メインCPU 8088/V20 + Z80, メインCPU V20 |
-| CP/M-86（日本語版を含む）・[移植版 CP/M-86](https://github.com/sueyasu/fm11-cpm86) | メインCPU 8088/V20 |
-| [CP/M 3](https://github.com/sueyasu/fm11-cpm3) | メインCPU 6809 + Z80, メインCPU 8088 + Z80 |
-| [MS-DOS 2.11](https://github.com/sueyasu/fm11-msdos2) | メインCPU 8088/V20 |
-| F-BASIC | メインCPU 6809/6309 |
-| F-BASIC86 | メインCPU 8088/V20 |
+- OS-9 Level 2 V1.2 L1.1
+- 日本語CP/M-86 V1.1 L3.0
+- F-BASIC V5.0 L1
+- F-BASIC86 V1.1 L1
+- [FUZIX](https://github.com/kaya-z/fuzix-fm11)
+- [NitrOS-9 Level 1 / Level 2](https://github.com/sueyasu/fm11-nitros9)
+- [CP/M Plus（CP/M 3）](https://github.com/sueyasu/fm11-cpm3)
+- [CP/M-80](https://github.com/sueyasu/fm11-cpm80)
+- [CP/M-86](https://github.com/sueyasu/fm11-cpm86)
+- [MS-DOS 2.11](https://github.com/sueyasu/fm11-msdos2)
 
 ## 互換 ROM
 
@@ -75,7 +75,7 @@ FileメニューのHDDサブメニューから、現在選択中のパスの確�
 
 ## 利用上の注意
 
-- ディスクへの書き込みやフォーマットはホスト側のイメージファイルにも反映されます。重要なイメージは事前にバックアップし、同じ書き込み可能なイメージを複数のドライブやエミュレーターで同時に開かないでください。
+- ディスクへの書き込みやフォーマットはホスト側のイメージファイルにも反映されます。重要なイメージは事前にバックアップし、同じ書き込み可能なイメージを複数のドライブやエミュレータで同時に開かないでください。
 - 起動対象の FDD / HDD は、ディスクの装着とは別に DIP スイッチ設定で有効にする必要があります。互換ブート ROM の起動メディアの探索順は HDD、2HD、2D です。磁気バブルメモリーと ROM からのブートには対応していません。
 - 実機のすべての機能・タイミングを完全に再現しているわけではありません。ソフトウエアによっては動作しない場合があります。
 - サブシステム ROM には、後期型（FM-11 AD2/BS/AD2+）の ROMデータと同じサイズ（20KiB）のデータを指定してください。前期型（FM-11 ST/AD/EX）の ROMデータサイズは 16KiB です。それを吸い出して使う場合は、先頭に4KiB（4096バイト）のダミーデータを付加してください。
