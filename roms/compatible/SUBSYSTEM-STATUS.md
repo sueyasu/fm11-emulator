@@ -90,11 +90,10 @@ on ROM type. Tests inject missing/error responses and verify recovery,
 including both native CPU builds. The user confirmed build, CTest
 and OS startup at maximum speed without spurious P.
 
-Explicit FM11I1 idle metadata is unchanged. Both CPU speeds default
-to unlimited; original-ROM heuristic idle remains opt-in. See
-[DISPLAY.md](DISPLAY.md) and [scheduler results](../../docs/realtime-scheduler.md).
-No change to the 56-command inventory or existing partial-ABI limits
-is claimed by this integration checkpoint.
+Both CPU speeds default to unlimited. Ordinary command idle uses
+AFE0 READY waiting for all ROMs. FM11I1 metadata is used only for
+compatible firmware ACK polling; original ROMs have no speculative
+idle suspension. See [DISPLAY.md](DISPLAY.md) for current behavior.
 
 ## Current verification and remaining compatibility work
 

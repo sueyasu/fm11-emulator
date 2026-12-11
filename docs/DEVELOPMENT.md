@@ -22,8 +22,9 @@ and an independent MC6809/HD6309 display subsystem.
 - Independent real-time CPU pacing, 50 Hz display NMI, PTM, and
   event-driven idle optimizations.
 
-User integration checks have covered FM-11 NitrOS-9 Level 1/2,
-CP/M-80, CP/M-86 (including Japanese CP/M-86), and F-BASIC/F-BASIC86.
+User integration checks have covered Fujitsu OS-9 Level 2, FM-11
+NitrOS-9 Level 1/2, CP/M-80, CP/M 3, CP/M-86 (including Japanese
+CP/M-86), MS-DOS 2.11 and F-BASIC/F-BASIC86.
 This is not a claim of complete hardware or stock firmware equivalence.
 See the [subsystem inventory](../roms/compatible/SUBSYSTEM-STATUS.md)
 for remaining command limitations.
@@ -121,7 +122,10 @@ Individual targets: `fm11-compatible-boot6809`,
 The compatible boot ROMs search enabled devices in HDD, 2HD, 2D order.
 They are not complete replacements for all original firmware services.
 The 6809 ROM provides the legacy floppy entry points needed by supported
-software. See [8088 boot firmware](../roms/compatible/BOOT8088.md)
+software. Successful floppy IPL handoff and read services leave HD6844
+channels 0/1 enabled with zero counts, FD54=03h, FD55=00h and FD56=08h.
+The 8088 firmware uses a 64 KiB 8237 count for floppy reads and masks
+the selected channel on return. See [8088 boot firmware](../roms/compatible/BOOT8088.md)
 and [display firmware](../roms/compatible/DISPLAY.md).
 
 Generate compatible ANK and Kanji font images separately using
@@ -271,11 +275,14 @@ image = /path/to/hdd.raw
 ```
 
 2D supports raw 320 KiB and D88. Native 2HD supports
-77 x 2 x 26 x 256 raw and mixed 128/256-byte-sector D88 images;
+77 x 2 x 26 x 256 raw, packed mixed 128/256-byte-sector raw and D88 images;
 the legacy 77 x 2 x 8 x 1024 raw format is also supported.
 MDC HDD uses raw 256-byte records and supported drive geometries.
 The default disk timing is fast; timed mode models controller
-deadlines and mechanical delays. The image format is detected
+deadlines and mechanical delays. Fast mode also provides FDC completion
+notifications. In the real-time runtime, timed disks use host elapsed
+time independently of CPU pacing; deterministic execution uses guest
+cycles or explicit virtual time. The image format is detected
 from the file, not merely its extension.
 
 A temporary floppy override selects one drive per invocation:
@@ -355,14 +362,14 @@ disk mode, serial setup and speed settings identical between runs.
 
 Older development-stage notes in these documents are historical; the
 current sections and source/configuration take precedence.
-The previous lengthy README is preserved in Git history (blob
-`6cec183331219854e77fca4ded8aba841277875e`).
 
 ## Related projects
 
 - [FM-11 NitrOS-9](https://github.com/sueyasu/fm11-nitros9)
 - [FM-11 CP/M-80](https://github.com/sueyasu/fm11-cpm80)
 - [FM-11 CP/M-86](https://github.com/sueyasu/fm11-cpm86)
+- [FM-11 CP/M 3](https://github.com/sueyasu/fm11-cpm3)
+- [FM-11 MS-DOS 2.11](https://github.com/sueyasu/fm11-msdos2)
 
 ## License
 

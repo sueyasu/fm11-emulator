@@ -37,7 +37,7 @@ fm11-sdl
 
 イメージ形式は拡張子だけでなく内容から判定します。FDDとHDDの動作モードは、高速動作をする「fast」と、実機に近いタイミングを再現する「timed」のいずれかを選べます。デフォルトはfastモードです。
 
-なお、timedモードを選択した場合、CPUが高速すぎると処理がタイムアウトして正常にアクセスできなくなります。設定ファイルの [main_cpu] セクションで speed = 1 を設定して、CPUを実機相当の速度にしてください。
+timedモードではCPU速度とディスクの動作時間が独立しているため、ソフトウエアのタイムアウト処理によってはCPU速度を下げる必要があります。
 
 ### GUIでのHDDイメージ変更
 
@@ -49,15 +49,18 @@ FileメニューのHDDサブメニューから、現在選択中のパスの確�
 
 | OS・ソフトウエア | CPU構成 |
 |---|---|
+| 富士通製 OS-9 Level 2 | メインCPU 6809 |
 | [NitrOS-9 Level 1 / Level 2](https://github.com/sueyasu/fm11-nitros9) | メインCPU 6809/6309 |
 | [CP/M-80](https://github.com/sueyasu/fm11-cpm80) | メインCPU 6809/6309 + Z80, メインCPU 8088/V20 + Z80, メインCPU V20 |
 | CP/M-86（日本語版を含む）・[移植版 CP/M-86](https://github.com/sueyasu/fm11-cpm86) | メインCPU 8088/V20 |
+| [CP/M 3](https://github.com/sueyasu/fm11-cpm3) | メインCPU 6809 + Z80, メインCPU 8088 + Z80 |
+| [MS-DOS 2.11](https://github.com/sueyasu/fm11-msdos2) | メインCPU 8088/V20 |
 | F-BASIC | メインCPU 6809/6309 |
 | F-BASIC86 | メインCPU 8088/V20 |
 
 ## 互換 ROM
 
-実機から ROM を吸い出さなくても利用できるように、独自の互換 ROM を開発しています。
+実機から ROM を吸い出さなくても利用できるように、独自の互換 ROM を用意しています。
 
 | ROM | 内容 |
 |---|---|

@@ -4,7 +4,7 @@ Independent MC6809 firmware, 20 KiB at B000–FFFF. Build with lwasm
 through the normal CMake build. Select build/roms/compatible/display6809.bin
 with the emulator's --rom option. No proprietary ROM or HLE is required.
 
-## Current implementation (RAM-6 and RT-6D-9)
+## Current implementation
 
 Common MC6809/native HD6309 source supports 40/80 columns, 20/25 rows,
 ANK and JIS console output, keyboard/PF, timers, console regions and
@@ -88,12 +88,14 @@ spurious P after the correction.
 
 ## Real-time idle hint
 
-The common firmware exports FM11I1 and an idle BRA address at
-EFE0h..EFE7h. The default real-time worker can suspend at this explicit
-boundary after repeated foreground scans and wake on shared RAM,
-FD05, FD04 ACK, keyboard or NMI activity. No hint is required for
-deterministic execution. See [real-time scheduler](../../docs/realtime-scheduler.md)
-for current CPU pacing, idle modes and measurements.
+Ordinary command idle uses the emulated AFE0 READY wait boundary for
+both original and compatible ROMs. HALT and interrupt events release
+that wait according to the hardware model. The compatible firmware
+exports FM11I1 metadata at EFE0h..EFE7h for outstanding FD04 ACK
+polling only. `idle = auto` enables the optional ACK optimization;
+`idle = off` disables it without disabling READY waiting. Original
+ROMs do not use speculative idle suspension. See the
+[developer guide](../../docs/DEVELOPMENT.md#cpu-speed-and-idle-settings).
 
 ## Historical implementation notes
 
