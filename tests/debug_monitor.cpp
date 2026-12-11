@@ -259,6 +259,26 @@ int main() {
     if(multi.execute("cpu main6809",paused).find("Selected")==std::string::npos)return 152;
     if(multi.execute("wi r FC00",paused).find("out of range")==std::string::npos)return 153;
 
+    // Memory patches use the live MMR mapping and leave execution paused.
+    m6809->writeCpu(0xfd8e,0x32);
+    m6809->writeCpu(0xfd93,0x81);
+    if(multi.execute("cont",paused).find("running")==std::string::npos)return 156;
+    if(multi.execute("setm EE5E 12 12",paused)!="EE5E: 12 12\n" || !paused)return 157;
+    if(m6809->peekPhysical(0x32e5e)!=0x12 || m6809->peekPhysical(0x32e5f)!=0x12)return 158;
+    if(multi.execute("setm EE5E 26 100",paused).find("out of range")==std::string::npos ||
+       m6809->peekCpu(0xee5e)!=0x12)return 159;
+    if(multi.execute("setm FFFF 01 02",paused).find("Invalid range")==std::string::npos)return 160;
+    if(multi.execute("setmp 32E5E 26 F4",paused)!="32E5E: 26 F4\n" ||
+       multi.execute("x EE5E 2",paused)!="EE5E: 26 F4\n")return 161;
+    if(multi.execute("setm FD93 00",paused).find("I/O") == std::string::npos)return 162;
+    m6809->writeCpu(0xfd93,0);
+    if(multi.execute("cpu sub",paused).find("Selected")==std::string::npos)return 163;
+    if(multi.execute("setm 2000 55",paused)!="2000: 55\n")return 164;
+    if(multi.execute("setm C000 99",paused).find("Warning:")==std::string::npos)return 165;
+    if(multi.execute("cpu main8088",paused).find("Selected")==std::string::npos)return 166;
+    if(multi.execute("setm 1000:0010 AB",paused)!="10010: AB\n")return 167;
+    if(multi.execute("cpu z80",paused).find("Selected")==std::string::npos)return 168;
+    if(multi.execute("setm 1234 56",paused)!="1234: 56\n")return 169;
     if(machine.activeCpuType()!=CpuType::MC6809)return 19;
     machine.setDisplayCpu6309Enabled(true);
     if(multi.execute("cpu sub",paused).find("Selected")==std::string::npos)return 20;
