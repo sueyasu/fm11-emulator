@@ -62,6 +62,16 @@ Bytes makeHdd() {
     for(unsigned i=2;i<512;++i)bytes[i]=BYTE(i^0xa5);
     return bytes;
 }
+// Verify the peripheral state handed back to legacy OS code.
+bool floppyDmaHandoff(Main6809Board& card) {
+    return (card.readCpu(0xfd50)&0x3f)==4 &&
+           (card.readCpu(0xfd51)&0x3f)==4 &&
+           card.readCpu(0xfd42)==0 && card.readCpu(0xfd43)==0 &&
+           card.readCpu(0xfd46)==0 && card.readCpu(0xfd47)==0 &&
+           card.readCpu(0xfd54)==3 &&
+           (card.readCpu(0xfd55)&0x7f)==0 &&
+           card.readCpu(0xfd56)==8;
+}
 // Exercise the fixed stock-ROM ABI through guest instructions, not HLE.
 bool legacyFloppy(const Main6809Board::BootRomImage& rom,bool hd,bool timed) {
     Machine machine;
@@ -115,6 +125,10 @@ bool legacyFloppy(const Main6809Board::BootRomImage& rom,bool hd,bool timed) {
         if(card->cpu().pc()==0x0420) {
             for(unsigned j=0;j<256;++j)
                 if(card->readCpu(0x0800+j)!=BYTE(j^0xa7))return false;
+            if(!floppyDmaHandoff(*card)) {
+                std::cerr<<"Incorrect DMA state after ROM read\n";
+                return false;
+            }
             return true;
         }
     }
@@ -208,6 +222,10 @@ bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
                 // Match the stock 6809 ROM display control exactly.
                 if(!handoff || chars!=expectedChars.size() || machine.systemBoard().displayControl()!=0xf3) {
                     std::cerr<<"Boot IPL reached without stock FDA0=F3h display setup\n";
+                    return false;
+                }
+                if(media<2 && !floppyDmaHandoff(*card)) {
+                    std::cerr<<"Incorrect DMA state at floppy IPL handoff\n";
                     return false;
                 }
                 return true;
