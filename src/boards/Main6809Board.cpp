@@ -856,6 +856,12 @@ BYTE Main6809Board::readIoUnobserved(WORD address)
                     }
                 } else fastMultiPio_[0]=false;
             }
+            if(floppyOffset_==256) {
+                fastMultiPio_[0]=false;
+                floppy_->writeRegister(0x1c,floppy_->registerValue(0x1c)|0x40);
+                floppy_->writeRegister(0x1f,floppy_->registerValue(0x1c));
+                setMainIrqSource(0x08,true);
+            }
         }
         return value;
     }
@@ -1236,7 +1242,11 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
             status=0x80;
         }
         ioRegisters_[0x30]=status;
-        ioRegisters_[0x37]=0x40;
+        // Synchronous commands complete immediately, but PIO still has
+        // bytes to transfer. Do not announce completion before the last DRQ.
+        const bool pioPending=(status&0x03)==0x03;
+        ioRegisters_[0x37]=pioPending?0:0x40;
+        setExtendedIrqSource(0x40,!pioPending);
         break;
     }
     case 0x33:
@@ -1328,6 +1338,7 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
         // command; when it finishes, FD1C and FD1F both carry IRQ bit 6.
         floppy_->writeRegister(0x1c,floppy_->registerValue(0x1c)&1);
         floppy_->writeRegister(0x1f,floppy_->registerValue(0x1c));
+        setMainIrqSource(0x08,false);
         floppyTypeIStatus_=(value&0x80)==0;
         switch(FloppyDevice::decodeCommand(value)) {
         case FloppyDevice::Command::ReadAddress: {
@@ -1450,11 +1461,13 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
             floppy_->writeRegister(0x1f,floppy_->registerValue(0x1c));
             break;
         }
-        // Raise command completion,
-        // including Type-II DMA reads and errors. FD1F polls wait for
-        // this bit and cannot advance if it is left at zero.
-        floppy_->writeRegister(0x1c,static_cast<BYTE>(floppy_->registerValue(0x1c)|0x40));
-        floppy_->writeRegister(0x1f,floppy_->registerValue(0x1c));
+        // Type-I status bit 1 is INDEX, not DRQ. Type-II/III PIO
+        // commands must defer INTRQ until the final data byte.
+        if(floppyTypeIStatus_ || !(floppyStatus_&0x02)) {
+            floppy_->writeRegister(0x1c,static_cast<BYTE>(floppy_->registerValue(0x1c)|0x40));
+            floppy_->writeRegister(0x1f,floppy_->registerValue(0x1c));
+            setMainIrqSource(0x08,true);
+        }
         break;
     case 0x1b:
         // The WD179x data register is also the SEEK target and must retain
@@ -1485,6 +1498,12 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
                             floppyStatus_=0x02;
                         }
                     } else fastMultiPio_[0]=false;
+                }
+                if(floppyOffset_==256) {
+                    fastMultiPio_[0]=false;
+                    floppy_->writeRegister(0x1c,floppy_->registerValue(0x1c)|0x40);
+                    floppy_->writeRegister(0x1f,floppy_->registerValue(0x1c));
+                    setMainIrqSource(0x08,true);
                 }
             }
         }
