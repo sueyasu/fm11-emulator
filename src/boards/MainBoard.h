@@ -432,10 +432,10 @@ public:
             auto lock=lockDisplay();
             subCpuControl_=value;
             if(cpuSelectionObserver_)cpuSelectionObserver_((value&0x01)!=0);
-            // Reference main-side FD05 bit 6 (CANCEL) requests the
-            // display sub-CPU IRQ. The request remains pending until
-            // the sub CPU acknowledges it by reading AFE5.
-            if(value&0x40)display_.requestSubIrq();
+            // CANCEL is the level written to FD05 bit 6. Either a
+            // subsequent write with bit 6 clear or a sub-side AFE5
+            // read releases the request.
+            display_.setSubIrq((value&0x40)!=0);
             if(value&0x80)display_.requestHalt();
             else display_.releaseHalt();
             if(fd05WriteObserver_)fd05WriteObserver_(value);
