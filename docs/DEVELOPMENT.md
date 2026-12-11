@@ -218,8 +218,17 @@ These are pacing targets, not guaranteed measured guest clock rates.
 | idle | Compatible display ROM | Original/unknown display ROM |
 |---|---|---|
 | off | No emulator-specific idle suspension | No emulator-specific idle suspension |
-| auto (default) | Explicit firmware idle hint | No speculative suspension |
-| heuristic | Explicit firmware idle hint | Experimental repeated-state suspension |
+| auto (default) | Explicit firmware ACK-polling hint | No speculative suspension |
+| heuristic | Explicit firmware ACK-polling hint | Experimental repeated-state suspension |
+
+AFE0 READY waiting is part of the common emulation path and remains active
+in all three modes, including `off`. The compatible firmware's idle hint
+now applies only to outstanding asynchronous FD04 ACK polling, because ACK
+is not a sub-CPU interrupt. To isolate READY waiting from optional host-side
+idle optimizations, run `./build/fm11-sdl --display-idle off` with the usual
+ROM and disk configuration. Compare command-idle and asynchronous console
+behavior separately; do not infer ACK-wait load from command-idle load.
+
 
 Architectural HALT/SYNC/CWAI remain functional in every mode.
 Heuristic mode is opt-in, does not require ROM addresses, and uses
