@@ -99,15 +99,14 @@ DisplayIdleDetector::Mode parseDisplayIdle(const std::string& value) {
     using Mode=DisplayIdleDetector::Mode;
     if(value=="off")return Mode::Off;
     if(value=="auto")return Mode::Auto;
-    if(value=="heuristic")return Mode::Heuristic;
-    throw std::invalid_argument("display_cpu.idle must be off, auto or heuristic");
+    if(value=="heuristic")return Mode::Auto; // legacy configuration
+    throw std::invalid_argument("display_cpu.idle must be off or auto");
 }
 const char* displayIdleName(DisplayIdleDetector::Mode mode) {
     using Mode=DisplayIdleDetector::Mode;
     switch(mode) {
         case Mode::Off:return "off";
         case Mode::Auto:return "auto";
-        case Mode::Heuristic:return "heuristic";
     }
     throw std::invalid_argument("invalid display idle mode");
 }

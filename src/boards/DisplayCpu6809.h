@@ -14,19 +14,10 @@ public:
     BYTE read(WORD address) override {
         const BYTE value=display_.readMemory(address);
         if(address==0xafe0 && (value&1))readyWait_=true;
-        if(idleTraceEnabled_) {
-            // READY reads arm the wait latch; other device reads
-            // are also conservatively excluded from heuristic idle scans.
-            if(address>=0xa000 && address<0xb000)
-                idleTraceUnsafe_=true;
-            idleTraceReads_^=(std::uint64_t(address)<<8)|value;
-            idleTraceReads_*=1099511628211ULL;
-        }
         if(memoryAccessObserver_)memoryAccessObserver_(address,false,value);
         return value;
     }
     void write(WORD address,BYTE value) override {
-        if(idleTraceEnabled_)idleTraceUnsafe_=true;
         display_.writeMemory(address,value);
         if(address==0xafe0 && (value&1))readyWait_=true;
         if(memoryAccessObserver_)memoryAccessObserver_(address,true,value);
@@ -118,15 +109,9 @@ public:
         display_.endCpuInstruction();
         return result.cycles!=0;
     }
-    void enableIdleTrace(bool enabled) {idleTraceEnabled_=enabled;}
-    void beginIdleTrace() {idleTraceUnsafe_=false;idleTraceReads_=14695981039346656037ULL;}
-    bool idleTraceUnsafe() const {return idleTraceUnsafe_;}
-    std::uint64_t idleTraceReads() const {return idleTraceReads_;}
     std::uint16_t pc() const {return programCounter();}
 private:
     bool readyWait_=false;
-    bool idleTraceEnabled_=false,idleTraceUnsafe_=false;
-    std::uint64_t idleTraceReads_=0;
     std::uint64_t nmiPhaseNs_=0;
     std::uint64_t interruptActivity_=0;
     std::atomic<bool> nmiPending_{false};

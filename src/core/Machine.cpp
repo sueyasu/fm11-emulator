@@ -38,24 +38,17 @@ void Machine::startDisplayCpu(bool paused)
     const auto multiplier=displayCpuEffectiveSpeed();
     const auto romIdlePc=mainBoard_->displaySubsystem().compatibleIdlePc();
     const auto idlePc=displayIdleMode_==DisplayIdleDetector::Mode::Off?0:romIdlePc;
-    const bool heuristic=displayIdleMode_==DisplayIdleDetector::Mode::Heuristic &&
-                         !romIdlePc && !displayBreakProbe_;
-    const bool diagnose=(displayIdleDiagnostics_ || heuristic) && !romIdlePc;
-    displayIdleDetector_=DisplayIdleDetector{};
-    mainBoard_->displayCpu().enableIdleTrace(diagnose);
     auto worker=std::make_unique<WorkerGroup>();
     if(paused)worker->pause();
     using Clock=std::chrono::steady_clock;
     displayThreadActive_.store(true,std::memory_order_release);
     mainBoard_->setDisplayWakeObserver([wake=worker.get()] {wake->notify();});
     try {
-        worker->start("fm11-subcpu",[this,wake=worker.get(),workerClockHz,idlePc,diagnose,heuristic,
+        worker->start("fm11-subcpu",[this,wake=worker.get(),workerClockHz,idlePc,
                        last=Clock::now(),pacer=RealtimeCpuPacer(multiplier),
                        generation=displayResumeGeneration_.load(),
                        idleSeen=false,idleGeneration=std::uint64_t{0},
-                       idleInterruptActivity=std::uint64_t{0},
-                       traceShared=std::uint64_t{0},traceWake=std::uint64_t{0},
-                       traceVideo=std::uint64_t{0},traceInterrupt=std::uint64_t{0}]() mutable {
+                       idleInterruptActivity=std::uint64_t{0}]() mutable {
             // Snapshot event generation before checking the guest state to
             // prevent a write arriving just before the wait being lost.
             const auto observed=wake->wakeGeneration();
@@ -65,7 +58,6 @@ void Machine::startDisplayCpu(bool paused)
             if(generation!=currentGeneration) {
                 generation=currentGeneration;
                 idleSeen=false;
-                if(diagnose) {auto guard=mainBoard_->lockDisplay();displayIdleDetector_.invalidate();}
                 pacer.reset();
                 last=now;
             }
@@ -77,8 +69,6 @@ void Machine::startDisplayCpu(bool paused)
             // acquisition per emulated sub-CPU instruction.
             bool halted=false;
             bool debuggerHalt=false;
-            bool heuristicPark=false;
-            std::chrono::microseconds heuristicDelay{100};
             for(unsigned i=0;i<8192 && pacer.ready() && !halted;) {
                 auto guard=mainBoard_->lockDisplay();
                 for(unsigned slice=0;slice<16 && i<8192 && pacer.ready();++slice,++i) {
@@ -117,64 +107,17 @@ void Machine::startDisplayCpu(bool paused)
                         idleInterruptActivity=interrupts;
                     }
                     auto& cpu=mainBoard_->displayCpu();
-                    if(diagnose)cpu.beginIdleTrace();
                     if(!cpu.executeOne()) {
-                        if(diagnose)displayIdleDetector_.invalidate();
                         idleSeen=false;
                         pacer.reset();
                         halted=true;
                         break;
                     }
-                    if(diagnose) {
-                        const auto& d=mainBoard_->displaySubsystem();
-                        const auto shared=d.sharedWriteRevision();
-                        const auto video=d.videoRevision();
-                        const auto interrupts=cpu.interruptActivity();
-                        const auto event=wake->wakeGeneration();
-                        const bool changed=shared!=traceShared || video!=traceVideo ||
-                            interrupts!=traceInterrupt || event!=traceWake;
-                        traceShared=shared;traceVideo=video;
-                        traceInterrupt=interrupts;traceWake=event;
-                        const auto& r=cpu.registers();
-                        DisplayIdleDetector::State state;
-                        state.registers={{r.pc,r.d(),r.w(),r.x,r.y,
-                            r.u,r.s,r.v,r.cc,r.dp,r.md,static_cast<WORD>(cpu.waitState()),0}};
-                        state.reads=cpu.idleTraceReads();
-                        const bool eligible=cpu.atBoundary() && r.pc>=0xb000 && !d.haltRequested() &&
-                            !d.busyStatus() && !d.fd05Status() && !d.nmiMask() &&
-                            !cpu.nmiPending() && !d.subIrqPending() && !d.subFirqPending() &&
-                            cpu.waitState()==Cpu6x09::WaitState::Running;
-                        displayIdleDetector_.observe(state,eligible,cpu.idleTraceUnsafe(),changed);
-                    }
                     const auto cycles=cpu.lastCycles();
                     pacer.consume(cycles?cycles:1,workerClockHz);
-                    if(heuristic && displayIdleDetector_.canPark()) {
-                        // Use the generation sampled by the detector, not a
-                        // newer generation that could swallow a mailbox/NMI wake.
-                        waitObserved=traceWake;
-                        heuristicDelay=displayIdleDetector_.parkDelay();
-                        heuristicPark=true;
-                        halted=true;
-                        pacer.reset();
-                        break;
-                    }
                 }
             }
-            if(heuristicPark) {
-                // The display bus is unlocked before sleeping. No virtual
-                // cycles are invented and no pacing credit accrues in sleep.
-                const auto begin=Clock::now();
-                wake->waitFor(heuristicDelay,waitObserved);
-                const auto end=Clock::now();
-                const bool event=wake->wakeGeneration()!=waitObserved;
-                {
-                    auto guard=mainBoard_->lockDisplay();
-                    displayIdleDetector_.finishPark(
-                        std::chrono::duration_cast<std::chrono::nanoseconds>(end-begin),
-                        event,end-begin>=heuristicDelay);
-                }
-                last=Clock::now();
-            } else if(halted) {
+            if(halted) {
                 // FD05, mailbox writes, FD04 ACK and periodic NMI
                 // publish state before notifying. Keep a slow fallback
                 // for direct external device stimuli;

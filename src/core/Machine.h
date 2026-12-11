@@ -55,14 +55,6 @@ public:
         if(displayCpuThreadEnabled())throw std::logic_error("display worker is running");
         displayIdleMode_=mode;
     }
-    void setDisplayIdleDiagnostics(bool enabled) {
-        if(displayCpuThreadEnabled())throw std::logic_error("display worker is running");
-        displayIdleDiagnostics_=enabled;
-    }
-    DisplayIdleDetector::Sample takeDisplayIdleSample() {
-        auto lock=lockDisplay();
-        return displayIdleDetector_.take();
-    }
     void startDisplayCpu(bool paused=false);
     void stopDisplayCpu() noexcept;
     void pauseDisplayCpu();
@@ -295,9 +287,7 @@ private:
     std::chrono::steady_clock::time_point nmiLast_{};
     std::unique_ptr<WorkerGroup> displayWorker_;
     std::function<bool(std::uint32_t)> displayBreakProbe_;
-    bool displayIdleDiagnostics_=false;
     DisplayIdleDetector::Mode displayIdleMode_=DisplayIdleDetector::Mode::Auto;
-    DisplayIdleDetector displayIdleDetector_;
     std::atomic<bool> displayThreadActive_{false};
     std::atomic<std::uint64_t> displayResumeGeneration_{0};
     bool displayPaused_=false;

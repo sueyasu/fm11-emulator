@@ -249,40 +249,38 @@ int main() {
         if(eventBoard.displaySubsystem().readMemory(0x8002)!=0)return 36;
         eventBoard.setDisplayWakeObserver({});
     }
-    // Unknown ROM with a read-only mailbox polling loop. No ROM-specific
-    // idle address: the heuristic must discover it and wake on a write.
-    DisplaySubsystem::RomImage pollRom{};
-    // C000: LDS #$9F60; LDA #1; STA $AFE0
-    // C009: LDA $9F82; BEQ $C009; STA $8000; BRA $C009
-    const BYTE poll[]={0x10,0xce,0x9f,0x60,0x86,1,0xb7,0xaf,0xe0,
-                       0xb6,0x9f,0x82,0x27,0xfb,0xb7,0x80,0x00,0x20,0xf7};
-    for(unsigned i=0;i<sizeof(poll);++i)pollRom[0x1000+i]=poll[i];
-    pollRom[0x1040]=0x3b;
-    pollRom[0x4ffc]=0xc0;pollRom[0x4ffd]=0x40;
-    pollRom[0x4ffe]=0xc0;pollRom[0x4fff]=0;
-    // This synthetic polling ROM does not implement keyboard startup.
-    // Drain the recognition latch in the harness so it can become idle.
-    machine.loadDisplayRom(pollRom);
+    // Unknown firmware must enter READY wait without any idle hint.
+    DisplaySubsystem::RomImage waitRom{};
+    const BYTE program[]={0x10,0xce,0x9f,0x60,0x86,1,0xb7,0xaf,0xe0,
+                          0xb6,0x9f,0x82,0xb7,0x80,0x00,0x20,0xf3};
+    // Branch back to LDA #1 at C004 to publish READY again.
+    for(unsigned i=0;i<sizeof(program);++i)waitRom[0x1000+i]=program[i];
+    waitRom[0x1040]=0x3b;
+    waitRom[0x4ffc]=0xc0;waitRom[0x4ffd]=0x40;
+    waitRom[0x4ffe]=0xc0;waitRom[0x4fff]=0;
+    machine.loadDisplayRom(waitRom);
     machine.setDisplayCpuClockHz(2000000);
     machine.setDisplayCpuSpeedMultiplier(0,0);
-    machine.setDisplayIdleMode(DisplayIdleDetector::Mode::Heuristic);
+    machine.setDisplayIdleMode(DisplayIdleDetector::Mode::Off);
     machine.reset();
     machine.systemBoard().writeDisplayShared(2,0);
     machine.startDisplayCpu();
     bool parked=false;
     for(unsigned i=0;i<100;++i) {
         std::this_thread::sleep_for(2ms);
-        {auto guard=machine.lockDisplay();
-         auto& display=machine.systemBoard().displaySubsystem();
-         if(display.subFirqPending()) {
-             (void)display.readMemory(0xafe4);
-             (void)display.readMemory(0xafec);
-             (void)display.readMemory(0xafed);
-         }}
-        if(machine.takeDisplayIdleSample().sleeps) {parked=true;break;}
+        auto guard=machine.lockDisplay();
+        auto& display=machine.systemBoard().displaySubsystem();
+        if(display.subFirqPending()) {
+            (void)display.readMemory(0xafe4);
+            (void)display.readMemory(0xafec);
+            (void)display.readMemory(0xafed);
+        }
+        if(machine.systemBoard().displayCpu().readyWaiting()) {parked=true;break;}
     }
     if(!parked)return 43;
+    machine.systemBoard().writeIo(0xfd05,0x80);
     machine.systemBoard().writeDisplayShared(2,0x5a);
+    machine.systemBoard().writeIo(0xfd05,0);
     bool handled=false;
     for(unsigned i=0;i<100;++i) {
         std::this_thread::sleep_for(1ms);
