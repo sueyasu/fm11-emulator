@@ -219,10 +219,9 @@ These are pacing targets, not guaranteed measured guest clock rates.
 |---|---|---|
 | off | No emulator-specific idle suspension | No emulator-specific idle suspension |
 | auto (default) | Explicit firmware ACK-polling hint | No speculative suspension |
-| heuristic | Explicit firmware ACK-polling hint | Experimental repeated-state suspension |
 
 AFE0 READY waiting is part of the common emulation path and remains active
-in all three modes, including `off`. The compatible firmware's idle hint
+in both modes, including `off`. The compatible firmware's idle hint
 now applies only to outstanding asynchronous FD04 ACK polling, because ACK
 is not a sub-CPU interrupt. To isolate READY waiting from optional host-side
 idle optimizations, run `./build/fm11-sdl --display-idle off` with the usual
@@ -231,35 +230,28 @@ behavior separately; do not infer ACK-wait load from command-idle load.
 
 
 Architectural HALT/SYNC/CWAI remain functional in every mode.
-Heuristic mode is opt-in, does not require ROM addresses, and uses
-short event-interruptible waits (100 microseconds to 1 ms).
-It is disabled when a display debugger probe is installed.
-Other original ROM revisions have not all been verified.
+The former heuristic mode has been removed. Existing idle = heuristic
+settings are read as auto and are saved as auto.
 
 ```sh
 # Default unlimited CPU execution, compatible ROM idle optimization:
 ./build/fm11-sdl --config fm11emu.conf
 
-# Original ROM: opt into heuristic suspension:
-./build/fm11-sdl --config fm11emu.conf --display-idle heuristic
-
 # Physical-clock CPU pacing:
 ./build/fm11-sdl --config fm11emu.conf --speed 1 --display-speed auto --display-speed-limit auto
 
-# Inspect speed targets and heuristic wait statistics:
-./build/fm11-sdl --config fm11emu.conf --display-idle heuristic --cpu-speed --display-idle-diagnostics
+# Inspect speed targets:
+./build/fm11-sdl --config fm11emu.conf --cpu-speed
 ```
 
 PTM, display NMI and host-time events are not multiplied by CPU speed.
 Disk timing has its own settings. Deterministic diagnostic execution
-uses configured physical clocks. An original display ROM without
-heuristic suspension may keep a host CPU thread busy even at a prompt.
+uses configured physical clocks.
 
-On the tested host, NitrOS-9 Level 2 command-idle CPU load fell from
-about 30% to about 3.6% with the compatible ROM; the tested original
-AD2+ ROM achieved about 7% with heuristic suspension and unlimited
-speed. These are historical user measurements, not performance
-guarantees. See [real-time scheduler and measurements](realtime-scheduler.md).
+With READY waiting and idle optimization off, NitrOS-9 Level 2 command-idle
+CPU load was about 2.9% (compatible ROM) and 2.8% (original ROM), including
+about 0.4% for the sub CPU in both cases. These are user measurements,
+not performance guarantees. See [historical scheduler measurements](realtime-scheduler.md).
 
 ## Disk images
 
