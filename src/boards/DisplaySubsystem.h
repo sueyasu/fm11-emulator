@@ -97,6 +97,17 @@ public:
     }
     // Optional compatible-ROM metadata at EFE0. Zero means that the
     // firmware has not opted in. Never identify idle loops in stock ROMs.
+    // Fujitsu subsystem firmware identifies its family at FFE0.
+    // Match the family signature, not a particular version or date.
+    // Independent firmware may legitimately continue after READY.
+    bool stockReadyWait() const {
+        constexpr std::size_t pos=0xffe0-0xb000;
+        if(rom_[pos]!='S' || rom_[pos+1]!='U' || rom_[pos+2]!='B')
+            return false;
+        for(unsigned i=3;i<14;++i)
+            if(rom_[pos+i]<'0' || rom_[pos+i]>'9')return false;
+        return true;
+    }
     std::uint16_t compatibleIdlePc() const {
         constexpr std::array<BYTE,6> marker{{'F','M','1','1','I','1'}};
         constexpr std::array<BYTE,8> ankMarker{{'F','M','1','1','A','N','K','1'}};
