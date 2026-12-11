@@ -55,5 +55,9 @@ int main()
     if((b.readCpu(0xfd03)&0x10)==0)return 16;
     b.writeCpu(0xfd50,0x04); // acknowledge CH0
     if((b.readCpu(0xfd03)&0x10)!=0)return 17;
+    // FD54/FD56 are retained board register latches, as in v128.
+    b.writeCpu(0xfd54,0x03);
+    b.writeCpu(0xfd56,0x08);
+    if(b.readCpu(0xfd54)!=0x03 || b.readCpu(0xfd56)!=0x08)return 18;
     return 0;
 }
