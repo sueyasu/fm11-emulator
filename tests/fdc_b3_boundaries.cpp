@@ -165,10 +165,10 @@ static int cpuAddressLatch() {
     if(b.readCpu(0xfd32)!=1 || b.readCpu(0xfd33)!=0)return 1;
     return 0;
 }
-// A short DMA block must not spill into the next sector. Fast mode
-// retains the original emulator's partial READ behavior; in timed mode,
-// the FDC keeps clocking the sector and reports the unserviced DRQs as
-// LOST DATA. Neither mode may modify bytes outside the 128-byte block.
+// HD6844 short READ: both fast and timed modes complete at DMA terminal
+// count without reporting Lost Data. Timed mode drains the remaining
+// rotational data field. Neither mode may modify bytes outside the
+// 128-byte block or advance to another sector.
 static int shortDma6809(unsigned ch,bool timed) {
     Machine m;
     auto board=std::make_unique<Main6809Board>(CpuType::MC6809);
@@ -190,7 +190,10 @@ static int shortDma6809(unsigned ch,bool timed) {
     cpu->writeCpu(ctl,0x04);
     cpu->writeCpu(cmd,0x90);
     if(timed)m.advanceTimeNanoseconds(300000000);
-    if((cpu->readCpu(cmd)&0x04)!=BYTE(timed?0x04:0))return 1;
+    if(cpu->readCpu(cmd)!=0)return 1;
+    if((cpu->readCpu(ctl)&0xc0)!=0x80)return 5;
+    if(cpu->readCpu(addr)!=0x30 || cpu->readCpu(WORD(addr+1))!=0x80)
+        return 6;
     if(cpu->readCpu(cnt)!=0 || cpu->readCpu(WORD(cnt+1))!=0)
         return 2;
     for(unsigned j=0;j<256;++j)
@@ -199,6 +202,7 @@ static int shortDma6809(unsigned ch,bool timed) {
     if(cpu->readCpu(ch?0xfd32:0xfd1a)!=1)return 4;
     return 0;
 }
+// The 8237 adapter retains its existing short-transfer semantics.
 static int shortDma8088(unsigned ch,bool timed) {
     Machine m;
     auto board=std::make_unique<Main8088Board>(CpuType::I8088);
