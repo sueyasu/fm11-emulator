@@ -22,20 +22,29 @@ int main() {
        d.readMemory(0xaff1)!=0 || d.subEvent(1)!=0 ||
        !d.nmiMask())return 5;
     // Main-side FD05 bit 6 is the original CANCEL interrupt source.
-    // Lowering FD05 must not acknowledge the request; only AFE5 does.
+    // Either lowering CANCEL at FD05 or reading AFE5 releases IRQ.
     MainBoard board;
     board.reset();
     if(board.displaySubsystem().subIrqPending())return 6;
     board.writeIo(0xfd05,0x40);
     if(!board.displaySubsystem().subIrqPending())return 7;
     board.writeIo(0xfd05,0x00);
-    if(!board.displaySubsystem().subIrqPending())return 8;
-    if(board.displaySubsystem().readMemory(0xafe5)!=0 ||
+    if(board.displaySubsystem().subIrqPending())return 8;
+    board.writeIo(0xfd05,0x40);
+    if(!board.displaySubsystem().subIrqPending() ||
+       board.displaySubsystem().readMemory(0xafe5)!=0 ||
        board.displaySubsystem().subIrqPending())return 9;
     board.writeIo(0xfd05,0x00);
     if(board.displaySubsystem().subIrqPending())return 10;
+    board.writeIo(0xfd05,0xc0);
+    if(!board.displaySubsystem().subIrqPending() ||
+       !board.displaySubsystem().haltRequested())return 11;
+    board.writeIo(0xfd05,0x80);
+    if(board.displaySubsystem().subIrqPending() ||
+       !board.displaySubsystem().haltRequested())return 16;
     board.writeIo(0xfd05,0x40);
-    if(!board.displaySubsystem().subIrqPending())return 11;
+    if(!board.displaySubsystem().subIrqPending() ||
+       board.displaySubsystem().haltRequested())return 17;
     board.reset();
     if(board.displaySubsystem().subIrqPending())return 12;
     // The main keyboard destination has no sub FIRQ; the common
