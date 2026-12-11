@@ -372,6 +372,12 @@ dma_read_setup:
     inc dx                       ; count port
     mov ax,cx
     dec ax
+    cmp si,2
+    je .count_ready
+    ; Floppy boot uses the same 64 KiB count as the legacy read ABI.
+    ; The FDC terminates the transfer at the physical sector boundary.
+    mov ax,0xffff
+.count_ready:
     out dx,al
     mov al,ah
     out dx,al
@@ -397,17 +403,9 @@ dma_read_setup:
 fdc_restore:
     mov al,0x0B
     out dx,al
-    mov cx,0xFFFF
-.wait:
+    call fdc_wait_intrq
+    jc .error
     in al,dx
-    cmp al,0xFF                  ; floating bus: no controller/media
-    je .error
-    test al,1
-    jz .done
-    loop .wait
-    stc
-    ret
-.done:
     test al,0x90                 ; not ready / seek error
     jnz .error
     clc
@@ -416,25 +414,41 @@ fdc_restore:
     stc
     ret
 
-; Bounded FDC READ status completion. DX=command/status port.
-; The fast FDC implementation completes DMA synchronously; timed mode
-; completes asynchronously and is polled. CF=1 for error or timeout.
-fdc_read_wait:
-    mov cx,0xFFFF
+; Wait for the controller completion latch, then read command status.
+; DX is preserved, including on timeout. Both FDCs use bit 6 of INTRQ.
+fdc_wait_intrq:
+    push dx
+    add dx,7
+    mov ah,10
+.outer:
+    mov cx,0xffff
 .wait:
     in al,dx
-    test al,0x10                 ; record-not-found
-    jnz .bad
-    test al,3                    ; BUSY/DRQ
-    jz .done
+    test al,0x40
+    jnz .done
     loop .wait
-.bad:
+    dec ah
+    jnz .outer
+    pop dx
+    mov al,0xd0
+    out dx,al
     stc
     ret
 .done:
+    pop dx
+    clc
+    ret
+
+fdc_read_wait:
+    call fdc_wait_intrq
+    jc .bad
+    in al,dx
     or al,al
     jnz .bad
     clc
+    ret
+.bad:
+    stc
     ret
 
 ; 2D drive 0. The ROM does not need a full disk geometry: the IPL
@@ -464,11 +478,10 @@ boot2d:
     mov al,0x80                  ; READ SECTOR
     out dx,al
     call fdc_read_wait
+    mov al,4                     ; mask the selected channel on return
+    out DMA_MASK,al
     jc .error
-    mov dx,DMA_TC
-    in al,dx
-    test al,1
-    jz .error
+    ; The count is FFFFh minus bytes transferred, not terminal count.
     add bx,256
     inc bp
     cmp bp,3
@@ -511,11 +524,10 @@ boot2hd:
     mov al,0x80
     out dx,al
     call fdc_read_wait
+    mov al,5                     ; mask the selected channel on return
+    out DMA_MASK,al
     jc .error
-    mov dx,DMA_TC
-    in al,dx
-    test al,2
-    jz .error
+    ; The count is FFFFh minus bytes transferred, not terminal count.
     add bx,128
     inc bp
     cmp bp,5
@@ -765,15 +777,9 @@ api_read:
     retf
 
 fdc_read_wait_type1:
-    mov cx,0xffff
-.wait:
+    call fdc_wait_intrq
+    jc .bad
     in al,dx
-    test al,1
-    jz .done
-    loop .wait
-    stc
-    ret
-.done:
     test al,0x90
     jnz .bad
     clc

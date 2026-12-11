@@ -24,10 +24,15 @@ static int check6809(unsigned ch) {
     if(cpu->readCpu(irq)!=0x40 || cpu->readCpu(cmd)!=0)return 2;
     cpu->writeCpu(cmd,0xd4);
     if(cpu->readCpu(irq)!=0)return 3;
-    for(int n=0;n<255;++n)cpu->readCpu(cmd);
+    // The first latch read above counts as one poll. Both register
+    // paths advance the same conditional event.
+    for(int n=0;n<253;++n)cpu->readCpu(cmd);
     if(cpu->readCpu(irq)!=0)return 4;
-    cpu->readCpu(cmd);
     if(cpu->readCpu(irq)!=0x40)return 5;
+    cpu->writeCpu(cmd,0xd4);
+    for(int n=0;n<255;++n)
+        if(cpu->readCpu(irq)&0x40)return 7;
+    if((cpu->readCpu(irq)&0x40)==0)return 8;
     cpu->writeCpu(cmd,0xd4);
     cpu->writeCpu(cmd,0xd0);
     for(int n=0;n<300;++n)cpu->readCpu(cmd);
@@ -54,10 +59,13 @@ static int check8088(unsigned ch) {
     if(bus.readIo(irq)!=0x40 || bus.readIo(cmd)!=0)return 2;
     bus.writeIo(cmd,0xd4);
     if(bus.readIo(irq)!=0)return 3;
-    for(int n=0;n<255;++n)bus.readIo(cmd);
+    for(int n=0;n<253;++n)bus.readIo(cmd);
     if(bus.readIo(irq)!=0)return 4;
-    bus.readIo(cmd);
     if(bus.readIo(irq)!=0x40)return 5;
+    bus.writeIo(cmd,0xd4);
+    for(int n=0;n<255;++n)
+        if(bus.readIo(irq)&0x40)return 7;
+    if((bus.readIo(irq)&0x40)==0)return 8;
     bus.writeIo(cmd,0xd4);
     bus.writeIo(cmd,0xd0);
     for(int n=0;n<300;++n)bus.readIo(cmd);
