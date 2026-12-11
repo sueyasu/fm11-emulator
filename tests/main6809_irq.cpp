@@ -83,6 +83,30 @@ bool extendedAggregationAndAck()
     return b.readCpu(0xfd03) == 0 && !b.irqPending();
 }
 
+bool extendedAsymmetricMasks()
+{
+    Main6809Board b;
+    b.setExtendedIrqSource(0x40, true);
+    for (unsigned mask = 0; mask < 256; ++mask) {
+        b.writeCpu(0xfd2c, BYTE(mask));
+        const bool enabled = (mask & 0x08) != 0;
+        if (b.readCpu(0xfd2c) != (enabled ? 0x40 : 0) ||
+            b.readCpu(0xfd03) != (enabled ? 0x20 : 0) ||
+            b.irqPending() != enabled) return false;
+    }
+    b.setExtendedIrqSource(0x40, false);
+    b.setExtendedIrqSource(0x80, true);
+    for (unsigned mask = 0; mask < 256; ++mask) {
+        b.writeCpu(0xfd2c, BYTE(mask));
+        const bool enabled = (mask & 0xe0) != 0;
+        if (b.readCpu(0xfd2c) != (enabled ? 0x80 : 0) ||
+            b.readCpu(0xfd03) != (enabled ? 0x20 : 0) ||
+            b.irqPending() != enabled) return false;
+    }
+    b.setExtendedIrqSource(0x80, false);
+    return !b.irqPending();
+}
+
 bool hddGatedByFdC2()
 {
     Main6809Board b;
@@ -117,5 +141,6 @@ int main()
     if (!extendedAggregationAndAck()) return 5;
     if (!hddGatedByFdC2()) return 6;
     if (!resetClearsIrqState()) return 7;
+    if (!extendedAsymmetricMasks()) return 8;
     return 0;
 }
