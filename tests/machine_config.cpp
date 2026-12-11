@@ -251,6 +251,8 @@ int main() {
     const auto old=parseMachineConfigFile(path);
     if(resolveDisplaySpeed(old.mainSpeed,old.displaySpeed,old.displaySpeedLimit)!=0 ||
        old.displayIdle!=DisplayIdleDetector::Mode::Auto)return 48;
+    if(parseDisplayIdle("heuristic")!=DisplayIdleDetector::Mode::Auto ||
+       std::string(displayIdleName(parseDisplayIdle("heuristic")))!="auto")return 50;
     // Explicit limits still cap unlimited and finite requests.
     if(resolveDisplaySpeed(0,-1,4)!=4 ||
        resolveDisplaySpeed(20,-1,7)!=7 ||
