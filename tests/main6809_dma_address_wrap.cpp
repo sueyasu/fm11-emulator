@@ -17,5 +17,14 @@ int main()
         if(b.readPhysical(WORD(0x007f-i))!=BYTE(i^0xa7))return 1;
     if(b.readCpu(0xfd40)!=0xff || b.readCpu(0xfd41)!=0x7f)return 2;
     if((b.readCpu(0xfd50)&0x80)==0)return 3;
+    // Increment across the same 16-bit boundary in a nonzero DMA bank.
+    b.writeCpu(0xfd94,1);
+    b.writeCpu(0xfd40,0xff);b.writeCpu(0xfd41,0x80);
+    b.writeCpu(0xfd42,1);b.writeCpu(0xfd43,0);
+    b.writeCpu(0xfd50,4);b.writeCpu(0xfd18,0x80);
+    for(unsigned i=0;i<256;++i)
+        if(b.readPhysical(0x10000u|WORD(0xff80+i))!=BYTE(i^0xa7))return 4;
+    if(b.readCpu(0xfd40)!=0 || b.readCpu(0xfd41)!=0x80 ||
+       b.readCpu(0xfd94)!=1 || (b.readCpu(0xfd50)&0x80)==0)return 5;
     return 0;
 }

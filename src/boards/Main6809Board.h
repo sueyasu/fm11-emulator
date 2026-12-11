@@ -159,6 +159,8 @@ private:
     BYTE mainIrqStatus();
     BYTE aggregateMainIrqStatus(BYTE serialMask, BYTE serialSources);
     void completeDmaChannel(unsigned ctl);
+    void advanceDmaChannel(unsigned channel,unsigned bytes,bool blockBoundary=true);
+    std::uint32_t dmaPhysicalAddress(unsigned channel,unsigned offset=0) const;
     void refreshDmaCompletion();
     BYTE extendedIrqStatus();
     void readFloppySector();
