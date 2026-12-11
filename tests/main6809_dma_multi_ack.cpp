@@ -1,6 +1,7 @@
 #include "Main6809Board.h"
 #include <vector>
 #include <memory>
+#include <iostream>
 
 int main()
 {
@@ -36,6 +37,12 @@ int main()
     floppy->load2d(image);
     floppy->load2hd(std::vector<BYTE>(77u*2*26*256,0x33));
     board.setFloppyDevice(floppy);
+    // The replacement FDC has fresh registers, not the old CHS values.
+    board.writeCpu(0xfd19,0);
+    board.writeCpu(0xfd1a,1);
+    board.writeCpu(0xfd1c,0);
+    board.writeCpu(0xfd1d,0);
+    board.writeCpu(0xfd40,0x20);board.writeCpu(0xfd41,0);
     board.writeCpu(0xfd42,1);board.writeCpu(0xfd43,0);
     board.writeCpu(0xfd50,4);
     board.writeCpu(0xfd18,0x80);
@@ -47,11 +54,19 @@ int main()
     board.writeCpu(0xfd46,1);board.writeCpu(0xfd47,0);
     board.writeCpu(0xfd51,4);
     board.writeCpu(0xfd30,0x80);
+    if(board.readCpu(0xfd18)!=0)return 13;
+    if(board.readCpu(0xfd30)!=0)return 14;
+    if(board.readCpu(0xfd42)!=0 || board.readCpu(0xfd43)!=0 ||
+       board.readCpu(0xfd46)!=0 || board.readCpu(0xfd47)!=0)return 15;
     for(unsigned mask=0;mask<16;++mask) {
         board.writeCpu(0xfd55,BYTE(mask));
         const bool irq=(mask&3)!=0;
-        if(board.readCpu(0xfd55)!=BYTE(mask|(irq?0x80:0)) ||
-           bool(board.readCpu(0xfd03)&0x10)!=irq)return 8;
+        const BYTE icr=board.readCpu(0xfd55), status=board.readCpu(0xfd03);
+        if(icr!=BYTE(mask|(irq?0x80:0)) || bool(status&0x10)!=irq) {
+            std::cerr<<std::hex<<"mask="<<mask<<" FD55="<<unsigned(icr)
+                     <<" FD03="<<unsigned(status)<<'\n';
+            return 8;
+        }
     }
     if((board.readCpu(0xfd50)&0x80)==0)return 9;
     if(board.readCpu(0xfd55)!=0x8f ||
