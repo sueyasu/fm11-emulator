@@ -450,43 +450,25 @@ reset_ready
         clr     kbd_init_ticks
         andcc   #$af
 ready
+* Service queued events before publishing READY. AFE0 READY is a
+* hardware wait boundary; HALT or an interrupt resumes at wait_cmd.
+        lbsr    service_key_event
         lda     shadow
         ora     #1
         sta     shadow
         sta     ctl
 wait_cmd
-* AFE0 bit 0 reflects the main-side FD05 latch, including a HALT
-* without a command (stock 6809 IPL handoff). Reassert READY in that case.
         lda     mail+2
         bne     dispatch_cmd
+* Keep the asynchronous console service outside interrupt handlers.
+* An empty HALT transaction also returns through READY.
+        lbsr    service_key_event
+* On a physical machine that continues after READY, retain the
+* polling loop. In the emulator the AFE0 read arms the wait latch.
         lda     ctl
         bita    #1
-        bne     wait_events
-* HALT may have arrived between the command and control reads. Recheck
-* the mailbox before publishing READY for an empty HALT transaction.
-        lda     mail+2
-        bne     dispatch_cmd
-        bra     ready
-wait_events
-* Service the asynchronous console outside FIRQ: never wait for the
-* main CPU inside the interrupt handler or overwrite an unacked event.
-        tst     eventbusy
-        bne     wait_service
-        tst     end_pending
-        bne     wait_service
-        tst     timer_events
-        bne     wait_service
-        lda     pf_irq_head
-        cmpa    pf_irq_tail
-        bne     wait_service
-        lda     conflags
-        bita    #$10
-        beq     idle_wait
-wait_service
-        lbsr    service_key_event
+        beq     ready
 idle_wait
-* An ordinary BRA on real hardware. The optional realtime host worker
-* may park here after two complete idle scans with no new wake event.
         bra     wait_cmd
 dispatch_cmd
         sta     end_cmd

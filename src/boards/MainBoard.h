@@ -427,7 +427,10 @@ public:
             // subsequent write with bit 6 clear or a sub-side AFE5
             // read releases the request.
             display_.setSubIrq((value&0x40)!=0);
-            if(value&0x80)display_.requestHalt();
+            if(value&0x80) {
+                display_.requestHalt();
+                displayCpu_.clearReadyWait();
+            }
             else display_.releaseHalt();
             if(fd05WriteObserver_)fd05WriteObserver_(value);
             notifyDisplayWake();
