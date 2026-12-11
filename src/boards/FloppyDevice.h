@@ -269,6 +269,9 @@ public:
     bool typeIIBytePaced(unsigned ch) const {
         return ch<2 && typeII_[ch].pending && typeII_[ch].bytePaced;
     }
+    bool typeIIWriting(unsigned ch) const {
+        return ch<2 && typeII_[ch].pending && (typeII_[ch].command&0xe0)==0xa0;
+    }
     bool typeIIByteReady(unsigned ch) const {
         return ch<2 && typeII_[ch].pending &&
                typeII_[ch].bytePaced && typeII_[ch].byteReady;
