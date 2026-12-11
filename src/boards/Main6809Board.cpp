@@ -199,7 +199,7 @@ void Main6809Board::writeFloppySector()
     const unsigned count=(ioRegisters_[0x42]<<8)|ioRegisters_[0x43];
     if((ioRegisters_[0x50]&0x01)==0 ||
        count<256) {
-        floppyStatus_=0x10;
+        floppyStatus_=0x04;
         ioRegisters_[0x50]|=0x40;
         return;
     }
@@ -242,6 +242,12 @@ void Main6809Board::readFloppySector()
     if(!dma)floppy_->beginSector(0,floppy_->registerValue(0x19),floppy_->registerValue(0x1c)&1,
                                  floppy_->registerValue(0x1a),floppy_->registerValue(0x1d)&3,false);
     if(dma) {
+        if(ioRegisters_[0x50]&1) {
+            ++fdcReadFailures_;
+            floppyOffset_=256;floppyStatus_=0x04;
+            ioRegisters_[0x50]|=0x40;
+            return;
+        }
         const unsigned count=(ioRegisters_[0x42]<<8)|ioRegisters_[0x43];
         // Fm11DMA transfers up to the remaining DMA count. A count
         // shorter than a sector ends DMA successfully; a longer one
@@ -1057,19 +1063,20 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
                 status=0x03;
             }
             else {
-                const unsigned ctl=0x51,addrReg=0x44,countReg=0x46,bankReg=0x95;
-            const unsigned count=(unsigned(ioRegisters_[countReg])<<8)|ioRegisters_[countReg+1];
-            const unsigned n=std::min(6u,count);
-            const WORD start=WORD((unsigned(ioRegisters_[addrReg])<<8)|ioRegisters_[addrReg+1]);
-            const unsigned bank=unsigned(ioRegisters_[bankReg]&15)<<16;
-            const bool down=(ioRegisters_[ctl]&8)!=0;
-            for(unsigned j=0;j<n;++j) {
-                const WORD at=WORD(start+(down?-int(j):int(j)));
-                writePhysical(bank|at,floppy_->transferRead());
-            }
-            advanceDmaChannel(1,n);
+                const unsigned count=(unsigned(ioRegisters_[0x46])<<8)|ioRegisters_[0x47];
+                if(ioRegisters_[0x51]&1) {
+                    ioRegisters_[0x51]|=0x40;
+                    floppy_->finishTransfer();
+                    status=0x04;
+                } else {
+                    const unsigned n=std::min(6u,count);
+                    for(unsigned j=0;j<n;++j)
+                        writePhysical(dmaPhysicalAddress(1,j),floppy_->transferRead());
+                    advanceDmaChannel(1,n);
+                    floppy_->finishTransfer();
+                    status=0;
+                }
                 ioRegisters_[0x32]=floppy_->registerValue(0x32);
-                status=floppy_->transferStatus();
             }
         } else if(((value&0xf0)==0x90 || (value&0xf0)==0xb0) &&
                   (ioRegisters_[0x51]&4)) {
@@ -1089,10 +1096,10 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
                     1,track,side,sector,drive));
                 const unsigned count=(unsigned(ioRegisters_[0x46])<<8)|
                                       ioRegisters_[0x47];
-                if(!count) {advanceDmaChannel(1,0);break;}
-                if(bool(ioRegisters_[0x51]&1)!=write) {
+                if(bool(ioRegisters_[0x51]&1)!=write || (write && count<size)) {
                     status=0x04;ioRegisters_[0x51]|=0x40;break;
                 }
+                if(!count) {advanceDmaChannel(1,0);break;}
                 const unsigned n=std::min(count,size);
                 const WORD start=WORD((unsigned(ioRegisters_[0x44])<<8)|
                                       ioRegisters_[0x45]);
@@ -1169,13 +1176,12 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
                             const WORD start=WORD((ioRegisters_[0x44]<<8)|ioRegisters_[0x45]);
                             const std::uint32_t bank=std::uint32_t(ioRegisters_[0x95]&15)<<16;
                             const bool write=(ioRegisters_[0x51]&0x01)!=0;
-                            if(write!=bool(value&0x20)) {
+                            if(write!=bool(value&0x20) || (write && count<length)) {
                                 status=0x04;
                                 ioRegisters_[0x51]|=0x40;
                             } else if(write && transfer) {
-                                // Merge partial DMA writes into a complete sector
-                                // and persist the selected drive atomically at
-                                // FDC command completion.
+                                // Commit only a complete sector. An undersized
+                                // DMA write must not alter existing disk data.
                                 std::array<BYTE,1024> sectorBytes{};
                                 for(unsigned i=0;i<length;++i)
                                     sectorBytes[i]=floppy_->read(1,offset+i,drive);
@@ -1332,18 +1338,19 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
             } else if(!(ioRegisters_[0x50]&4)) {
                 floppyOffset_=0;floppyStatus_=0x02;
             } else {
-                const unsigned ctl=0x50,addrReg=0x40,countReg=0x42,bankReg=0x94;
-            const unsigned count=(unsigned(ioRegisters_[countReg])<<8)|ioRegisters_[countReg+1];
-            const unsigned n=std::min(6u,count);
-            const WORD start=WORD((unsigned(ioRegisters_[addrReg])<<8)|ioRegisters_[addrReg+1]);
-            const unsigned bank=unsigned(ioRegisters_[bankReg]&15)<<16;
-            const bool down=(ioRegisters_[ctl]&8)!=0;
-            for(unsigned j=0;j<n;++j) {
-                const WORD at=WORD(start+(down?-int(j):int(j)));
-                writePhysical(bank|at,floppy_->transferRead());
-            }
-            advanceDmaChannel(0,n);
-                floppyStatus_=floppy_->transferStatus();
+                const unsigned count=(unsigned(ioRegisters_[0x42])<<8)|ioRegisters_[0x43];
+                if(ioRegisters_[0x50]&1) {
+                    ioRegisters_[0x50]|=0x40;
+                    floppy_->finishTransfer();
+                    floppyStatus_=0x04;
+                } else {
+                    const unsigned n=std::min(6u,count);
+                    for(unsigned j=0;j<n;++j)
+                        writePhysical(dmaPhysicalAddress(0,j),floppy_->transferRead());
+                    advanceDmaChannel(0,n);
+                    floppy_->finishTransfer();
+                    floppyStatus_=0;
+                }
                 floppyOffset_=256;
             }
             break;
@@ -1761,7 +1768,10 @@ void Main6809Board::serviceTimedFloppy()
                     continue;
                 }
                 if((ioRegisters_[ctl]&4) && left)ioRegisters_[ctl]|=0x40;
-                if(result)floppy_->transferError(result);
+                if(result) {
+                    floppy_->finishTransfer();
+                    floppy_->transferError(result);
+                }
                 if(channel==0) {
                     floppyStatus_=result;
                     floppyOffset_=256;
@@ -1782,11 +1792,25 @@ void Main6809Board::serviceTimedFloppy()
         const unsigned countH=channel?0x46:0x42;
         const unsigned count=(unsigned(ioRegisters_[countH])<<8)|
                               ioRegisters_[countH+1];
-        if(!count || floppy_->transferPosition()>=floppy_->transferLength())
+        if(floppy_->transferPosition()>=floppy_->transferLength())continue;
+        const bool writing=(ioRegisters_[ctl]&1)!=0;
+        const auto remaining=floppy_->transferLength()-floppy_->transferPosition();
+        if(writing!=floppy_->typeIIWriting(channel) || (writing && count<remaining)) {
+            // Never consume RAM or commit a partial sector on an invalid
+            // write. The unserviced FDC requests produce Lost Data.
+            ioRegisters_[ctl]|=0x40;
             continue;
+        }
+        if(!count) {
+            // A short read is a valid DMA terminal count. Drain the
+            // rest of the rotational data field without touching RAM.
+            if(floppy_->transferPosition()==0)advanceDmaChannel(channel,0,false);
+            (void)floppy_->transferRead();
+            floppy_->acceptTypeIIByte(channel);
+            continue;
+        }
         const std::uint32_t physical=dmaPhysicalAddress(channel);
         if(physical>=memory_->size())continue;
-        const bool writing=(ioRegisters_[ctl]&1)!=0;
         if(writing)
             floppy_->transferWrite(readPhysical(physical));
         else

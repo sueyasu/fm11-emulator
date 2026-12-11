@@ -4,6 +4,7 @@
 #include "Main8088Board.h"
 #include <memory>
 #include <vector>
+#include <cstdio>
 
 // Exercise real DMA register paths (not just FDC storage helpers) with
 // two consecutive sectors and one FDC command, in both timing modes.
@@ -138,7 +139,55 @@ static int check8088(unsigned ch,bool timed,bool writing) {
     }
     return 0;
 }
+static bool checkDmaEdge(unsigned ch,bool timed,unsigned count,bool writing,bool wrongDirection) {
+    Machine m;
+    auto board=std::make_unique<Main6809Board>(CpuType::MC6809);
+    auto* cpu=board.get();
+    m.addBoard(std::move(board));
+    auto f=m.systemBoard().floppyDevice();
+    disk(*f,ch);
+    m.reset();
+    f->enableSeekTiming(timed);
+    const WORD cmd=ch?0xfd30:0xfd18, irq=ch?0xfd37:0xfd1f;
+    const WORD ctl=ch?0xfd51:0xfd50, addr=ch?0xfd44:0xfd40;
+    const WORD cnt=ch?0xfd46:0xfd42;
+    cpu->writeCpu(ch?0xfd35:0xfd1d,0);
+    cpu->writeCpu(ch?0xfd31:0xfd19,0);
+    cpu->writeCpu(ch?0xfd34:0xfd1c,0);
+    cpu->writeCpu(ch?0xfd32:0xfd1a,1);
+    cpu->writeCpu(addr,0x40);cpu->writeCpu(addr+1,0);
+    cpu->writeCpu(cnt,BYTE(count>>8));cpu->writeCpu(cnt+1,BYTE(count));
+    for(unsigned j=0;j<256;++j)cpu->writePhysical(0x4000+j,0x73);
+    cpu->writeCpu(ctl,BYTE(4|(writing!=wrongDirection?1:0)));
+    cpu->writeCpu(cmd,writing?0xa0:0x80);
+    if(timed)m.advanceTimeNanoseconds(500000000);
+    const bool error=wrongDirection || (writing && count<256);
+    const BYTE status=cpu->readCpu(cmd);
+    const BYTE dma=cpu->readCpu(ctl);
+    const unsigned left=(unsigned(cpu->readCpu(cnt))<<8)|cpu->readCpu(cnt+1);
+    const unsigned next=(unsigned(cpu->readCpu(addr))<<8)|cpu->readCpu(addr+1);
+    if(!(cpu->readCpu(irq)&0x40) || status!=(error?4:0) ||
+       (dma&0xc0)!=(error?0x40:0x80) ||
+       left!=(error?count:0) || next!=0x4000+(error?0:count))return false;
+    const auto& raw=ch?f->raw2hd():f->raw2d();
+    for(unsigned j=0;j<256;++j) {
+        if(raw[j]!=(!error && writing?0x73:0x31))return false;
+        if(cpu->readPhysical(0x4000+j)!=(!error && !writing && j<count?0x31:0x73))
+            return false;
+    }
+    return true;
+}
 int main() {
+    for(unsigned ch=0;ch<2;++ch)
+        for(bool timed:{false,true})
+            for(unsigned count:{0u,128u,256u})
+                for(bool writing:{false,true})
+                    for(bool wrong:{false,true})
+                        if(!checkDmaEdge(ch,timed,count,writing,wrong)) {
+                            std::fprintf(stderr,"DMA edge ch=%u timed=%d count=%u write=%d wrong=%d\n",
+                                         ch,int(timed),count,int(writing),int(wrong));
+                            return 250;
+                        }
     for(unsigned ch=0;ch<2;++ch)
         for(unsigned timed=0;timed<2;++timed)
             for(unsigned writing=0;writing<2;++writing) {
