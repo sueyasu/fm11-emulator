@@ -172,16 +172,18 @@ public:
     void processKeyCode() const {
         std::lock_guard<std::mutex> lock(keyQueueMutex_);
         const bool main=mainKeySelected_ && mainKeySelected_();
-        if(main ? mainKeyBusy_() : bool(subFirqLatch_&1))return;
         if(!keyboardRecognitionPending_ && keyHead_==keyTail_)return;
         // A connected keyboard's power-on recognition precedes host
         // keystrokes, even if a key was queued during ROM initialization.
         const auto code=keyboardRecognitionPending_?std::uint16_t{0x0050}:keyQueue_[keyHead_];
+        // BREAK is a separate main-board event, even if the destination
+        // data latch is still occupied. Leave the code queued until accepted.
+        if(code==0x0201 && breakInput_)breakInput_();
+        if(main ? mainKeyBusy_() : bool(subFirqLatch_&1))return;
         if(keyboardRecognitionPending_)keyboardRecognitionPending_=false;
         else keyHead_=(keyHead_+1)%keyQueue_.size();
         keyboardStatusLatch_=static_cast<BYTE>(code>>8);
         keyboardDataLatch_=static_cast<BYTE>(code);
-        if(code==0x0201 && breakInput_)breakInput_();
         if(main)mainKeyInput_(code);
         else if(!(code&0x0200))subFirqLatch_|=1;
     }
