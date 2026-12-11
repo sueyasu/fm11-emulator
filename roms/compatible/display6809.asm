@@ -452,7 +452,6 @@ reset_ready
 ready
 * Service queued events before publishing READY. AFE0 READY is a
 * hardware wait boundary; HALT or an interrupt resumes at wait_cmd.
-        lbsr    service_key_event
         lda     shadow
         ora     #1
         sta     shadow
@@ -460,11 +459,16 @@ ready
 wait_cmd
         lda     mail+2
         bne     dispatch_cmd
-* Keep the asynchronous console service outside interrupt handlers.
-* An empty HALT transaction also returns through READY.
+* AFE0 read is the last operation before waiting, not the first.
+* Keep checking asynchronous work while an event is outstanding:
+* FD04 ACK is not a sub-CPU interrupt.
         lbsr    service_key_event
-* On a physical machine that continues after READY, retain the
-* polling loop. In the emulator the AFE0 read arms the wait latch.
+        lda     mail+2
+        bne     dispatch_cmd
+        tst     eventbusy
+        bne     idle_wait
+        tst     end_pending
+        bne     idle_wait
         lda     ctl
         bita    #1
         beq     ready

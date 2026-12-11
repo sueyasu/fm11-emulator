@@ -59,7 +59,7 @@ halt_main[0:22]=bytes.fromhex(
 halt_main[-2:]=bytes.fromhex("50 00")
 # Display CPU sets READY at AFE0 only when allowed to execute.
 halt_display=bytearray(0x5000)
-halt_display[0:12]=bytes.fromhex("86 01 b7 af e0 86 33 b7 9f 82 20 fe")
+halt_display[0:12]=bytes.fromhex("86 33 b7 9f 82 86 01 b7 af e0 20 fe")
 halt_display[-2:]=bytes.fromhex("b0 00")
 (out/"main_halt.bin").write_bytes(halt_main)
 (out/"display_halt.bin").write_bytes(halt_display)
@@ -453,8 +453,10 @@ print(out/"display_text_real_protocol.bin")
 real_main=bytearray(0x1000)
 real_main_code=bytes.fromhex(
     "b6 fd 05 2b fb "      # poll main FD05 until READY
+    "86 80 b7 fd 05 "      # HALT clears READY wait
     "86 80 b7 fc 81 "      # FC81 request has bit7 set
     "86 4d b7 fc 82 "      # FC82 payload 'M', nonzero test payload
+    "7f fd 05 "            # release HALT
     "b6 fc 81 2b fb "      # wait for synthetic mailbox ACK (bit7 clear)
     "b6 fc 83 81 66 26 f9 " # wait for completed text RAM update
     "86 03 b7 fd a0 "      # enable text

@@ -81,7 +81,7 @@ int main() {
     cpu.enableIdleTrace(true);
     cpu.beginIdleTrace();
     cpu.read(0xafe0);
-    if(cpu.idleTraceUnsafe() || reads!=1)return 7;
+    if(!cpu.idleTraceUnsafe() || reads!=1)return 7;
     cpu.read(0xafe6);
     if(!cpu.idleTraceUnsafe() || reads!=2)return 8;
     cpu.beginIdleTrace();
