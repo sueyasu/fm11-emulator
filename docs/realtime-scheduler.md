@@ -1,3 +1,5 @@
+> Historical development record. The heuristic suspension and its diagnostics described below have since been removed. AFE0 READY waiting now handles ordinary command idle for all ROMs; `idle = auto` retains only the compatible-ROM ACK polling hint. Old `idle = heuristic` settings are read as `auto`.
+
 # Real-time scheduler (RT-1 through RT-5)
 
 This describes the current runtime, superseding the historical 1 ms PTM

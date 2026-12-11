@@ -62,8 +62,8 @@ clock_hz = 4000000
 speed = auto
 # auto and 0 both mean no speed ceiling, regardless of ROM or idle mode.
 speed_limit = auto
-# off = no emulator idle detection; auto = compatible ROM metadata only;
-# heuristic = experimental repeated-state suspension for stock ROMs.
+# off = disable optional ACK polling optimization; auto = enable it.
+# AFE0 READY waiting remains active in both modes.
 idle = auto
 cpu = 6809
 clock_hz = 2000000
