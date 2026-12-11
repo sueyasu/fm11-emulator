@@ -243,6 +243,7 @@ complete_2d
         inc     >$FD1A
         bra     read_2d
 ok_2d
+        lbsr    floppy_dma_handoff
         andcc   #$FE
         rts
 fail_2d
@@ -309,6 +310,7 @@ complete_2hd
         inc     >$FD32
         bra     read_2hd
 ok_2hd
+        lbsr    floppy_dma_handoff
         andcc   #$FE
         rts
 fail_2hd
@@ -424,29 +426,18 @@ api_read
 api_positioned
         lda     5,x
         sta     2,y
-        cmpy    #$FD30
-        beq     api_setup_hd
-        clr     >$FD50
+* Both floppy DMA channels have the same setup contract regardless
+* of which controller is selected. Only the selected FDC requests data.
         ldd     2,x
         std     >$FD40
-        ldd     #256
-        std     >$FD42
-        lda     8,x
-        sta     >$FD94
-        lda     #4
-        sta     >$FD50
-        bra     api_issue
-api_setup_hd
-        clr     >$FD51
-        ldd     2,x
         std     >$FD44
-* Allow a full physical sector, including the 128-byte FM boot track.
         ldd     #1024
+        std     >$FD42
         std     >$FD46
         lda     8,x
+        sta     >$FD94
         sta     >$FD95
-        lda     #4
-        sta     >$FD51
+        lbsr    floppy_dma_enable
 api_issue
         lda     #$80
         sta     ,y
@@ -464,20 +455,19 @@ api_read_wait
 api_read_count
         cmpy    #$FD30
         beq     api_count_hd
-        ldd     #256
+        ldd     #1024
         subd    >$FD42
-        clr     >$FD50
         tst     >$FD1F
         bra     api_count_done
 api_count_hd
         ldd     #1024
         subd    >$FD46
-        clr     >$FD51
         tst     >$FD37
 api_count_done
         cmpd    #0
         beq     api_read_fail
         tfr     d,u
+        lbsr    floppy_dma_zero_counts
         puls    cc
         clra
         puls    b,x,y,dp,pc
@@ -552,6 +542,28 @@ api_type1_done
 api_type1_bad
         orcc    #1
         rts
+* Leave DMA enabled at floppy boot handoff as well as after a
+* successful ROM read. Zero counts prevent an unsolicited RAM transfer.
+* Keep error exits and HDD handoff independent of this contract.
+floppy_dma_handoff
+        bsr     floppy_dma_zero_counts
+floppy_dma_enable
+        clr     >$FD57
+        lda     #4
+        sta     >$FD50
+        sta     >$FD51
+        lda     #3
+        sta     >$FD54
+        clr     >$FD55
+        lda     #8
+        sta     >$FD56
+        rts
+floppy_dma_zero_counts
+        ldd     #0
+        std     >$FD42
+        std     >$FD46
+        rts
+
 api_unsupported
         lda     #$0A
         orcc    #1
