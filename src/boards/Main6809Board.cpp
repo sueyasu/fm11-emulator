@@ -374,7 +374,14 @@ BYTE Main6809Board::extendedIrqStatus()
 {
     // Mask extended IRQ sources; HDD uses its separate FDC2 bit 7 gate.
     const BYTE mask = ioOutputLatch_[0x2c];
-    BYTE value = static_cast<BYTE>(extendedIrqSources_ & mask & 0xc3);
+    // FD2C output masks and input status bits are not symmetric.
+    // SFD (2HD) uses output bit 3 and input bit 6. Extended serial
+    // uses output bits 5-7 and input bit 7; printers are symmetric.
+    BYTE value = static_cast<BYTE>(extendedIrqSources_ & mask & 0x03);
+    if ((extendedIrqSources_ & 0x40) && (mask & 0x08))
+        value |= 0x40;
+    if ((extendedIrqSources_ & 0x80) && (mask & 0xe0))
+        value |= 0x80;
     if ((extendedIrqSources_ & 0x04) != 0 && (ioRegisters_[0xc2] & 0x80) != 0)
         value |= 0x04;
     extendedIrqResult_ = value;
