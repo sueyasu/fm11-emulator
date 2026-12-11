@@ -18,13 +18,13 @@ int main()
     b.writeCpu(0xfd50,0x04);
     b.writeCpu(0xfd55,0x00); // DMA IRQ disabled
     b.writeCpu(0xfd18,0x80);
-    if((b.readCpu(0xfd55)&0x80)==0)return 1;
+    if((b.readCpu(0xfd55)&0x80)!=0)return 1;
     if(b.readCpu(0xfd03)&0x10)return 2;
     b.writeCpu(0xfd55,0x01); // enable CH0 IRQ after completion
-    if((b.readCpu(0xfd03)&0x10)==0)return 3;
+    if((b.readCpu(0xfd03)&0x10)==0 || b.readCpu(0xfd55)!=0x81)return 3;
     b.writeCpu(0xfd55,0x00); // mask without acknowledging completion
     if(b.readCpu(0xfd03)&0x10)return 4;
-    if((b.readCpu(0xfd55)&0x80)==0)return 5;
+    if((b.readCpu(0xfd55)&0x80)!=0)return 5;
     b.writeCpu(0xfd55,0x01);
     b.writeCpu(0xfd50,0x04); // reprogram and acknowledge CH0
     if((b.readCpu(0xfd55)&0x80)!=0 || (b.readCpu(0xfd03)&0x10)!=0)return 6;
@@ -49,7 +49,7 @@ int main()
     b.writeCpu(0xfd50,0x04);
     b.writeCpu(0xfd55,0x02); // only CH1 can raise a DMA IRQ
     b.writeCpu(0xfd18,0x80);
-    if((b.readCpu(0xfd55)&0x80)==0)return 14;
+    if((b.readCpu(0xfd55)&0x80)!=0)return 14;
     if((b.readCpu(0xfd03)&0x10)!=0)return 15;
     b.writeCpu(0xfd55,0x01); // unmask completed CH0
     if((b.readCpu(0xfd03)&0x10)==0)return 16;

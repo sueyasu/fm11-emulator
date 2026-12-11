@@ -382,15 +382,13 @@ BYTE Main6809Board::extendedIrqStatus()
 
 void Main6809Board::refreshDmaCompletion()
 {
-    bool anyComplete=false;
     bool irqComplete=false;
     for(unsigned channel=0;channel<4;++channel) {
         if((ioRegisters_[0x50+channel]&0x80)==0)continue;
-        anyComplete=true;
         if((ioRegisters_[0x55]&(1u<<channel))!=0)irqComplete=true;
     }
-    // Common DEND reports any completed channel, independent of IRQ masks.
-    if(anyComplete)ioRegisters_[0x55]|=0x80;
+    // HD6844 ICR bit 7 reflects the enabled DEND sources (IRQ output).
+    if(irqComplete)ioRegisters_[0x55]|=0x80;
     else ioRegisters_[0x55]&=static_cast<BYTE>(~0x80);
     if(irqComplete)mainIrqSources_|=0x10;
     else mainIrqSources_&=static_cast<BYTE>(~0x10);

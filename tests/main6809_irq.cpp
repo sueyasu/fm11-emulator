@@ -58,13 +58,13 @@ bool dmaUsesFd55Mask()
     b.writeCpu(0xfd02, 0xff);
     b.writeCpu(0xfd55, 0);    // all DMA IRQs disabled
     b.writeCpu(0xfd18, 0x80); // actual FDD-to-memory DMA completion
-    if ((b.readCpu(0xfd55) & 0x80) == 0 || b.irqPending()) return false;
+    if ((b.readCpu(0xfd55) & 0x80) != 0 || b.irqPending()) return false;
     b.writeCpu(0xfd55, 0x02); // CH1 only: CH0 completion stays masked
     if (b.irqPending()) return false;
     b.writeCpu(0xfd55, 0x01); // enable IRQ for completed CH0
-    if (b.readCpu(0xfd03) != 0x10) return false;
+    if (b.readCpu(0xfd03) != 0x10 || b.readCpu(0xfd55)!=0x81) return false;
     b.writeCpu(0xfd55, 0);    // mask without acknowledging DEND
-    if (b.irqPending() || (b.readCpu(0xfd55) & 0x80) == 0) return false;
+    if (b.irqPending() || (b.readCpu(0xfd55) & 0x80) != 0) return false;
     b.writeCpu(0xfd50, 0x04); // acknowledge CH0 completion
     return (b.readCpu(0xfd55) & 0x80) == 0 && !b.irqPending();
 }
