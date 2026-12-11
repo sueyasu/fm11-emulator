@@ -47,5 +47,15 @@ int main()
     b.writeCpu(0xfd18,0x80);
     if(b.readCpu(0xfd40)!=0x40 || b.readCpu(0xfd41)!=0 ||
        b.readCpu(0xfd42)!=1 || b.readCpu(0xfd43)!=0)return 5;
+    // A single-sector write can consume part of a larger DMA block.
+    setup(b,0x4000,3);
+    b.writeCpu(0xfd42,2);
+    for(unsigned i=0;i<256;++i)b.writeCpu(WORD(0x4000+i),BYTE(i^0x62));
+    b.writeCpu(0xfd50,0x05);b.writeCpu(0xfd18,0xa0);
+    if(b.readCpu(0xfd18)!=0 || b.readCpu(0xfd40)!=0x41 ||
+       b.readCpu(0xfd41)!=0 || b.readCpu(0xfd42)!=1 ||
+       b.readCpu(0xfd43)!=0 || (b.readCpu(0xfd50)&0xc0)!=0x40)return 6;
+    result=b.floppyImage();
+    for(unsigned i=0;i<256;++i)if(result[512+i]!=BYTE(i^0x62))return 7;
     return 0;
 }
