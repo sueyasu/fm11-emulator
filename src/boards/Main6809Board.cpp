@@ -265,6 +265,10 @@ void Main6809Board::readFloppySector()
         }
         // The completed 256-byte transfer advances the channel address and
         // exhausts the byte count, as a DMA engine would do.
+        // DMA consumes the entire FDC request; do not leave PIO DRQ
+        // or a stale data offset after completing the DMA block.
+        floppyOffset_=256;
+        floppyStatus_=0;
         advanceDmaChannel(0,transfer);
     }
     ++fdcReadSuccesses_;
