@@ -794,9 +794,9 @@ int main(int argc,char** argv) {
             applyPauseState();
         }
 #ifdef FM11_SETTINGS_GUI
-        // Reset without applying keeps the existing hardware and mounted
-        // images. Apply+Reset stages a completely new Machine while its
-        // predecessor remains available for rollback if configuration fails.
+        // GUI Reset always cold-boots a new Machine. Keep the old guest
+        // parked for rollback until ROMs and current media are reopened.
+        // Machine::reset remains available for hardware-level reset tests.
         auto runGuiReset=[&](bool restorePaused) {
             redrawRequested=true;
             const bool apply=settingsGui->hasPendingApply();
@@ -813,10 +813,10 @@ int main(int argc,char** argv) {
                 if(!imageSync.syncPending())
                     throw std::runtime_error("host disk image synchronization failed");
 
-                if(!apply) {
+                if(testKanji) {
+                    // The ROM gallery is not a running guest machine.
                     machine->reset();
                     if(monitor)monitor->clearResetStop();
-                    // Machine::reset preserves the parked state of each source.
                     cpuResumeGeneration.fetch_add(1,std::memory_order_release);
                 } else {
                     // No guest worker may retain references into old Machine.
@@ -863,20 +863,34 @@ int main(int argc,char** argv) {
                     };
 
                     try {
-                        config=settingsGui->applied();
-                        romPath=config.displayRom;
-                        rom6809=config.main6809Rom;
-                        rom8088=config.main8088Rom;
-                        ankPath=config.ankRom;
-                        kanjiPath=config.kanjiRom;
-                        kanji2Path=config.kanji2Rom;
-                        bootDip=config.bootDip();
+                        if(apply) {
+                            config=settingsGui->applied();
+                            romPath=config.displayRom;
+                            rom6809=config.main6809Rom;
+                            rom8088=config.main8088Rom;
+                            ankPath=config.ankRom;
+                            kanjiPath=config.kanjiRom;
+                            kanji2Path=config.kanji2Rom;
+                            bootDip=config.bootDip();
+                        } else {
+                            // Retain actual running settings, including CLI
+                            // ROM/DIP overrides and live media changes.
+                            if(oldFloppies) {
+                                for(unsigned ch=0;ch<2;++ch)
+                                    for(unsigned drive=0;drive<4;++drive)
+                                        (ch?config.floppy2hd:config.floppy2d)[drive]=
+                                            oldFloppies->path(ch,drive);
+                            }
+                        }
                         // Explicit CLI startup media was already reflected
                         // in SettingsGui. Do not reapply its old override.
                         floppyPath.clear();
                         machine=std::make_unique<Machine>();
                         configureMachine(false);
-                        configureSerial();
+                        if(apply)configureSerial();
+                        // Without a configuration change preserve the host
+                        // serial endpoint (in particular the existing PTY).
+                        else serial=std::move(oldSerial);
                     } catch(...) {
                         // Keep the old machine and its mounts unchanged.
                         const auto failure=std::current_exception();
@@ -912,12 +926,14 @@ int main(int argc,char** argv) {
                     imageSync.pruneUnreferencedImages();
                     audio=std::make_unique<SdlBeeper>(
                         machine->systemBoard().beeperDevice());
-                    high=config.displayHeight==400;
+                    if(apply)high=config.displayHeight==400;
                     if(high!=oldHigh)ui.setMode(high);
+                    frameGate=DisplayFrameGate{};
                     // Leave the new workers parked until reset finalization.
                     startNewWorkers(true);
                 }
-                std::cerr<<(apply?"reset with staged configuration":"machine reset")
+                std::cerr<<(apply?"reset with staged configuration":
+                             testKanji?"display reset":"machine reset (cold boot)")
                          <<" (previously "<<(restorePaused?"paused":"running")<<")\n";
             } catch(const std::exception& e) {
                 error=e.what();
