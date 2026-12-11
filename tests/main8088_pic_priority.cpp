@@ -66,12 +66,13 @@ int main()
     eventBus.refreshSystemIrq();
     if(!eventBus.interruptPending() || eventBus.acknowledgeInterrupt()!=11)return 20;
     if(eventBus.readIo(0xfd04)!=1)return 21;
-    // Interleave AFF3 polling between the guest's FD04 read and write.
-    // Previously this reasserted IRQ3, leaving a stale PIC request after ACK.
+    // AFF3 retries between FD04 read and ACK reassert the hardware
+    // ATTENTION latch, but must not queue another IRQ3 in the 8088 PIC.
     eventBus.refreshSystemIrq();
     for(unsigned i=0;i<4;++i) {
-        if(sub.readMemory(0xaff3)!=0 || board->eventStatus()!=0)return 36;
+        if(sub.readMemory(0xaff3)!=0 || board->eventStatus()!=1)return 36;
         eventBus.refreshSystemIrq();
+        if(eventBus.readIo(0x00)&0x08)return 41; // PIC IRR, even during ISR
     }
     if(eventBus.readIo(0xfd22)!=0x41)return 37;
     eventBus.writeIo(0xfd04,0);
