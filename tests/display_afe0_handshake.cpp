@@ -25,8 +25,7 @@ int main() {
     board.reset();
     if(sub.busyStatus()!=0x80 || (sub.readMemory(0xafe0)&1u) ||
        board.subCpuStatus()!=0x80)return 6;
-    // Exercise the stock-family READY wait using a synthetic program,
-    // not proprietary ROM bytes. IRQ/FIRQ are masked at reset.
+    // READY wait is independent of ROM identity. IRQ/FIRQ are masked at reset.
     for(bool stock:{false,true}) {
         DisplaySubsystem::RomImage rom{};
         const BYTE program[]={0x86,1,0xb7,0xaf,0xe0, // READY write
@@ -44,27 +43,19 @@ int main() {
         auto& cpu=board.displayCpu();
         cpu.executeOne();cpu.executeOne();
         if(cpu.pc()!=0xb005 || board.subCpuStatus()!=0)return 7;
-        if(stock) {
-            if(cpu.executeOne() || cpu.pc()!=0xb005)return 8;
-            // Raw masked IRQ releases READY wait, but not external HALT.
-            board.writeIo(0xfd05,0xc0);
-            if(cpu.executeOne() || cpu.pc()!=0xb005)return 9;
-            board.writeIo(0xfd05,0x40);
-            if(!cpu.executeOne() || cpu.pc()!=0xb006)return 10;
-            board.writeIo(0xfd05,0);
-            // HALT set FD05 BUSY. Publish READY again without HALT.
-            cpu.write(0xafe0,1);
-            sub.requestSubIrq();
-            if(!cpu.executeOne() || cpu.pc()!=0xb009)return 11;
-            sub.setSubIrq(false);
-            if(cpu.executeOne() || cpu.pc()!=0xb009)return 12;
-            sub.signalSubFirq(1);
-            if(!cpu.executeOne() || cpu.pc()!=0xb00a)return 13;
-        } else {
-            if(!cpu.executeOne() || cpu.pc()!=0xb006)return 14;
-            if(!cpu.executeOne() || cpu.pc()!=0xb009)return 15;
-            if(!cpu.executeOne() || cpu.pc()!=0xb00a)return 16;
-        }
+        if(cpu.executeOne() || cpu.pc()!=0xb005)return 8;
+        // HALT clears READY wait even without CANCEL or an NMI.
+        board.writeIo(0xfd05,0x80);
+        if(cpu.executeOne() || cpu.pc()!=0xb005)return 9;
+        board.writeIo(0xfd05,0);
+        if(!cpu.executeOne() || cpu.pc()!=0xb006)return 10;
+        cpu.write(0xafe0,1);
+        sub.requestSubIrq();
+        if(!cpu.executeOne() || cpu.pc()!=0xb009)return 11;
+        sub.setSubIrq(false);
+        if(cpu.executeOne() || cpu.pc()!=0xb009)return 12;
+        sub.signalSubFirq(1);
+        if(!cpu.executeOne() || cpu.pc()!=0xb00a)return 13;
     }
     std::cout<<"PASS: sub AFE0 BUSY/READY -> main FD05 status; separate AFF0 SUB EVENT\n";
     return 0;

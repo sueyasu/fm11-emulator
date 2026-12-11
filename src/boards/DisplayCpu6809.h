@@ -13,11 +13,11 @@ public:
     explicit DisplayCpu6809(DisplaySubsystem& display):Cpu6x09(false),display_(display) {}
     BYTE read(WORD address) override {
         const BYTE value=display_.readMemory(address);
-        if(stockReadyWait_ && address==0xafe0 && (value&1))readyWait_=true;
+        if(address==0xafe0 && (value&1))readyWait_=true;
         if(idleTraceEnabled_) {
-            // Stock READY reads arm the wait latch; other device reads
+            // READY reads arm the wait latch; other device reads
             // are also conservatively excluded from heuristic idle scans.
-            if(address>=0xa000 && address<0xb000 && (address!=0xafe0 || stockReadyWait_))
+            if(address>=0xa000 && address<0xb000)
                 idleTraceUnsafe_=true;
             idleTraceReads_^=(std::uint64_t(address)<<8)|value;
             idleTraceReads_*=1099511628211ULL;
@@ -28,7 +28,7 @@ public:
     void write(WORD address,BYTE value) override {
         if(idleTraceEnabled_)idleTraceUnsafe_=true;
         display_.writeMemory(address,value);
-        if(stockReadyWait_ && address==0xafe0 && (value&1))readyWait_=true;
+        if(address==0xafe0 && (value&1))readyWait_=true;
         if(memoryAccessObserver_)memoryAccessObserver_(address,true,value);
     }
     void setMemoryAccessObserver(std::function<void(WORD,bool,BYTE)> fn) {
@@ -38,7 +38,6 @@ public:
     bool is6309Enabled() const {return isEnhanced();}
     void resetCpu() {
         readyWait_=false;
-        stockReadyWait_=display_.stockReadyWait();
         resetEngine();
         nmiPhaseNs_=0;
         nmiPending_=false;
@@ -77,6 +76,8 @@ public:
     // to the idle BRA without executing a foreground scan.
     std::uint64_t interruptActivity() const {return interruptActivity_;}
     bool nmiPending() const {return nmiPending_.load(std::memory_order_acquire);}
+    // Called under the display bus lock when FD05 asserts external HALT.
+    void clearReadyWait() {readyWait_=false;}
     bool executeOne() {
         // Keyboard scanning is a peripheral operation, not a sub-CPU
         // instruction. Keep it running even with the CPU held in HALT.
@@ -121,7 +122,7 @@ public:
     std::uint64_t idleTraceReads() const {return idleTraceReads_;}
     std::uint16_t pc() const {return programCounter();}
 private:
-    bool stockReadyWait_=false,readyWait_=false;
+    bool readyWait_=false;
     bool idleTraceEnabled_=false,idleTraceUnsafe_=false;
     std::uint64_t idleTraceReads_=0;
     std::uint64_t nmiPhaseNs_=0;

@@ -43,6 +43,8 @@ private:
     void advanceSlice(std::uint64_t ns) {
         auto& sub=board_.displayCpu();
         if(board_.displaySubsystem().haltRequested()) {
+            // Keyboard peripheral ticks are serviced even during HALT.
+            sub.executeOne();
             credit_=0;
             nanosecondFraction_=0;
             return;
