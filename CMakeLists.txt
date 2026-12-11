@@ -157,6 +157,34 @@ if(FM11_LWASM_EXECUTABLE)
     endif()
 endif()
 
+# Generate the redistributable font ROMs from the tracked inputs.
+# Python is optional for core-only builds, as are the firmware assemblers.
+find_package(Python3 3.10 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    set(FM11_COMPAT_ROM_DIR "${CMAKE_CURRENT_BINARY_DIR}/roms/compatible")
+    set(FM11_COMPAT_FONT_OUTPUTS
+        "${FM11_COMPAT_ROM_DIR}/ank.bin"
+        "${FM11_COMPAT_ROM_DIR}/kanji.bin"
+        "${FM11_COMPAT_ROM_DIR}/kanji2.bin"
+        "${FM11_COMPAT_ROM_DIR}/font-provenance.json")
+    add_custom_command(OUTPUT ${FM11_COMPAT_FONT_OUTPUTS}
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_compatible_font_roms.py"
+            --shinonome-ank "${CMAKE_CURRENT_SOURCE_DIR}/fonts/shnm8x16r.bdf"
+            --shinonome-kanji "${CMAKE_CURRENT_SOURCE_DIR}/fonts/shnmk16.bdf"
+            --unscii "${CMAKE_CURRENT_SOURCE_DIR}/fonts/unscii-16.hex"
+            --k8x12 "${CMAKE_CURRENT_SOURCE_DIR}/fonts/k8x12.bdf"
+            --output "${FM11_COMPAT_ROM_DIR}"
+            --provenance "${FM11_COMPAT_ROM_DIR}/font-provenance.json"
+        DEPENDS tools/make_compatible_font_roms.py tools/fm11_kanji2_address.py
+                fonts/shnm8x16r.bdf fonts/shnmk16.bdf fonts/unscii-16.hex fonts/k8x12.bdf
+        COMMENT "Generating compatible ANK and Kanji ROMs"
+        VERBATIM)
+    add_custom_target(fm11-compatible-fonts ALL DEPENDS ${FM11_COMPAT_FONT_OUTPUTS})
+else()
+    message(STATUS "Python 3.10+ not found: compatible font ROM generation disabled")
+endif()
+
 # SDL2 is optional. Headless targets and existing regression tests remain
 # buildable on systems without the development package.
 option(FM11_BUILD_SDL "Build SDL2 window frontend when SDL2 is available" ON)
@@ -284,6 +312,12 @@ if(FM11_BUILD_SDL)
             endif()
         endif()
         target_link_libraries(fm11-sdl PRIVATE fm11_core)
+        foreach(firmware_target fm11-compatible-boot6809 fm11-compatible-boot8088
+                                fm11-compatible-display fm11-compatible-fonts)
+            if(TARGET ${firmware_target})
+                add_dependencies(fm11-sdl ${firmware_target})
+            endif()
+        endforeach()
         target_compile_definitions(fm11-sdl PRIVATE
             FM11_DISASM_SCRIPT="${CMAKE_CURRENT_SOURCE_DIR}/tools/disassemble.py")
         if(FM11_BUILD_TESTS)
@@ -304,6 +338,14 @@ if(FM11_BUILD_SDL)
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/sdl_no_gui_integration.py
                         $<TARGET_FILE:fm11-sdl>)
                 set_tests_properties(sdl_no_gui_integration PROPERTIES TIMEOUT 20)
+                if(TARGET fm11-compatible-boot6809 AND TARGET fm11-compatible-boot8088
+                   AND TARGET fm11-compatible-display AND TARGET fm11-compatible-fonts)
+                    add_test(NAME sdl_builtin_roms
+                        COMMAND ${Python3_EXECUTABLE}
+                            ${CMAKE_CURRENT_SOURCE_DIR}/tests/sdl_builtin_roms.py
+                            $<TARGET_FILE:fm11-sdl>)
+                    set_tests_properties(sdl_builtin_roms PROPERTIES TIMEOUT 30)
+                endif()
             endif()
         endif()
         if(TARGET SDL2::SDL2)

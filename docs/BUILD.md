@@ -48,7 +48,7 @@ cmake --build build-release --target fm11-compatible-boot8088
 cmake --build build-release --target fm11-compatible-display
 ```
 
-互換 ANK・漢字 ROM は、リポジトリ内の `fonts/` に収録されたフォントから別途生成します。追加のフォント取得は不要です。
+互換 ANK・漢字 ROM は、Python 3.10 以降が検出されると、リポジトリ内の `fonts/` から通常の CMake ビルド時に自動生成されます。追加のフォント取得は不要です。個別に生成する場合は `cmake --build build-release --target fm11-compatible-fonts` を実行してください。手動生成する場合は以下のコマンドも利用できます。
 
 ```sh
 python3 tools/make_compatible_font_roms.py \
@@ -60,6 +60,8 @@ python3 tools/make_compatible_font_roms.py \
 ```
 
 詳細は [フォント生成手順](../roms/compatible/FONTS.md) を参照してください。入力フォントの著作権・ライセンス表示は配布時にも保持してください。Ubuntu 24.04 LTS (amd64) 用 deb の作成・検証手順は [PACKAGING.md](PACKAGING.md) を参照してください。
+
+7個の互換 ROM が生成されていれば、インストールせず `./build-release/fm11-sdl`（開発用では `./build/fm11-sdl`）で起動できます。既存設定の `builtin` は実行ファイルの隣の `roms/compatible/` を参照します。作業ディレクトリーには依存せず、インストール済みの別バージョンの ROM も使用しません。設定ファイルが存在しない場合は互換 ROM がデフォルトになります。明示した ROM パスと既存設定は維持されます。
 
 設定ファイル例は [EX](../config/fm11emu.conf.example) および [BS](../config/fm11bs.conf.example) を参照し、生成した ROM やディスクのパスを指定します。
 
