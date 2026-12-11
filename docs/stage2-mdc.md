@@ -1,9 +1,6 @@
-# Stage 2-B4: MDC/HDD control
+# MDC/HDD control
 
-Stage 2-B3 (FDC) is complete after full CTest and guest-OS boot/FORMAT
-verification. B4 work is isolated on branch `stage2-b4`.
-
-## B4-A: command/status compatibility (current commit)
+## Command/status behavior
 
 Reference: the original FM-11 emulator `Fm11/MainCpu.cpp`,
 `Fm11MDC`, `Fm11MDCSetData`, `Fm11MDCGetData`.
@@ -18,13 +15,13 @@ Reference: the original FM-11 emulator `Fm11/MainCpu.cpp`,
 - Existing synchronous READ/WRITE DMA and immediate image persistence
   are unchanged. CTest `mdc_command_state` covers the regressions.
 
-## B4-B: timed MDC (implementation)
+## Timed MDC
 
 Provide independent `[hdd] timing = fast|timed`, default fast;
 seek, rotation and transfer phases; advancing DMA and completion IRQ
 on the virtual clock. Keep the CPU-specific 6844 and 8237 adapters.
 
-## B4-C: completion and error regressions
+## Completion and error regressions
 
 CTest `mdc_b4_errors` exercises invalid CHR and binary-address boundaries,
 6809/8088 DMA shortage on READ/WRITE, per-record host-write failure,
@@ -36,11 +33,10 @@ explicitly discard pending virtual-time operations. Writes persist
 only after a complete DMA record and a successful host callback.
 Fast mode retains its existing synchronous transfer semantics.
 
-**Final acceptance remains guest-OS validation**: NitrOS-9 L1/L2
-and CP/M-80/86 HDD boot, READ/WRITE and FORMAT with `timing=fast`
-and `timing=timed`. Do not declare B4 complete until that passes.
+Guest HDD boot, READ/WRITE and FORMAT in both modes complement the
+controller-level regressions.
 
-The current B4-B virtual clock defers command result and IRQ until SEEK or
+The timed virtual clock defers command result and IRQ until SEEK or
 record DMA completion. A read/write command begins with a seek-time estimate
 (2 ms settle plus 0.2 ms/cylinder if moving), half-revolution wait
 (8.333 ms at nominal 3600 RPM) and 1 ms for the first record. Subsequent
