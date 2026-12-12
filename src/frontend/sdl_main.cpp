@@ -28,6 +28,7 @@
 #include <SDL.h>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <iomanip>
 #include <memory>
@@ -108,7 +109,7 @@ struct Window {
     SDL_Renderer* renderer=nullptr;
     SDL_Texture* texture=nullptr;
     SDL_GLContext glContext=nullptr;
-    bool aspect43=false;
+    double aspect=0;
     std::unique_ptr<OpenGlRenderer> glRenderer;
     ~Window() {
         // GL resources must be destroyed while their context is current.
@@ -126,7 +127,7 @@ struct Window {
                                        SDL_TEXTUREACCESS_STREAMING,640,height);
             if(!texture)throw std::runtime_error(SDL_GetError());
         }
-        SDL_SetWindowSize(window,960,aspect43?720:600);
+        SDL_SetWindowSize(window,960,aspect>0?static_cast<int>(std::lround(960/aspect)):600);
     }
 };
 std::vector<BYTE> readDiskImage(const std::string& path) {
@@ -147,7 +148,7 @@ std::uint64_t parseCount(const std::string& text) {
     return value;
 }
 void usage() {
-    std::cout<<"usage: fm11-sdl [--no-gui] [--run-for-ms N] [--rom FILE] [--6809-rom FILE] [--high] [--cycles N] [--test-kanji] [--main-rom FILE] [--ank-rom FILE] [--kanji-rom FILE] [--kanji2-rom FILE] [--test-kanji-level 1|2] [--floppy-2d FILE | --floppy-2hd FILE] [--floppy-drive 0..3] [--boot-dip VALUE] [--config FILE] [--8088-rom FILE] [--cpu-speed] [--display-idle off|auto] [--speed 0..20] [--display-speed auto|0..20] [--display-speed-limit auto|0..20] [--renderer auto|gl|software] [--scanlines] [--aspect-4-3] [--monitor] [--breakpoint ADDR]...\n"
+    std::cout<<"usage: fm11-sdl [--no-gui] [--run-for-ms N] [--rom FILE] [--6809-rom FILE] [--high] [--cycles N] [--test-kanji] [--main-rom FILE] [--ank-rom FILE] [--kanji-rom FILE] [--kanji2-rom FILE] [--test-kanji-level 1|2] [--floppy-2d FILE | --floppy-2hd FILE] [--floppy-drive 0..3] [--boot-dip VALUE] [--config FILE] [--8088-rom FILE] [--cpu-speed] [--display-idle off|auto] [--speed 0..20] [--display-speed auto|0..20] [--display-speed-limit auto|0..20] [--renderer auto|gl|software] [--scanlines] [--aspect W:H] [--aspect-4-3] [--monitor] [--breakpoint ADDR]...\n"
              <<"  Floppy options accept RAW or D88 (format detected by image size/content).\n"
              <<"  ROM defaults to [display_cpu].rom (external/roms/display6809.bin); CPU ROM paths may be set in the config file\n"
              <<"  Initial window height: [display].height=200|400 (default 400); --high forces 400\n"
@@ -167,7 +168,8 @@ void usage() {
              <<"  --display-speed-limit N|auto: upper multiplier (default auto: no ceiling; same as 0).\n"
              <<"             0 means unlimited; PTM/NMI and disk clocks are independent.\n"
              <<"  --renderer auto (default): prefer OpenGL 3.3, fall back to software.\n"
-             <<"  --aspect-4-3: experimental 4:3 CRT scaling via SDL_RenderCopy (software backend).\n"
+             <<"  --aspect W:H: experimental CRT scaling via SDL_RenderCopy (software backend).\n"
+             <<"  --aspect-4-3: alias for --aspect 4:3.\n"
              <<"  200-line display uses 2x vertical pixels; --scanlines adds CRT-style dark rows.\n"
              <<"  Mode is user-selected until hardware mode bits are decoded.\n";
 }
@@ -179,7 +181,7 @@ int main(int argc,char** argv) {
         int mainSpeedOverride=-2,displaySpeedOverride=-2,displayLimitOverride=-2;
         std::string rendererMode="auto";
         bool scanlines=false;
-        bool aspect43=false;
+        double aspect=0;
         bool noGui=false;
         std::uint64_t runForMs=0;
         bool testKanji=false;
@@ -198,7 +200,25 @@ int main(int argc,char** argv) {
             if(arg=="--no-gui"){noGui=true;continue;}
             if(arg=="--high"){high=true;highOverridden=true;continue;}
             if(arg=="--scanlines"){scanlines=true;continue;}
-            if(arg=="--aspect-4-3"){aspect43=true;continue;}
+            if(arg=="--aspect-4-3"){aspect=4.0/3.0;continue;}
+            if(arg=="--aspect") {
+                if(i+1>=argc)throw std::invalid_argument("--aspect requires W:H");
+                const std::string ratio=argv[++i];
+                const auto colon=ratio.find(':');
+                if(colon==std::string::npos)
+                    throw std::invalid_argument("--aspect requires W:H");
+                const auto parsePart=[](const std::string& part) {
+                    std::size_t end=0;
+                    const double value=std::stod(part,&end);
+                    if(end!=part.size() || !std::isfinite(value) || value<=0)
+                        throw std::invalid_argument("--aspect requires positive finite W:H");
+                    return value;
+                };
+                aspect=parsePart(ratio.substr(0,colon))/parsePart(ratio.substr(colon+1));
+                if(!std::isfinite(aspect) || aspect<0.25 || aspect>4)
+                    throw std::invalid_argument("--aspect ratio must be between 1:4 and 4:1");
+                continue;
+            }
             if(arg=="--test-kanji"){testKanji=true;continue;}
             if(arg=="--cpu-speed"){cpuSpeed=true;continue;}
             if(arg=="--monitor"){monitorEnabled=true;continue;}
@@ -253,10 +273,10 @@ int main(int argc,char** argv) {
                 else instructions=parseCount(argv[++i]);
             } else {usage();return 2;}
         }
-        if(aspect43) {
-            if(noGui)throw std::invalid_argument("--aspect-4-3 requires a GUI");
+        if(aspect>0) {
+            if(noGui)throw std::invalid_argument("--aspect requires a GUI");
             if(rendererMode=="gl")
-                throw std::invalid_argument("--aspect-4-3 requires the SDL software backend");
+                throw std::invalid_argument("--aspect requires the SDL software backend");
             rendererMode="software";
         }
         MachineConfig config=loadMachineConfig(configPath);
@@ -454,11 +474,11 @@ int main(int argc,char** argv) {
         std::unique_ptr<Sdl> sdl;
         if(!noGui)sdl=std::make_unique<Sdl>();
         Window ui;
-        ui.aspect43=aspect43;
+        ui.aspect=aspect;
         auto createWindow=[&](Uint32 flags) {
             return SDL_CreateWindow("FM-11 Emulator",
                  SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,960,
-                 aspect43?720:600,flags|SDL_WINDOW_RESIZABLE);
+                 aspect>0?static_cast<int>(std::lround(960/aspect)):600,flags|SDL_WINDOW_RESIZABLE);
         };
         if(!noGui && rendererMode!="software") {
             SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,3);
@@ -1329,14 +1349,16 @@ int main(int argc,char** argv) {
                     menuPixels+(availableHeight-400*scale)/2,
                     nativeW*scale,400*scale
                 };
-                if(aspect43) {
-                    // Fit a 4:3 guest rectangle below the menu. SDL
-                    // scales the unchanged 640x200/400 texture directly.
+                if(aspect>0) {
+                    // Fit the requested guest aspect below the menu.
+                    // SDL scales the unchanged 640x200/400 texture directly.
                     // The GUI remains in native window coordinates.
-                    const int unit=std::max(1,std::min(outputW/4,availableHeight/3));
-                    destination={ (outputW-4*unit)/2,
-                        menuPixels+(availableHeight-3*unit)/2,
-                        4*unit,3*unit };
+                    const int w=std::max(1,std::min(outputW,
+                        static_cast<int>(std::lround(availableHeight*aspect))));
+                    const int h=std::max(1,std::min(availableHeight,
+                        static_cast<int>(std::lround(w/aspect))));
+                    destination={ (outputW-w)/2,
+                        menuPixels+(availableHeight-h)/2,w,h };
                 }
                 // The emulator image stays untouched. Paint the letterbox
                 // margins dark gray, and draw a one-pixel border OUTSIDE

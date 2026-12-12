@@ -307,10 +307,13 @@ takes effect immediately. The Reset command applies staged settings.
 The renderer defaults to auto (OpenGL 3.3 with software fallback);
 `--renderer gl` requires OpenGL and `--renderer software`
 selects the software renderer. `--scanlines` enables dark CRT rows.
-The experimental `--aspect-4-3` option selects the SDL software backend
-and fits the guest texture into a 4:3 rectangle below the menu using
-SDL_RenderCopy. It does not change guest resolution or saved settings;
-it cannot be combined with `--renderer gl` or `--no-gui`.
+The experimental `--aspect W:H` option (e.g. `--aspect 10:7`) selects
+the SDL software backend and fits the guest texture into the requested
+aspect ratio below the menu using SDL_RenderCopy. Positive decimal
+components are accepted, with ratios from 1:4 to 4:1.
+`--aspect-4-3` is an alias for `--aspect 4:3`. The option does not
+change guest resolution or saved settings; it cannot be combined
+with `--renderer gl` or `--no-gui`.
 
 Full-system headless mode uses the same runtime without initializing SDL:
 
