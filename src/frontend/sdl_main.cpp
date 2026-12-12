@@ -108,6 +108,7 @@ struct Window {
     SDL_Renderer* renderer=nullptr;
     SDL_Texture* texture=nullptr;
     SDL_GLContext glContext=nullptr;
+    bool aspect43=false;
     std::unique_ptr<OpenGlRenderer> glRenderer;
     ~Window() {
         // GL resources must be destroyed while their context is current.
@@ -125,7 +126,7 @@ struct Window {
                                        SDL_TEXTUREACCESS_STREAMING,640,height);
             if(!texture)throw std::runtime_error(SDL_GetError());
         }
-        SDL_SetWindowSize(window,960,600);
+        SDL_SetWindowSize(window,960,aspect43?720:600);
     }
 };
 std::vector<BYTE> readDiskImage(const std::string& path) {
@@ -146,7 +147,7 @@ std::uint64_t parseCount(const std::string& text) {
     return value;
 }
 void usage() {
-    std::cout<<"usage: fm11-sdl [--no-gui] [--run-for-ms N] [--rom FILE] [--6809-rom FILE] [--high] [--cycles N] [--test-kanji] [--main-rom FILE] [--ank-rom FILE] [--kanji-rom FILE] [--kanji2-rom FILE] [--test-kanji-level 1|2] [--floppy-2d FILE | --floppy-2hd FILE] [--floppy-drive 0..3] [--boot-dip VALUE] [--config FILE] [--8088-rom FILE] [--cpu-speed] [--display-idle off|auto] [--speed 0..20] [--display-speed auto|0..20] [--display-speed-limit auto|0..20] [--renderer auto|gl|software] [--scanlines] [--monitor] [--breakpoint ADDR]...\n"
+    std::cout<<"usage: fm11-sdl [--no-gui] [--run-for-ms N] [--rom FILE] [--6809-rom FILE] [--high] [--cycles N] [--test-kanji] [--main-rom FILE] [--ank-rom FILE] [--kanji-rom FILE] [--kanji2-rom FILE] [--test-kanji-level 1|2] [--floppy-2d FILE | --floppy-2hd FILE] [--floppy-drive 0..3] [--boot-dip VALUE] [--config FILE] [--8088-rom FILE] [--cpu-speed] [--display-idle off|auto] [--speed 0..20] [--display-speed auto|0..20] [--display-speed-limit auto|0..20] [--renderer auto|gl|software] [--scanlines] [--aspect-4-3] [--monitor] [--breakpoint ADDR]...\n"
              <<"  Floppy options accept RAW or D88 (format detected by image size/content).\n"
              <<"  ROM defaults to [display_cpu].rom (external/roms/display6809.bin); CPU ROM paths may be set in the config file\n"
              <<"  Initial window height: [display].height=200|400 (default 400); --high forces 400\n"
@@ -166,6 +167,7 @@ void usage() {
              <<"  --display-speed-limit N|auto: upper multiplier (default auto: no ceiling; same as 0).\n"
              <<"             0 means unlimited; PTM/NMI and disk clocks are independent.\n"
              <<"  --renderer auto (default): prefer OpenGL 3.3, fall back to software.\n"
+             <<"  --aspect-4-3: experimental 4:3 CRT scaling via SDL_RenderCopy (software backend).\n"
              <<"  200-line display uses 2x vertical pixels; --scanlines adds CRT-style dark rows.\n"
              <<"  Mode is user-selected until hardware mode bits are decoded.\n";
 }
@@ -177,6 +179,7 @@ int main(int argc,char** argv) {
         int mainSpeedOverride=-2,displaySpeedOverride=-2,displayLimitOverride=-2;
         std::string rendererMode="auto";
         bool scanlines=false;
+        bool aspect43=false;
         bool noGui=false;
         std::uint64_t runForMs=0;
         bool testKanji=false;
@@ -195,6 +198,7 @@ int main(int argc,char** argv) {
             if(arg=="--no-gui"){noGui=true;continue;}
             if(arg=="--high"){high=true;highOverridden=true;continue;}
             if(arg=="--scanlines"){scanlines=true;continue;}
+            if(arg=="--aspect-4-3"){aspect43=true;continue;}
             if(arg=="--test-kanji"){testKanji=true;continue;}
             if(arg=="--cpu-speed"){cpuSpeed=true;continue;}
             if(arg=="--monitor"){monitorEnabled=true;continue;}
@@ -248,6 +252,12 @@ int main(int argc,char** argv) {
                 }
                 else instructions=parseCount(argv[++i]);
             } else {usage();return 2;}
+        }
+        if(aspect43) {
+            if(noGui)throw std::invalid_argument("--aspect-4-3 requires a GUI");
+            if(rendererMode=="gl")
+                throw std::invalid_argument("--aspect-4-3 requires the SDL software backend");
+            rendererMode="software";
         }
         MachineConfig config=loadMachineConfig(configPath);
         fm11::setBundledDefaults(config,configPath);
@@ -444,10 +454,11 @@ int main(int argc,char** argv) {
         std::unique_ptr<Sdl> sdl;
         if(!noGui)sdl=std::make_unique<Sdl>();
         Window ui;
+        ui.aspect43=aspect43;
         auto createWindow=[&](Uint32 flags) {
             return SDL_CreateWindow("FM-11 Emulator",
                  SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,960,
-                 600,flags|SDL_WINDOW_RESIZABLE);
+                 aspect43?720:600,flags|SDL_WINDOW_RESIZABLE);
         };
         if(!noGui && rendererMode!="software") {
             SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,3);
@@ -1313,11 +1324,20 @@ int main(int argc,char** argv) {
 #endif
                 const int availableHeight=std::max(0,outputH-menuPixels);
                 const int scale=std::max(1,std::min(outputW/nativeW,availableHeight/400));
-                const SDL_Rect destination{
+                SDL_Rect destination{
                     (outputW-nativeW*scale)/2,
                     menuPixels+(availableHeight-400*scale)/2,
                     nativeW*scale,400*scale
                 };
+                if(aspect43) {
+                    // Fit a 4:3 guest rectangle below the menu. SDL
+                    // scales the unchanged 640x200/400 texture directly.
+                    // The GUI remains in native window coordinates.
+                    const int unit=std::max(1,std::min(outputW/4,availableHeight/3));
+                    destination={ (outputW-4*unit)/2,
+                        menuPixels+(availableHeight-3*unit)/2,
+                        4*unit,3*unit };
+                }
                 // The emulator image stays untouched. Paint the letterbox
                 // margins dark gray, and draw a one-pixel border OUTSIDE
                 // the screen rectangle whenever those pixels are visible.
@@ -1332,10 +1352,11 @@ int main(int argc,char** argv) {
                     SDL_SetRenderDrawBlendMode(ui.renderer,SDL_BLENDMODE_BLEND);
                     SDL_SetRenderDrawColor(ui.renderer,0,0,0,128);
                     for(int line=0;line<200;++line) {
+                        const int y0=(line*2+1)*destination.h/400;
+                        const int y1=(line*2+2)*destination.h/400;
                         const SDL_Rect stripe{destination.x,
-                            destination.y+(line*2+1)*scale,
-                            destination.w,scale};
-                        SDL_RenderFillRect(ui.renderer,&stripe);
+                            destination.y+y0,destination.w,y1-y0};
+                        if(stripe.h>0)SDL_RenderFillRect(ui.renderer,&stripe);
                     }
                     SDL_SetRenderDrawBlendMode(ui.renderer,SDL_BLENDMODE_NONE);
                 }
