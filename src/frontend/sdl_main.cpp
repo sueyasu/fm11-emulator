@@ -419,29 +419,31 @@ int main(int argc,char** argv) {
                         }
                     }
                 }
-                if(!config.hddImage.empty()) {
+                for(unsigned drive=0;drive<config.hddImages.size();++drive) {
+                    auto& path=config.hddImages[drive];
+                    if(path.empty())continue;
                     auto hdd=machine->systemBoard().hddDevice();
                     std::shared_ptr<HostImageSync::Image> ownedImage;
                     try {
-                        const auto image=readDiskImage(config.hddImage);
+                        const auto image=readDiskImage(path);
                         // Open the writable backing file before installing
                         // the medium, so an open failure leaves HDD absent.
-                        ownedImage=imageSync.open(config.hddImage);
+                        ownedImage=imageSync.open(path);
                         MdcHddDevice::HostWrite writer=[ownedImage](std::size_t offset,
                                                    const BYTE* data,std::size_t length) {
                             return ownedImage->write(offset,data,length);
                         };
-                        hdd->load(image);
-                        hdd->setHostWriter(std::move(writer));
+                        hdd->load(image,drive);
+                        hdd->setHostWriter(std::move(writer),drive);
                     } catch(const std::exception& e) {
                         imageSync.unregisterImage(ownedImage);
                         if(!startup)throw;
-                        std::cerr<<"Warning: ejecting MDC HDD0: "<<config.hddImage
+                        std::cerr<<"Warning: ejecting MDC HDD"<<drive<<": "<<path
                                  <<" ("<<e.what()<<")\n";
-                        config.hddImage.clear();
+                        path.clear();
                     }
-                    if(!config.hddImage.empty())
-                        std::cerr<<"Mounted MDC HDD0: "<<config.hddImage<<"\n";
+                    if(!path.empty())
+                        std::cerr<<"Mounted MDC HDD"<<drive<<": "<<path<<"\n";
                 }
             }
         }

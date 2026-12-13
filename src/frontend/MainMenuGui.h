@@ -161,18 +161,25 @@ public:
                     }
                 }
                 ImGui::Separator();
-                const auto& hdd=settings.edited().hddImage;
-                const auto hddLabel=std::string("HDD: ")+
-                    (hdd.empty()?fm11::i18n::translate("(empty)"):std::filesystem::path(hdd).filename().string());
-                if(ImGui::BeginMenu(hddLabel.c_str())) {
-                    ImGui::TextDisabled("%s",fm11::i18n::translate("Selected:"));
-                    ImGui::TextWrapped("%s",hdd.empty()?fm11::i18n::translate("(no disk)"):hdd.c_str());
-                    ImGui::TextDisabled("%s",fm11::i18n::translate("HDD changes take effect on Reset."));
-                    ImGui::Separator();
-                    if(ImGui::MenuItem(fm11::i18n::translate("Choose image...")))
-                        pendingHdd_=true;
-                    if(ImGui::MenuItem(fm11::i18n::translate("Eject on Reset"),nullptr,false,!hdd.empty()))
-                        pendingHddEject_=true;
+                if(ImGui::BeginMenu("HDD")) {
+                    for(unsigned drive=0;drive<settings.applied().hddImages.size();++drive) {
+                        ImGui::PushID(int(drive));
+                        const auto& hdd=settings.applied().hddImages[drive];
+                        const auto label="HDD "+std::to_string(drive)+": "+
+                            (hdd.empty()?fm11::i18n::translate("(empty)"):std::filesystem::path(hdd).filename().string());
+                        if(ImGui::BeginMenu(label.c_str())) {
+                            ImGui::TextDisabled("%s",fm11::i18n::translate("Selected:"));
+                            ImGui::TextWrapped("%s",hdd.empty()?fm11::i18n::translate("(no disk)"):hdd.c_str());
+                            ImGui::TextDisabled("%s",fm11::i18n::translate("HDD changes take effect on Reset."));
+                            ImGui::Separator();
+                            if(ImGui::MenuItem(fm11::i18n::translate("Choose image...")))
+                                pendingHdd_=int(drive);
+                            if(ImGui::MenuItem(fm11::i18n::translate("Eject on Reset"),nullptr,false,!hdd.empty()))
+                                pendingHddEject_=int(drive);
+                            ImGui::EndMenu();
+                        }
+                        ImGui::PopID();
+                    }
                     ImGui::EndMenu();
                 }
                 ImGui::Separator();
@@ -349,16 +356,19 @@ public:
                     settings.stageFddPath(channel,drive,path);
                 },"Floppy images (D88 / RAW){.d88,.D88,.raw,.RAW,.img,.IMG,.dsk,.DSK,.2d,.2D,.2hd,.2HD,.bin,.BIN},All files{.*}");
         }
-        if(pendingHdd_) {
-            pendingHdd_=false;
-            if(filePicker_)filePicker_->open(window_,fm11::i18n::translate("Choose HDD image"),
-                settings.edited().hddImage,
-                [&settings](const std::string& path) {settings.stageHddPath(path);},
+        if(pendingHdd_>=0) {
+            const unsigned drive=static_cast<unsigned>(pendingHdd_);
+            pendingHdd_=-1;
+            if(filePicker_)filePicker_->open(window_,
+                std::string(fm11::i18n::translate("Choose HDD image"))+" ("+std::to_string(drive)+")",
+                settings.applied().hddImages[drive],
+                [&settings,drive](const std::string& path) {settings.stageHddPath(drive,path);},
                 FilePickerGui::hddImageFilters);
         }
-        if(pendingHddEject_) {
-            pendingHddEject_=false;
-            settings.stageHddPath({});
+        if(pendingHddEject_>=0) {
+            const unsigned drive=static_cast<unsigned>(pendingHddEject_);
+            pendingHddEject_=-1;
+            settings.stageHddPath(drive,{});
         }
         // Eject is queued and performed under a guest-worker pause.
         if(pendingEject_>=0) {
@@ -409,7 +419,8 @@ private:
     bool continuousFrames_=false;
     FilePickerGui* filePicker_=nullptr;
     int pendingChoose_=-1,pendingEject_=-1;
-    bool pendingHdd_=false,pendingHddEject_=false,pendingSettingsToggle_=false;
+    int pendingHdd_=-1,pendingHddEject_=-1;
+    bool pendingSettingsToggle_=false;
     bool openDiskError_=false;
     bool openResetError_=false;
     std::string resetError_;

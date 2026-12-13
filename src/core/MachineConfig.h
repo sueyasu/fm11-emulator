@@ -56,7 +56,7 @@ struct MachineConfig {
     // Drive indices are physical 0..3.
     std::array<std::string,4> floppy2d{};
     std::array<std::string,4> floppy2hd{};
-    std::string hddImage;
+    std::array<std::string,4> hddImages{};
     double floppySpeed=1.0,hddSpeed=1.0;
     bool hddTimed=false; // independent opt-in MDC timing
     bool floppyTimed=false; // opt-in FDC Type-I mechanical delay

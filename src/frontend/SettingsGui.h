@@ -104,11 +104,12 @@ public:
         original_.displayScale=scale;
         pending_.setDisplayScale(scale,edited_);
     }
-    void stageHddPath(const std::string& path) {
+    void stageHddPath(unsigned drive,const std::string& path) {
         try {
-            pending_.stageHdd(path,edited_);
-            status_=path.empty()?fm11::i18n::translate("HDD will be ejected on Reset."):
-                std::string(fm11::i18n::translate("HDD image selected (applies on Reset): "))+path;
+            pending_.stageHdd(path,edited_,drive);
+            status_="HDD "+std::to_string(drive)+": "+(path.empty()?
+                std::string(fm11::i18n::translate("HDD will be ejected on Reset.")):
+                std::string(fm11::i18n::translate("HDD image selected (applies on Reset): "))+path);
         } catch(const std::exception& e) {
             status_=std::string(fm11::i18n::translate("Apply failed: "))+e.what();
             resetError_=status_;
@@ -209,6 +210,7 @@ public:
         if(ImGui::BeginTabBar("configuration")) {
             if(ImGui::BeginTabItem(fm11::i18n::translate("CPU / RAM"))) {cpus();ImGui::EndTabItem();}
             if(ImGui::BeginTabItem(fm11::i18n::translate("ROM / Display"))) {roms();ImGui::EndTabItem();}
+            if(ImGui::BeginTabItem("HDD")) {hdds();ImGui::EndTabItem();}
             if(ImGui::BeginTabItem(fm11::i18n::translate("Serial"))) {serial();ImGui::EndTabItem();}
             if(ImGui::BeginTabItem(fm11::i18n::translate("DIP switches"))) {dips();ImGui::EndTabItem();}
             if(ImGui::BeginTabItem(fm11::i18n::translate("Timing"))) {timing();ImGui::EndTabItem();}
@@ -333,12 +335,22 @@ private:
                         "640 KiB\0" "768 KiB\0" "896 KiB\0" "1024 KiB\0"))
             edited_.ramKiB=std::size_t(step+1)*128;
     }
-    void roms() {
-        fileEntry(fm11::i18n::translate("HDD image"),edited_.hddImage,FilePickerGui::hddImageFilters,"Change");
-        ImGui::SameLine();
-        if(ImGui::Button(fm11::i18n::translate("Remove HDD image")))edited_.hddImage.clear();
+    void hdds() {
+        for(unsigned drive=0;drive<edited_.hddImages.size();++drive) {
+            ImGui::PushID(int(drive));
+            const auto label="HDD "+std::to_string(drive);
+            ImGui::TextUnformatted(label.c_str());
+            ImGui::SetNextItemWidth(-1);
+            editText("##image",edited_.hddImages[drive]);
+            if(ImGui::Button(fm11::i18n::translate("Change")))
+                chooseFile(&edited_.hddImages[drive],label.c_str(),FilePickerGui::hddImageFilters);
+            ImGui::SameLine();
+            if(ImGui::Button(fm11::i18n::translate("Remove HDD image")))edited_.hddImages[drive].clear();
+            ImGui::PopID();
+        }
         ImGui::TextDisabled("%s",fm11::i18n::translate("HDD changes take effect on Reset."));
-        ImGui::Separator();
+    }
+    void roms() {
         fileEntry(fm11::i18n::translate("6809 boot ROM"),edited_.main6809Rom,"ROM files{.bin,.rom},.*","Change");
         fileEntry(fm11::i18n::translate("8088 boot ROM"),edited_.main8088Rom,"ROM files{.bin,.rom},.*","Change");
         fileEntry(fm11::i18n::translate("Display CPU ROM"),edited_.displayRom,"ROM files{.bin,.rom},.*","Change");

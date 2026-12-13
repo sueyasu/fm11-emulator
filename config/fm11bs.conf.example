@@ -76,11 +76,15 @@ scale = 1
 # drive2 = /path/to/disk2.2hd
 # drive3 = /path/to/disk3.2hd
 
-# MDC HDD controller: one 256-byte-record RAW image.
+# MDC HDD controller: up to four 256-byte-record RAW images.
 [hdd]
 # fast (default) or timed: independent MDC virtual disk clock
 timing = fast
-# image = /path/to/m2233b.img
+# drive0 = /path/to/m2233b.img
+# drive1 = /path/to/disk1.img
+# drive2 = /path/to/disk2.img
+# drive3 = /path/to/disk3.img
+# Legacy image = ... is accepted as an alias for drive0.
 
 # Host GUI only; font family/style names, not paths. Sizes in pixels.
 [frontend]

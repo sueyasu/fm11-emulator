@@ -45,11 +45,11 @@ public:
 
     // Main-menu HDD selection stages only the medium for the next reset.
     // Do not apply unrelated, possibly unfinished editor changes.
-    void stageHdd(const std::string& path,MachineConfig& edited) {
+    void stageHdd(const std::string& path,MachineConfig& edited,unsigned drive=0) {
         MachineConfig next=applied_;
-        next.hddImage=path;
+        next.hddImages.at(drive)=path;
         apply(next);
-        edited.hddImage=path;
+        edited.hddImages.at(drive)=path;
     }
 
     // A live FDD exchange is NOT a Reset or Apply. It is immediately

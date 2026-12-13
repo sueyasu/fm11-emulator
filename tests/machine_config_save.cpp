@@ -34,7 +34,7 @@ int main() {
     cfg.displayScale=1.5;
     cfg.floppy2d={"a.d88","b.d88","","d.d88"};
     cfg.floppy2hd={"hd0.d88","","hd2.d88",""};
-    cfg.hddImage="hdd.raw";cfg.hddTimed=true;cfg.floppyTimed=true;
+    cfg.hddImages={"hdd.raw","hdd1.raw","","hdd3.raw"};cfg.hddTimed=true;cfg.floppyTimed=true;
     cfg.floppySpeed=2.5;cfg.hddSpeed=0.5;
     cfg.serial0="/dev/ttyUSB0";cfg.serialClocked=false;cfg.serialRtsCts=true;
     cfg.boot2dFdd=false;cfg.boot2hdFdd=true;cfg.bootHdd=true;
@@ -69,7 +69,7 @@ int main() {
     catch(const std::invalid_argument&) {}
 
     // Atomic overwrite, no stale values from the old version.
-    cfg.ramKiB=1024;cfg.floppy2d[0].clear();cfg.hddImage.clear();
+    cfg.ramKiB=1024;cfg.floppy2d[0].clear();cfg.hddImages[0].clear();cfg.hddImages[3].clear();
     saveUserMachineConfig(cfg);
     roundtrip=loadMachineConfig();
     if(serializeMachineConfig(roundtrip)!=serializeMachineConfig(cfg))return 6;

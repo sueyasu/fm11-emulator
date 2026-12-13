@@ -158,6 +158,7 @@ MachineConfig parseMachineConfigFile(const std::string& path) {
     std::string section,line;
     unsigned number=0;
     bool legacyMain=false,legacyBoot=false,dipswMain=false,dipswBoot=false;
+    bool legacyHdd=false,indexedHdd0=false;
     while(std::getline(stream,line)) {
         ++number;
         const auto comment=line.find_first_of("#;");
@@ -296,7 +297,18 @@ MachineConfig parseMachineConfigFile(const std::string& path) {
                 else throw std::invalid_argument(
                     "serial.serial0 must be pty, none or an absolute /dev/ path");
             } else if(section=="hdd") {
-                if(key=="image")cfg.hddImage=value;
+                if(key=="image") {
+                    if(indexedHdd0)throw std::invalid_argument("cannot mix hdd.image and hdd.drive0");
+                    legacyHdd=true;
+                    cfg.hddImages[0]=value;
+                } else if(key.size()==6 && key.substr(0,5)=="drive" &&
+                          key[5]>='0' && key[5]<='3') {
+                    if(key[5]=='0') {
+                        if(legacyHdd)throw std::invalid_argument("cannot mix hdd.image and hdd.drive0");
+                        indexedHdd0=true;
+                    }
+                    cfg.hddImages[key[5]-'0']=value;
+                }
                 else if(key=="speed")cfg.hddSpeed=diskSpeed(value);
                 else if(key=="timing") {
                     if(value=="fast")cfg.hddTimed=false;
@@ -399,10 +411,11 @@ std::string serializeMachineConfig(const MachineConfig& cfg) {
         return value;
     };
     for(const auto& name:{cfg.main6809Rom,cfg.main8088Rom,cfg.displayRom,
-                          cfg.ankRom,cfg.kanjiRom,cfg.kanji2Rom,cfg.hddImage,cfg.serial0})
+                          cfg.ankRom,cfg.kanjiRom,cfg.kanji2Rom,cfg.serial0})
         validPath(name);
     for(const auto& path:cfg.floppy2d)validPath(path);
     for(const auto& path:cfg.floppy2hd)validPath(path);
+    for(const auto& path:cfg.hddImages)validPath(path);
     if(cfg.serial0!="pty" && cfg.serial0!="none" && cfg.serial0.rfind("/dev/",0)!=0)
         throw std::invalid_argument("serial0 must be pty, none or /dev/...");
     const auto boolean=[](bool enabled){return enabled?"true":"false";};
@@ -452,8 +465,9 @@ std::string serializeMachineConfig(const MachineConfig& cfg) {
         throw std::invalid_argument("disk speed must be 0.1..100");
     out<<std::setprecision(17)<<"\n[floppy]\ntiming = "<<(cfg.floppyTimed?"timed":"fast")
        <<"\nspeed = "<<cfg.floppySpeed
-       <<"\n\n[hdd]\nimage = "<<cfg.hddImage
-       <<"\ntiming = "<<(cfg.hddTimed?"timed":"fast")
+       <<"\n\n[hdd]\n";
+    for(unsigned i=0;i<4;++i)out<<"drive"<<i<<" = "<<cfg.hddImages[i]<<"\n";
+    out<<"timing = "<<(cfg.hddTimed?"timed":"fast")
        <<"\nspeed = "<<cfg.hddSpeed
        <<"\n\n[serial]\nserial0 = "<<cfg.serial0
        <<"\nflow_control = "<<(cfg.serialRtsCts?"rtscts":"none")
