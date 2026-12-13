@@ -30,12 +30,16 @@ int main() {
        cfg.dipSerialMode!=MachineConfig::SerialMode::Sync ||
        cfg.dipSerialBaudSwitches!=26 || cfg.dipSystemDisplayLines!=200 ||
        cfg.boot2dFdd || !cfg.boot2hdFdd || !cfg.bootHdd)return 1;
-    // New settings must not affect existing FD23 or SDL display settings.
-    if(cfg.bootDip()!=0x3f || cfg.displayHeight!=400)return 2;
+    // Drive switches affect FD23; unrelated settings do not.
+    if(cfg.bootDip()!=0x3c || cfg.displayHeight!=400)return 2;
     auto defaults=parse("");
     if(defaults.dipBootDrive!=0 || defaults.dipBootBubble || defaults.dipBootRom ||
        defaults.dipSerialBaudSwitches!=0 ||
        defaults.dipSystemDisplayLines!=400 || defaults.bootDip()!=0x9f)return 3;
+    for(unsigned n=0;n<4;++n) {
+        auto drive=parse("boot_drive="+std::to_string(n)+"\n");
+        if(drive.bootDip()!=0x9f-n)return 6;
+    }
     for(unsigned n=0;n<32;++n) {
         if(parse("serial_baud_sw4_8="+std::to_string(n)+"\n").dipSerialBaudSwitches!=n)return 4;
     }

@@ -71,8 +71,9 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
     machine.addBoard(std::move(board));
     machine.systemBoard().setBootDip(BYTE(dipsw));
     if(!installed)installed=1u<<media;
-    if(installed&1)machine.systemBoard().floppyDevice()->load2d(make2d());
-    if(installed&2)machine.systemBoard().floppyDevice()->loadD882hd(make2hdD88());
+    const unsigned drive=(~dipsw)&3u;
+    if(installed&1)machine.systemBoard().floppyDevice()->load2d(make2d(),drive);
+    if(installed&2)machine.systemBoard().floppyDevice()->loadD882hd(make2hdD88(),drive);
     if(installed&4)machine.systemBoard().hddDevice()->load(makeHdd());
     machine.reset();
     card->bus().setRamKiB(caseNumber%2?128:1024);
@@ -139,11 +140,11 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
                 }
                 const WORD expectedBitmap=caseNumber%2?0x0003:0xffff;
                 const BYTE expectedDevice=media==0?1:media==1?2:8;
-                if(core.reg(0)!=expectedBitmap || core.reg(3)!=expectedDevice ||
+                if(core.reg(0)!=expectedBitmap || core.reg(3)!=(expectedDevice | (drive<<8)) ||
                    core.reg(4)!=0x1000 || core.segment(2)!=0 ||
                    core.segment(3)!=0 ||
                    card->bus().readRam(0x0f84)!=expectedDevice ||
-                   card->bus().readRam(0x0f85)!=0 ||
+                   card->bus().readRam(0x0f85)!=drive ||
                    card->bus().readRam(0x0f86)!=BYTE(expectedBitmap) ||
                    card->bus().readRam(0x0f87)!=BYTE(expectedBitmap>>8) ||
                    card->bus().readRam(0x0500)!=0 ||
@@ -152,6 +153,7 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
                     return false;
                 }
                 if(media<2) {
+                    if(card->bus().readRam(0x0fc9)!=drive)return false;
                     const auto& dma=card->bus().dmaChannel(media);
                     const WORD expectedCount=media==0?0xfeff:0xff7f;
                     if(card->bus().dmaMask()!=0x0f ||
@@ -167,7 +169,7 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
                 const BYTE restore=media==0?9:media==1?15:30;
                 const BYTE read=media==0?6:media==1?12:27;
                 const BYTE code[]={
-                    0x31,0xc0, // XOR AX,AX
+                    0xb0,BYTE(drive), // MOV AL,drive
                     0x9a,restore,0,0,0xff, // CALL FF00:restore
                     0x72,0x0c, // JC fail at +21
                     0xba,0x00,0x11, // MOV DX,1100
@@ -183,6 +185,7 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
                 card->bus().writeMemory(0x1103,8);
                 card->bus().writeMemory(0x1105,0x10);
                 card->bus().writeMemory(0x1107,media==2?0:1);
+                card->bus().writeMemory(0x1109,BYTE(drive));
                 for(unsigned j=0;j<500000;++j) {
                     machine.executeOne();
                     if(core.pc()==0x7c15)break;
@@ -241,6 +244,10 @@ int main(int argc,char** argv) {
     }
     unsigned count=0;
     for(auto cpu:{CpuType::I8088,CpuType::NECV20}) {
+        for(unsigned drive=1;drive<4;++drive) {
+            if(!boot(rom,cpu,0xdf-drive,0,++count))return 10+count;
+            if(!boot(rom,cpu,0xbf-drive,1,++count))return 10+count;
+        }
         if(!boot(rom,cpu,0xdf,0,++count))return 10+count; // 2D only
         if(!boot(rom,cpu,0xbf,1,++count))return 10+count; // 2HD only
         if(!boot(rom,cpu,0x7f,2,++count))return 10+count; // HDD only

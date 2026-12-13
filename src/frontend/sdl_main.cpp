@@ -555,6 +555,7 @@ int main(int argc,char** argv) {
         if(!floppyPath.empty())
             (floppyChannel?effectiveConfig.floppy2hd:effectiveConfig.floppy2d)[floppyDrive]=floppyPath;
         if(bootDipOverridden) {
+            effectiveConfig.dipBootDrive=(~bootDip)&3u;
             effectiveConfig.boot2dFdd=(bootDip&0x20)==0;
             effectiveConfig.boot2hdFdd=(bootDip&0x40)==0;
             effectiveConfig.bootHdd=(bootDip&0x80)==0;

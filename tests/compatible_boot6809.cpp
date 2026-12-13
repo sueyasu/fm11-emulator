@@ -146,8 +146,9 @@ bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
     machine.systemBoard().setBootDip(BYTE(dipsw));
     card->setBootDip(BYTE(dipsw));
     if(!installed)installed=1u<<media;
-    if(installed&1)machine.systemBoard().floppyDevice()->load2d(make2d());
-    if(installed&2)machine.systemBoard().floppyDevice()->loadD882hd(make2hdD88());
+    const unsigned drive=(~dipsw)&3u;
+    if(installed&1)machine.systemBoard().floppyDevice()->load2d(make2d(),drive);
+    if(installed&2)machine.systemBoard().floppyDevice()->loadD882hd(make2hdD88(),drive);
     if(installed&4)machine.systemBoard().hddDevice()->load(makeHdd());
     machine.reset();
     card->setCpuClockHz(2000000);
@@ -268,6 +269,12 @@ int main(int argc,char** argv) {
         if(!boot(rom,cpu,0x9f,1,++count,7))return 10+count; // HDD disabled
         if(!boot(rom,cpu,0x5f,2,++count,7))return 10+count; // 2HD disabled
         if(!boot(rom,cpu,0xdf,0,++count,7))return 10+count; // HDD and 2HD disabled
+        for(unsigned drive=1;drive<4;++drive) {
+            if(!boot(rom,cpu,0xdf-drive,0,++count))return 10+count;
+            if(!boot(rom,cpu,0xbf-drive,1,++count))return 10+count;
+        }
+        if(!boot(rom,cpu,0xdc,0,++count,1,true))return 10+count;
+        if(!boot(rom,cpu,0xbc,1,++count,2,true))return 10+count;
         if(!boot(rom,cpu,0xdf,0,++count,1,true))return 10+count; // timed 2D
         if(!boot(rom,cpu,0xbf,1,++count,2,true))return 10+count; // timed 2HD
         if(!boot(rom,cpu,0x1f,1,++count,3,true))return 10+count; // timed priority

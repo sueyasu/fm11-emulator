@@ -1,4 +1,4 @@
-# Stage 2-A: DIP switch configuration (parse-only)
+# DIP switch configuration
 
 The FM-11 AD2+ manual worksheet defines three banks: BootLoader (8
 switches), Communication (8), and System Select (4). Only meaningful,
@@ -50,8 +50,13 @@ existing virtual USART sync register setup remains available. SW4-8
 continue to provide defined baud rates to clocked PTY and physical
 serial ports. Synchronous line timing/clock selection remains to do.
 
-The unrelated DIP keys remain configuration storage only: they do not yet
-affect FD23, boot-device selection, 200/400-line hardware mode, or printer.
+`boot_drive` sets FD23 bits 0-1 to the active-low drive number (3, 2, 1, 0
+for units 0, 1, 2, 3). Both compatible boot ROMs select the requested
+physical 2D/2HD drive, preserving the HDD -> 2HD -> 2D priority.
+HDD boot is limited to unit 0 in both compatible ROMs. No drive remapping
+is performed; an OS IPL must itself support the selected drive.
+The remaining unrelated DIP keys do not yet affect FD23, 200/400-line
+hardware mode, or printer.
 Previously supported keys keep their current behavior, including
 `[display].height` as the SDL viewport setting. Legacy `[main]` and
 `[boot]` aliases remain supported. Removed reserved/fixed-switch keys

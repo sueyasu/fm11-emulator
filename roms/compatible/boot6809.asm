@@ -1,6 +1,6 @@
 * FM-11 MC6809 / HD6309 compatible reset ROM, independent MIT implementation.
 * ROM $5000-$5FFF; final word is copied to reset vector $FFFE.
-* Boot DIP FD23 active low: HDD (7), 2HD (6), 2D (5).
+* Boot DIP FD23 active low: HDD (7), 2HD (6), 2D (5), drive (1:0).
 * Load exactly 512 bytes to $0400 and enter in native 6809 mode.
 * No memory test or bubble memory boot.
         org     $5000
@@ -189,7 +189,10 @@ restore_fail
         rts
 
 boot_2d
-        lda     #$80
+        lda     >$FD23
+        coma
+        anda    #3
+        ora     #$80
         sta     >$FD1D
         clr     >$FD1C
         ldy     #$FD18
@@ -254,10 +257,24 @@ fail_2d
         rts
 
 boot_2hd
-        lda     >$FD36
-        bita    #1
+        lda     >$FD23
+        coma
+        anda    #3
+        tfr     a,b
+        lda     #1
+hd_presence_mask
+        tstb
+        beq     hd_presence_test
+        lsla
+        decb
+        bra     hd_presence_mask
+hd_presence_test
+        bita    >$FD36
         lbeq    restore_fail
-        clr     >$FD35
+        lda     >$FD23
+        coma
+        anda    #3
+        sta     >$FD35
         clr     >$FD34
         ldy     #$FD30
         lbsr    restore
@@ -322,6 +339,11 @@ fail_2hd
 
 * MDC binary LBA, HD6844 channel 2.
 boot_hdd
+* Match the 8088 bootstrap: HDD unit zero only for now.
+        lda     >$FD23
+        anda    #3
+        cmpa    #3
+        lbne    restore_fail
         lda     #$20
         sta     >$FDC2
         lda     #$11
