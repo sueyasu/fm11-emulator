@@ -22,17 +22,16 @@
 class MainMenuGui {
 public:
     int menuHeight() const {return menuHeight_;}
-    void replaceFont(ImFontAtlas* atlas,int pixels) {
+    void replaceFont(ImFontAtlas* atlas) {
         ImGui::SetCurrentContext(context_);
         if(gl_) {
             if(SDL_GL_MakeCurrent(window_,gl_)!=0)throw std::runtime_error(SDL_GetError());
             ImGui_ImplOpenGL3_DestroyFontsTexture();
         } else ImGui_ImplSDLRenderer2_DestroyFontsTexture();
         fm11::replaceGuiFont(ImGui::GetIO(),atlas);
-        // Preserve the original 40-pixel reservation at 19px, expanding
-        // it with the chosen size and never clipping the real menu bar.
-        menuHeight_=std::max(int(std::ceil(ImGui::GetFrameHeight())),
-                            (40*pixels+18)/19);
+        // Reserve only the actual menu bar, not a font-size-dependent
+        // minimum that leaves a permanent blank strip above the CRT.
+        menuHeight_=static_cast<int>(std::ceil(ImGui::GetFrameHeight()));
     }
     std::optional<fm11::GuiFontChoice> takeFontRequest() {
         auto request=std::move(fontRequest_);
@@ -55,6 +54,8 @@ public:
         ImGui::GetStyle().ScaleAllSizes(1.2f);
         ImGui::StyleColorsLight();
         ImGui::GetStyle().WindowRounding=3.0f;
+        menuHeight_=static_cast<int>(std::ceil(io.FontDefault->FontSize+
+                                              2*ImGui::GetStyle().FramePadding.y));
         if(gl_) {
             if(SDL_GL_MakeCurrent(window_,gl_)!=0)
                 throw std::runtime_error(SDL_GetError());
@@ -126,6 +127,8 @@ public:
         ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
         if(ImGui::BeginMainMenuBar()) {
+            // Use the real bar height, including any ImGui layout adjustment.
+            menuHeight_=static_cast<int>(std::ceil(ImGui::GetWindowHeight()));
             if(ImGui::BeginMenu(fm11::i18n::translate("File"))) {
                 for(unsigned channel=0;channel<2;++channel) {
                     if(ImGui::BeginMenu(channel?fm11::i18n::translate("2HD floppy"):fm11::i18n::translate("2D floppy"))) {
@@ -345,7 +348,7 @@ private:
     SDL_Renderer* renderer_;
     SDL_GLContext gl_;
     ImGuiContext* context_=nullptr;
-    int menuHeight_=40;
+    int menuHeight_=0;
     bool openFont_=false;
     int fontSelection_=0,fontPixels_=19,japaneseSelection_=0,japanesePixels_=19;
     FrontendFonts appliedFonts_;
