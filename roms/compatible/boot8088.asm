@@ -156,10 +156,6 @@ boot_failure:
     hlt
     jmp .halt
 enter_hdd:
-    ; HDD unit 0 is independent of the floppy drive DIP switches.
-    ; Clear the handoff unit only after a successful HDD boot, so a
-    ; failed HDD attempt leaves the selected floppy unit intact.
-    mov byte [0x0f85],0
     mov bl,8
     jmp boot_ipl
 enter_2hd:
@@ -542,17 +538,18 @@ boot2hd:
     stc
     ret
 
-; MDC HDD0. Binary LBA mode, DMA channel 2.
+; Selected MDC HDD. Binary LBA mode, DMA channel 2.
 ; Read LBA0 and 1 into contiguous IPL buffer.
 boothdd:
-    mov dx,0xFDC2
-    mov al,0x20
-    out dx,al
+    mov al,[0x0f85]
+    call hdd_select
     mov dx,0xFDC0
     mov al,0x11                  ; SET CMASK
     out dx,al
     mov dx,0xFDC1
-    mov al,0x70                  ; binary LBA addressing
+    mov al,[0x0f85]
+    and al,1
+    or al,0x70                   ; binary LBA addressing + unit
     out dx,al
     xor al,al
     out dx,al
@@ -565,15 +562,16 @@ boothdd:
     mov ax,2
     mov cx,256
     call dma_read_setup
-    mov dx,0xFDC2
-    mov al,0x20
-    out dx,al
+    mov al,[0x0f85]
+    call hdd_select
     mov dx,0xFDC0
     mov al,0x22                  ; READ
     out dx,al
     mov dx,0xFDC1
+    mov al,[0x0f85]
+    and al,1
+    out dx,al                    ; unit within controller
     xor al,al
-    out dx,al                    ; device 0
     out dx,al                    ; reserved
     out dx,al                    ; LBA[31:24]
     out dx,al                    ; LBA[23:16]
@@ -598,6 +596,14 @@ boothdd:
     ret
 .error:
     stc
+    ret
+
+; AL = logical HDD unit 0..3; select controller, DMA channel 2.
+hdd_select:
+    shr al,1
+    or al,0x20
+    mov dx,0xFDC2
+    out dx,al
     ret
 
 ; Read 10-byte MDC result and check result[0] bit7.
@@ -968,7 +974,7 @@ api_bubble_reset:
     retf
 
 ; Stock HDD service uses CHS: +6 cylinder low, +7 record,
-; +8 head, +9 drive; one 256-byte record. Only drive zero is emulated.
+; +8 head, +9 drive; one 256-byte record, units 0..3.
 api_hdd_read:
     push ax
     push bx
@@ -978,18 +984,19 @@ api_hdd_read:
     push bp
     mov di,dx
     mov byte [di+1],0
-    cmp byte [di+9],0
-    jne .bad
+    cmp byte [di+9],3
+    ja .bad
     mov bp,2
     call api_dma_address
-    mov dx,0xfdc2
-    mov al,0x20
-    out dx,al
+    mov al,[di+9]
+    call hdd_select
     mov dx,0xfdc0
     mov al,0x11
     out dx,al
     mov dx,0xfdc1
-    mov al,0x60
+    mov al,[di+9]
+    and al,1
+    or al,0x60
     out dx,al
     xor al,al
     out dx,al
@@ -999,8 +1006,10 @@ api_hdd_read:
     mov al,0x22
     out dx,al
     mov dx,0xfdc1
-    xor al,al
+    mov al,[di+9]
+    and al,1
     out dx,al
+    xor al,al
     out dx,al
     out dx,al
     mov al,[di+6]
@@ -1035,17 +1044,18 @@ api_hdd_read:
 api_hdd_restore:
     push ax
     push dx
-    cmp al,0
-    jne .bad
-    mov dx,0xfdc2
-    mov al,0x20
-    out dx,al
+    cmp al,3
+    ja .bad
+    mov ah,al
+    call hdd_select
     mov dx,0xfdc0
     mov al,0x10
     out dx,al
     mov dx,0xfdc1
-    xor al,al
+    mov al,ah
+    and al,1
     out dx,al
+    xor al,al
     out dx,al
     call hdd_wait
     jmp short .done

@@ -56,10 +56,10 @@ Bytes make2hdD88() {
     le32(out,0x1c,cursor);
     return out;
 }
-Bytes makeHdd() {
+Bytes makeHdd(unsigned drive) {
     Bytes bytes(256*64);
     bytes[0]=0xeb;bytes[1]=0xfe;
-    for(unsigned i=2;i<512;++i)bytes[i]=BYTE(i^0xa5);
+    for(unsigned i=2;i<512;++i)bytes[i]=BYTE(i^0xa5^drive);
     return bytes;
 }
 bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
@@ -74,7 +74,10 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
     const unsigned drive=(~dipsw)&3u;
     if(installed&1)machine.systemBoard().floppyDevice()->load2d(make2d(),drive);
     if(installed&2)machine.systemBoard().floppyDevice()->loadD882hd(make2hdD88(),drive);
-    if(installed&4)machine.systemBoard().hddDevice()->load(makeHdd());
+    if(installed&4)machine.systemBoard().hddDevice()->load(makeHdd(drive),drive);
+    // Mount competing HDDs with distinct IPL contents; never alias unit 0.
+    if(installed&8)for(unsigned u=0;u<4;++u)
+        if(u!=drive)machine.systemBoard().hddDevice()->load(makeHdd(u),u);
     machine.reset();
     card->bus().setRamKiB(caseNumber%2?128:1024);
     card->bus().writeMemory(0x0500,0xa5);
@@ -126,7 +129,7 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
             bool payloadOkay=true;
             for(unsigned j=2;j<512;++j) {
                 const BYTE expected=media==0?BYTE(j^0x5a):
-                    media==1?BYTE(j^0x3c):BYTE(j^0xa5);
+                    media==1?BYTE(j^0x3c):BYTE(j^0xa5^drive);
                 if(card->bus().readRam(0x7c00+j)!=expected) {
                     payloadOkay=false;break;
                 }
@@ -140,7 +143,7 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
                 }
                 const WORD expectedBitmap=caseNumber%2?0x0003:0xffff;
                 const BYTE expectedDevice=media==0?1:media==1?2:8;
-                const unsigned bootUnit=media==2?0:drive;
+                const unsigned bootUnit=drive;
                 if(core.reg(0)!=expectedBitmap || core.reg(3)!=(expectedDevice | (bootUnit<<8)) ||
                    core.reg(4)!=0x1000 || core.segment(2)!=0 ||
                    core.segment(3)!=0 ||
@@ -196,7 +199,7 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
                     for(unsigned k=0;k<len;++k) {
                         const BYTE expected=k==0?0xeb:k==1?0xfe:
                             media==0?BYTE(k^0x5a):
-                            media==1?BYTE(k^0x3c):BYTE(k^0xa5);
+                            media==1?BYTE(k^0x3c):BYTE(k^0xa5^drive);
                         if(card->bus().readRam(0x10800+k)!=expected)readOkay=false;
                     }
                     if(media<2) {
@@ -248,13 +251,12 @@ int main(int argc,char** argv) {
         for(unsigned drive=1;drive<4;++drive) {
             if(!boot(rom,cpu,0xdf-drive,0,++count))return 10+count;
             if(!boot(rom,cpu,0xbf-drive,1,++count))return 10+count;
-            // The floppy unit DIP must neither suppress HDD boot nor
-            // change its priority, even with bootable floppies inserted.
+            // The DIP selects the HDD unit as well as the floppy unit.
             if(!boot(rom,cpu,0x7f-drive,2,++count))return 10+count;
-            if(!boot(rom,cpu,0x1f-drive,2,++count,7))return 10+count;
+            if(!boot(rom,cpu,0x1f-drive,2,++count,15))return 10+count;
             // A failed/absent HDD must preserve the selected floppy unit.
-            if(!boot(rom,cpu,0x1f-drive,1,++count,3))return 10+count;
-            if(!boot(rom,cpu,0x1f-drive,0,++count,1))return 10+count;
+            if(!boot(rom,cpu,0x1f-drive,1,++count,11))return 10+count;
+            if(!boot(rom,cpu,0x1f-drive,0,++count,9))return 10+count;
         }
         if(!boot(rom,cpu,0xdf,0,++count))return 10+count; // 2D only
         if(!boot(rom,cpu,0xbf,1,++count))return 10+count; // 2HD only
