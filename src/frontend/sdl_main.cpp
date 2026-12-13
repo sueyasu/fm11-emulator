@@ -4,6 +4,7 @@
 #include "SdlCpuPacer.h"
 #include "OpenGlRenderer.h"
 #include "DisplayFrameGate.h"
+#include "DisplayGeometry.h"
 #include "FrontendWait.h"
 #include "CpuSpeedMeter.h"
 #include "Main6809Board.h"
@@ -168,7 +169,7 @@ void usage() {
              <<"  --display-speed-limit N|auto: upper multiplier (default auto: no ceiling; same as 0).\n"
              <<"             0 means unlimited; PTM/NMI and disk clocks are independent.\n"
              <<"  --renderer auto (default): prefer OpenGL 3.3, fall back to software.\n"
-             <<"  --aspect W:H: experimental CRT scaling via SDL_RenderCopy (software backend).\n"
+             <<"  --aspect W:H: override the display aspect ratio for this run.\n"
              <<"  --aspect-4-3: alias for --aspect 4:3.\n"
              <<"  200-line display uses 2x vertical pixels; --scanlines adds CRT-style dark rows.\n"
              <<"  Mode is user-selected until hardware mode bits are decoded.\n";
@@ -181,7 +182,7 @@ int main(int argc,char** argv) {
         int mainSpeedOverride=-2,displaySpeedOverride=-2,displayLimitOverride=-2;
         std::string rendererMode="auto";
         bool scanlines=false;
-        double aspect=0;
+        double aspectOverride=0;
         bool noGui=false;
         std::uint64_t runForMs=0;
         bool testKanji=false;
@@ -200,7 +201,7 @@ int main(int argc,char** argv) {
             if(arg=="--no-gui"){noGui=true;continue;}
             if(arg=="--high"){high=true;highOverridden=true;continue;}
             if(arg=="--scanlines"){scanlines=true;continue;}
-            if(arg=="--aspect-4-3"){aspect=4.0/3.0;continue;}
+            if(arg=="--aspect-4-3"){aspectOverride=4.0/3.0;continue;}
             if(arg=="--aspect") {
                 if(i+1>=argc)throw std::invalid_argument("--aspect requires W:H");
                 const std::string ratio=argv[++i];
@@ -214,8 +215,8 @@ int main(int argc,char** argv) {
                         throw std::invalid_argument("--aspect requires positive finite W:H");
                     return value;
                 };
-                aspect=parsePart(ratio.substr(0,colon))/parsePart(ratio.substr(colon+1));
-                if(!std::isfinite(aspect) || aspect<0.25 || aspect>4)
+                aspectOverride=parsePart(ratio.substr(0,colon))/parsePart(ratio.substr(colon+1));
+                if(!std::isfinite(aspectOverride) || aspectOverride<0.25 || aspectOverride>4)
                     throw std::invalid_argument("--aspect ratio must be between 1:4 and 4:1");
                 continue;
             }
@@ -273,14 +274,14 @@ int main(int argc,char** argv) {
                 else instructions=parseCount(argv[++i]);
             } else {usage();return 2;}
         }
-        if(aspect>0) {
-            if(noGui)throw std::invalid_argument("--aspect requires a GUI");
-            if(rendererMode=="gl")
-                throw std::invalid_argument("--aspect requires the SDL software backend");
-            rendererMode="software";
-        }
+        if(aspectOverride>0 && noGui)
+            throw std::invalid_argument("--aspect requires a GUI");
         MachineConfig config=loadMachineConfig(configPath);
         fm11::setBundledDefaults(config,configPath);
+        const auto configuredAspect=[&] {
+            return aspectOverride>0?aspectOverride:
+                config.displayAspect==MachineConfig::DisplayAspect::Crt?10.0/7.0:0.0;
+        };
         if(mainSpeedOverride!=-2)config.mainSpeed=unsigned(mainSpeedOverride);
         if(displaySpeedOverride!=-2)config.displaySpeed=displaySpeedOverride;
         if(displayLimitOverride!=-2)config.displaySpeedLimit=displayLimitOverride;
@@ -474,11 +475,11 @@ int main(int argc,char** argv) {
         std::unique_ptr<Sdl> sdl;
         if(!noGui)sdl=std::make_unique<Sdl>();
         Window ui;
-        ui.aspect=aspect;
+        ui.aspect=configuredAspect();
         auto createWindow=[&](Uint32 flags) {
             return SDL_CreateWindow("FM-11 Emulator",
                  SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,960,
-                 aspect>0?static_cast<int>(std::lround(960/aspect)):600,flags|SDL_WINDOW_RESIZABLE);
+                 ui.aspect>0?static_cast<int>(std::lround(960/ui.aspect)):600,flags|SDL_WINDOW_RESIZABLE);
         };
         if(!noGui && rendererMode!="software") {
             SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,3);
@@ -961,7 +962,11 @@ int main(int argc,char** argv) {
                     audio=std::make_unique<SdlBeeper>(
                         machine->systemBoard().beeperDevice());
                     if(apply)high=config.displayHeight==400;
+                    const double oldAspect=ui.aspect;
+                    ui.aspect=configuredAspect();
                     if(high!=oldHigh)ui.setMode(high);
+                    else if(ui.aspect!=oldAspect)
+                        SDL_SetWindowSize(ui.window,960,ui.aspect>0?static_cast<int>(std::lround(960/ui.aspect)):600);
                     frameGate=DisplayFrameGate{};
                     // Leave the new workers parked until reset finalization.
                     startNewWorkers(true);
@@ -1288,7 +1293,7 @@ int main(int argc,char** argv) {
 #else
                                        0
 #endif
-                                       );
+                                       ,ui.aspect);
 #ifdef FM11_SETTINGS_GUI
                 mainMenuGui->render(*settingsGui,paused,running);
 #endif
@@ -1329,37 +1334,19 @@ int main(int argc,char** argv) {
                 if(SDL_UpdateTexture(ui.texture,nullptr,frame.argb.data(),
                                      640*static_cast<int>(sizeof(std::uint32_t)))!=0)
                     throw std::runtime_error(SDL_GetError());
-                // Integer-only pixel scaling: avoid uneven 1/2-pixel stripes
-                // when a 640-wide frame is stretched to a 960-wide window.
-                // For windows smaller than the native image, use a centered
-                // clipped 1:1 image instead of fractional downscaling.
+                // Both renderers use the same guest viewport geometry.
                 int outputW=0,outputH=0;
                 if(SDL_GetRendererOutputSize(ui.renderer,&outputW,&outputH)!=0)
                     throw std::runtime_error(SDL_GetError());
-                const int nativeW=static_cast<int>(frame.width);
 #ifdef FM11_SETTINGS_GUI
                 const int menuPixels=mainMenuGui->menuHeight();
 #else
                 const int menuPixels=0;
 #endif
                 const int availableHeight=std::max(0,outputH-menuPixels);
-                const int scale=std::max(1,std::min(outputW/nativeW,availableHeight/400));
-                SDL_Rect destination{
-                    (outputW-nativeW*scale)/2,
-                    menuPixels+(availableHeight-400*scale)/2,
-                    nativeW*scale,400*scale
-                };
-                if(aspect>0) {
-                    // Fit the requested guest aspect below the menu.
-                    // SDL scales the unchanged 640x200/400 texture directly.
-                    // The GUI remains in native window coordinates.
-                    const int w=std::max(1,std::min(outputW,
-                        static_cast<int>(std::lround(availableHeight*aspect))));
-                    const int h=std::max(1,std::min(availableHeight,
-                        static_cast<int>(std::lround(w/aspect))));
-                    destination={ (outputW-w)/2,
-                        menuPixels+(availableHeight-h)/2,w,h };
-                }
+                const auto geometry=displayGeometry(outputW,availableHeight,ui.aspect);
+                const SDL_Rect destination{geometry.x,menuPixels+geometry.y,
+                                           geometry.w,geometry.h};
                 // The emulator image stays untouched. Paint the letterbox
                 // margins dark gray, and draw a one-pixel border OUTSIDE
                 // the screen rectangle whenever those pixels are visible.

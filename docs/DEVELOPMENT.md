@@ -307,13 +307,14 @@ takes effect immediately. The Reset command applies staged settings.
 The renderer defaults to auto (OpenGL 3.3 with software fallback);
 `--renderer gl` requires OpenGL and `--renderer software`
 selects the software renderer. `--scanlines` enables dark CRT rows.
-The experimental `--aspect W:H` option (e.g. `--aspect 10:7`) selects
-the SDL software backend and fits the guest texture into the requested
-aspect ratio below the menu using SDL_RenderCopy. Positive decimal
-components are accepted, with ratios from 1:4 to 4:1.
-`--aspect-4-3` is an alias for `--aspect 4:3`. The option does not
-change guest resolution or saved settings; it cannot be combined
-with `--renderer gl` or `--no-gui`.
+The `[display] aspect = crt` default uses a 10:7 viewport; `native`
+preserves integer-scaled 8:5 presentation. Both OpenGL and SDL renderers
+support these modes. Select the aspect in ROM / Display settings;
+Apply and Reset activate it and Save persists it.
+`--aspect W:H` overrides the viewport ratio for the current run without
+changing saved settings. Positive decimal components are accepted, with
+ratios from 1:4 to 4:1. `--aspect-4-3` is an alias for `--aspect 4:3`.
+The override requires GUI mode and works with either renderer.
 
 Full-system headless mode uses the same runtime without initializing SDL:
 

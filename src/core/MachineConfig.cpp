@@ -294,6 +294,10 @@ MachineConfig parseMachineConfigFile(const std::string& path) {
                     if(value=="200")cfg.displayHeight=200;
                     else if(value=="400")cfg.displayHeight=400;
                     else throw std::invalid_argument("display.height must be 200 or 400");
+                } else if(key=="aspect") {
+                    if(value=="crt")cfg.displayAspect=MachineConfig::DisplayAspect::Crt;
+                    else if(value=="native")cfg.displayAspect=MachineConfig::DisplayAspect::Native;
+                    else throw std::invalid_argument("display.aspect must be crt or native");
                 } else handled=false;
             } else if(section=="display_cpu") {
                 if(key=="cpu") {
@@ -352,6 +356,8 @@ std::string serializeMachineConfig(const MachineConfig& cfg) {
         throw std::invalid_argument("the selected main CPU card is not installed");
     if(cfg.ramKiB<128 || cfg.ramKiB>1024 || cfg.ramKiB%128 ||
        (cfg.displayHeight!=200 && cfg.displayHeight!=400) ||
+       (cfg.displayAspect!=MachineConfig::DisplayAspect::Crt &&
+        cfg.displayAspect!=MachineConfig::DisplayAspect::Native) ||
        cfg.dipBootDrive>3 || cfg.dipSerialBaudSwitches>31 ||
        (cfg.dipSystemDisplayLines!=200 && cfg.dipSystemDisplayLines!=400))
         throw std::invalid_argument("invalid machine configuration field");
@@ -404,7 +410,8 @@ std::string serializeMachineConfig(const MachineConfig& cfg) {
        <<"\nkanji_rom = "<<cfg.kanjiRom
        <<"\nkanji2_rom = "<<cfg.kanji2Rom<<"\n\n"
        <<"[memory]\nram_kib = "<<cfg.ramKiB<<"\n\n"
-       <<"[display]\nheight = "<<cfg.displayHeight<<"\n\n"
+       <<"[display]\nheight = "<<cfg.displayHeight
+       <<"\naspect = "<<(cfg.displayAspect==MachineConfig::DisplayAspect::Crt?"crt":"native")<<"\n\n"
        <<"[DIPSW]\nmain_cpu = "<<(cfg.mainSelected==MachineConfig::MainSelection::Cpu6809?"6809":"8088")
        <<"\n2D_FDD = "<<boolean(cfg.boot2dFdd)
        <<"\n2HD_FDD = "<<boolean(cfg.boot2hdFdd)

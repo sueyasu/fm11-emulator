@@ -1,4 +1,5 @@
 #include "OpenGlRenderer.h"
+#include "DisplayGeometry.h"
 #include "TextureRowCache.h"
 #include "Machine.h"
 #include "DisplayBitmap.h"
@@ -99,8 +100,7 @@ uniform usampler2D uAnk;
 uniform uvec4 uPalette0;
 uniform uvec4 uPalette1;
 uniform ivec2 uOrigin;
-uniform int uScale;
-uniform int uPixelHeight;
+uniform ivec2 uViewportSize;
 uniform int uScanlines;
 uniform int uHeight;
 uniform int uGraphics;
@@ -204,9 +204,12 @@ uint textPixel(ivec2 pixel,uint background) {
 }
 void main() {
     ivec2 p=ivec2(gl_FragCoord.xy)-uOrigin;
-    ivec2 pixel=ivec2(p.x/uScale,uHeight-1-p.y/uPixelHeight);
+    // Sample the guest directly at physical pixel centers.
+    int x=int((float(p.x)+0.5)*640.0/float(uViewportSize.x));
+    int y=int((float(uViewportSize.y-1-p.y)+0.5)*400.0/float(uViewportSize.y));
+    ivec2 pixel=ivec2(clamp(x,0,639),clamp(y,0,399)*uHeight/400);
     outputColor=rgba(textPixel(pixel,graphicsPixel(pixel)));
-    if(uScanlines!=0 && ((p.y/uScale)&1)==0)outputColor.rgb*=0.5;
+    if(uScanlines!=0 && (y&1)==1)outputColor.rgb*=0.5;
 }
 )GLSL";
 
@@ -276,7 +279,7 @@ struct OpenGlRenderer::Impl {
         gl.Uniform1i(gl.GetUniformLocation(program,key),val);
     }
     void render(const OpenGlRenderer::Snapshot& snapshot,bool high,
-                bool hasAnk,int outputWidth,int outputHeight,unsigned frameTick,bool scanlines,int topInset) {
+                bool hasAnk,int outputWidth,int outputHeight,unsigned frameTick,bool scanlines,int topInset,double aspect) {
         gl.UseProgram(program);
         gl.BindVertexArray(vao);
         // ImGui uses the same context; restore our bindings and unpack
@@ -323,9 +326,9 @@ struct OpenGlRenderer::Impl {
         setInt("uCursorVisible",cursorVisible?1:0);
 
         const int availableHeight=std::max(0,outputHeight-topInset);
-        const int scale=std::max(1,std::min(outputWidth/640,availableHeight/400));
-        const int w=640*scale,h=400*scale;
-        const int x=(outputWidth-w)/2,y=(availableHeight-h)/2;
+        const auto geometry=displayGeometry(outputWidth,availableHeight,aspect);
+        const int w=geometry.w,h=geometry.h;
+        const int x=geometry.x,y=availableHeight-geometry.y-h;
         gl.Disable(SCISSOR_TEST);
         gl.Viewport(0,0,outputWidth,outputHeight);
         gl.ClearColor(48/255.0f,52/255.0f,56/255.0f,1);
@@ -339,8 +342,7 @@ struct OpenGlRenderer::Impl {
         gl.Disable(SCISSOR_TEST);
         gl.Viewport(x,y,w,h);
         gl.Uniform2i(gl.GetUniformLocation(program,"uOrigin"),x,y);
-        setInt("uScale",scale);
-        setInt("uPixelHeight",scale*(high?1:2));
+        gl.Uniform2i(gl.GetUniformLocation(program,"uViewportSize"),w,h);
         gl.DrawArrays(TRIANGLES,0,3);
     }
 };
@@ -379,6 +381,6 @@ OpenGlRenderer::Snapshot OpenGlRenderer::capture(const Machine& machine,bool has
     return snapshot;
 }
 void OpenGlRenderer::render(const Snapshot& snapshot,bool high,
-                            bool hasAnk,int width,int height,unsigned frameTick,bool scanlines,int topInset) {
-    impl_->render(snapshot,high,hasAnk,width,height,frameTick,scanlines,topInset);
+                            bool hasAnk,int width,int height,unsigned frameTick,bool scanlines,int topInset,double aspect) {
+    impl_->render(snapshot,high,hasAnk,width,height,frameTick,scanlines,topInset,aspect);
 }
