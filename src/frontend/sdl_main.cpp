@@ -111,6 +111,10 @@ struct Window {
     SDL_Texture* texture=nullptr;
     SDL_GLContext glContext=nullptr;
     double aspect=0;
+    int menuHeight=0;
+    void resizeForAspect() {
+        SDL_SetWindowSize(window,960,displayWindowHeight(aspect,menuHeight));
+    }
     std::unique_ptr<OpenGlRenderer> glRenderer;
     ~Window() {
         // GL resources must be destroyed while their context is current.
@@ -128,7 +132,7 @@ struct Window {
                                        SDL_TEXTUREACCESS_STREAMING,640,height);
             if(!texture)throw std::runtime_error(SDL_GetError());
         }
-        SDL_SetWindowSize(window,960,aspect>0?static_cast<int>(std::lround(960/aspect)):600);
+        resizeForAspect();
     }
 };
 std::vector<BYTE> readDiskImage(const std::string& path) {
@@ -479,7 +483,7 @@ int main(int argc,char** argv) {
         auto createWindow=[&](Uint32 flags) {
             return SDL_CreateWindow("FM-11 Emulator",
                  SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,960,
-                 ui.aspect>0?static_cast<int>(std::lround(960/ui.aspect)):600,flags|SDL_WINDOW_RESIZABLE);
+                 displayWindowHeight(ui.aspect,ui.menuHeight),flags|SDL_WINDOW_RESIZABLE);
         };
         if(!noGui && rendererMode!="software") {
             SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,3);
@@ -577,6 +581,15 @@ int main(int argc,char** argv) {
             settingsGui->replaceFont(settings.release());
             filePickerGui->replaceFont(picker.release());
             mainMenuGui->replaceFont(menu.get(),pixels);
+            const int oldMenuHeight=ui.menuHeight;
+            ui.menuHeight=mainMenuGui->menuHeight();
+            // Account for the actual font-dependent menu reservation.
+            if(startup)ui.resizeForAspect();
+            else if(ui.menuHeight!=oldMenuHeight) {
+                int w=0,h=0;
+                SDL_GetWindowSize(ui.window,&w,&h);
+                SDL_SetWindowSize(ui.window,w,std::max(1,h+ui.menuHeight-oldMenuHeight));
+            }
             menu.release();
             return true;
         };
@@ -966,7 +979,7 @@ int main(int argc,char** argv) {
                     ui.aspect=configuredAspect();
                     if(high!=oldHigh)ui.setMode(high);
                     else if(ui.aspect!=oldAspect)
-                        SDL_SetWindowSize(ui.window,960,ui.aspect>0?static_cast<int>(std::lround(960/ui.aspect)):600);
+                        ui.resizeForAspect();
                     frameGate=DisplayFrameGate{};
                     // Leave the new workers parked until reset finalization.
                     startNewWorkers(true);
@@ -1339,7 +1352,10 @@ int main(int argc,char** argv) {
                 if(SDL_GetRendererOutputSize(ui.renderer,&outputW,&outputH)!=0)
                     throw std::runtime_error(SDL_GetError());
 #ifdef FM11_SETTINGS_GUI
-                const int menuPixels=mainMenuGui->menuHeight();
+                int windowW=0,windowH=0;
+                SDL_GetWindowSize(ui.window,&windowW,&windowH);
+                const int menuPixels=windowH>0?mainMenuGui->menuHeight()*outputH/windowH:
+                    mainMenuGui->menuHeight();
 #else
                 const int menuPixels=0;
 #endif
