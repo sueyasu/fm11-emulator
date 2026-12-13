@@ -47,3 +47,17 @@ record after DMA plus successful host persistence; reset/cancellation leaves
 future records untouched. The fast mode and preexisting whole-command DMA
 remain unchanged. The `mdc_timed_dma` test exercises both CPU cards,
 intermediate DMA progress, IRQ/result timing, and reset during WRITE.
+
+## Multiple media
+
+The controller now stores four independent HDD slots (0..3). The guest
+unit is ((FDC2 & 3) << 1) | (parameter 0 & 1); units 4..7 are absent.
+Geometry, image, host writer, binary/CHR mode and cylinder position are
+per slot. The shared command/result/IRQ and DMA interface remains serial.
+Timed operations latch both the slot and DMA channel when scheduled.
+Media replacement/ejection cancels outstanding work and clears the old
+writer; other mounted images and address modes survive. The existing
+no-index API defaults to slot 0. The GUI/configuration still mounts only
+slot 0 until the separate frontend change. ROM boot behavior is unchanged.
+The per-slot SET CMASK mode is an implementation assumption pending
+hardware documentation. CTest mdc_multi_drive covers both timing modes.
