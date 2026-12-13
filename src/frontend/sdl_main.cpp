@@ -577,10 +577,9 @@ int main(int argc,char** argv) {
             const bool covered=coversCatalog(*menu) && coversCatalog(*settings) && coversCatalog(*picker);
             if(!startup && fm11::i18n::fontCoverage() && !covered)return false;
             if(startup)fm11::i18n::setFontCoverage(covered);
-            const int pixels=int(menu->Fonts[0]->FontSize);
             settingsGui->replaceFont(settings.release());
             filePickerGui->replaceFont(picker.release());
-            mainMenuGui->replaceFont(menu.get(),pixels);
+            mainMenuGui->replaceFont(menu.get());
             const int oldMenuHeight=ui.menuHeight;
             ui.menuHeight=mainMenuGui->menuHeight();
             // Account for the actual font-dependent menu reservation.
@@ -603,6 +602,10 @@ int main(int argc,char** argv) {
             mainMenuGui->setFilePicker(filePickerGui.get());
             if(applyGuiFonts(config.frontendFonts,true))
                 mainMenuGui->fontResult(fm11::GuiFontChoice{config.frontendFonts,false},true);
+            else {
+                ui.menuHeight=mainMenuGui->menuHeight();
+                ui.resizeForAspect();
+            }
         }
 #endif
         if(noGui)
@@ -1411,6 +1414,13 @@ int main(int argc,char** argv) {
             // Every context has finished rendering. Validate all three
             // atlases before touching any live renderer texture or font.
             if(mainMenuGui) {
+                // The actual ImGui bar height is known after rendering.
+                // Repaint once if it differs from the initial estimate;
+                // do not resize a window the user has manually adjusted.
+                if(ui.menuHeight!=mainMenuGui->menuHeight()) {
+                    ui.menuHeight=mainMenuGui->menuHeight();
+                    redrawRequested=true;
+                }
                 if(const auto choice=mainMenuGui->takeFontRequest()) {
                     const bool ok=applyGuiFonts(choice->fonts,false);
                     std::string error;

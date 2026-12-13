@@ -21,6 +21,10 @@ int main() {
         const auto g=displayGeometry(w,h,10.0/7.0);
         if(g.x<1 || g.y<1 || g.x+g.w>=w || g.y+g.h>=h)return 29;
     }
+    // At the exact guest aspect plus a one-pixel outline, no extra
+    // padding is required above or below the guest area.
+    const auto tight=displayGeometry(642,450,10.0/7.0);
+    if(tight.x!=1 || tight.y!=1 || tight.w!=640 || tight.h!=448)return 30;
     Machine machine;
     auto& display=machine.systemBoard().displaySubsystem();
     DisplayFrameGate gate;
