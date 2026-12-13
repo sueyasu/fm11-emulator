@@ -402,3 +402,12 @@ msgstr "バージョン0.1"
 
 msgid "Change"
 msgstr "変更"
+
+msgid "Display aspect ratio:"
+msgstr "画面の縦横比："
+
+msgid "CRT (10:7)"
+msgstr "CRT補正 (10:7)"
+
+msgid "Native (8:5)"
+msgstr "ドットバイドット (8:5)"

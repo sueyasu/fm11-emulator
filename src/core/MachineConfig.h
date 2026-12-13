@@ -43,6 +43,8 @@ struct MachineConfig {
     CpuType displayCpu=CpuType::MC6809;
     // Initial SDL viewport height, independent of guest video hardware.
     unsigned displayHeight=400;
+    enum class DisplayAspect {Crt,Native};
+    DisplayAspect displayAspect=DisplayAspect::Crt;
     std::string displayRom="external/roms/display6809.bin";
     std::string ankRom;
     std::string kanjiRom;

@@ -351,14 +351,19 @@ private:
         editSpeed(fm11::i18n::translate("Display CPU speed"),edited_.displaySpeed,true);
         editSpeed(fm11::i18n::translate("Display CPU speed limit"),edited_.displaySpeedLimit,true);
         int idle=int(edited_.displayIdle);
-        if(ImGui::Combo(fm11::i18n::translate("Display CPU idle"),&idle,"off\0auto\0heuristic\0"))
+        if(ImGui::Combo(fm11::i18n::translate("Display CPU idle"),&idle,"off\0auto\0"))
             edited_.displayIdle=static_cast<DisplayIdleDetector::Mode>(idle);
-        ImGui::TextDisabled("%s",fm11::i18n::translate("Heuristic: experimental stock ROM idle suspension."));
         ImGui::TextDisabled("%s",fm11::i18n::translate("Auto speed follows main; auto limit is unlimited."));
         int height=int(edited_.displayHeight);
         if(ImGui::RadioButton(fm11::i18n::translate("200-line initial view"),height==200))edited_.displayHeight=200;
         ImGui::SameLine();
         if(ImGui::RadioButton(fm11::i18n::translate("400-line initial view"),height==400))edited_.displayHeight=400;
+        ImGui::TextUnformatted(fm11::i18n::translate("Display aspect ratio:"));
+        if(ImGui::RadioButton(fm11::i18n::translate("CRT (10:7)"),edited_.displayAspect==MachineConfig::DisplayAspect::Crt))
+            edited_.displayAspect=MachineConfig::DisplayAspect::Crt;
+        ImGui::SameLine();
+        if(ImGui::RadioButton(fm11::i18n::translate("Native (8:5)"),edited_.displayAspect==MachineConfig::DisplayAspect::Native))
+            edited_.displayAspect=MachineConfig::DisplayAspect::Native;
     }
     void serial() {
         editText(fm11::i18n::translate("Serial0: pty, none or /dev/..."),edited_.serial0);

@@ -1,7 +1,21 @@
 #include "DisplayFrameGate.h"
+#include "DisplayGeometry.h"
 #include <iostream>
 
 int main() {
+    // Shared viewport rules for OpenGL and SDL.
+    const auto crt=displayGeometry(960,672,10.0/7.0);
+    if(crt.x!=0 || crt.y!=0 || crt.w!=960 || crt.h!=672)return 22;
+    const auto tall=displayGeometry(800,800,10.0/7.0);
+    if(tall.w!=800 || tall.h!=560 || tall.y!=120)return 23;
+    const auto wide=displayGeometry(1600,448,10.0/7.0);
+    if(wide.w!=640 || wide.h!=448 || wide.x!=480)return 24;
+    const auto native=displayGeometry(1500,1000,0);
+    if(native.w!=1280 || native.h!=800 || native.x!=110 || native.y!=100)return 25;
+    const auto clipped=displayGeometry(320,200,0);
+    if(clipped.w!=640 || clipped.h!=400 || clipped.x!=-160 || clipped.y!=-100)return 26;
+    const auto custom=displayGeometry(640,480,4.0/3.0);
+    if(custom.w!=640 || custom.h!=480)return 27;
     Machine machine;
     auto& display=machine.systemBoard().displaySubsystem();
     DisplayFrameGate gate;

@@ -28,7 +28,7 @@ public:
     };
     static Snapshot capture(const Machine& machine,bool hasAnk);
     void render(const Snapshot& snapshot,bool high,
-                bool hasAnk,int outputWidth,int outputHeight,unsigned frameTick,bool scanlines,int topInset=0);
+                bool hasAnk,int outputWidth,int outputHeight,unsigned frameTick,bool scanlines,int topInset=0,double aspect=10.0/7.0);
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

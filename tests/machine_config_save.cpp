@@ -30,6 +30,7 @@ int main() {
     cfg.displayRom="display.rom";cfg.ankRom="ank.rom";
     cfg.kanjiRom="kanji1.rom";cfg.kanji2Rom="kanji2.rom";
     cfg.ramKiB=384;cfg.displayHeight=200;
+    cfg.displayAspect=MachineConfig::DisplayAspect::Native;
     cfg.floppy2d={"a.d88","b.d88","","d.d88"};
     cfg.floppy2hd={"hd0.d88","","hd2.d88",""};
     cfg.hddImage="hdd.raw";cfg.hddTimed=true;cfg.floppyTimed=true;
@@ -52,10 +53,11 @@ int main() {
        roundtrip.displayIdle!=DisplayIdleDetector::Mode::Off)return 19;
     if(MachineConfig{}.displayIdle!=DisplayIdleDetector::Mode::Auto)return 20;
     auto autoLimit=cfg;
+    autoLimit.displayAspect=MachineConfig::DisplayAspect::Crt;
     autoLimit.mainSpeed=0;autoLimit.displaySpeed=-1;autoLimit.displaySpeedLimit=-1;
     saveUserMachineConfig(autoLimit);
     const auto autoRoundtrip=loadMachineConfig();
-    if(autoRoundtrip.displaySpeedLimit!=-1 || autoRoundtrip.displaySpeed!=-1 ||
+    if(autoRoundtrip.displayAspect!=MachineConfig::DisplayAspect::Crt || autoRoundtrip.displaySpeedLimit!=-1 || autoRoundtrip.displaySpeed!=-1 ||
        resolveDisplaySpeed(autoRoundtrip.mainSpeed,autoRoundtrip.displaySpeed,
                            autoRoundtrip.displaySpeedLimit)!=0)return 23;
     for(const char* mode:{"off","auto"})

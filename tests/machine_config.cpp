@@ -19,7 +19,7 @@ int main() {
               "[optional_cpu]\ntype = z80\nclock_hz = 4000000\n"
               "[display_cpu]\ncpu = 6309\nclock_hz = 2000000\nrom = test-display.rom\nank_rom = test-ank.rom\n"
               "[memory]\nram_kib = 384\n"
-              "[display]\nheight = 200\n"
+              "[display]\nheight = 200\naspect = native\n"
               "[floppy_2d]\ndrive0 = system.d88\ndrive3 = extra.d88\n"
               "[floppy_2hd]\ndrive1 = hd1.raw\ndrive2 = hd2.raw\n"
               "[hdd]\nimage = fixed-disk.img\ntiming = timed\n";
@@ -36,6 +36,7 @@ int main() {
        config.displayCpu!=CpuType::HD6309 ||
        config.displayRom!="test-display.rom" ||
        config.displayHeight!=200 ||
+       config.displayAspect!=MachineConfig::DisplayAspect::Native ||
        config.ankRom!="test-ank.rom" ||
        config.floppy2d[0]!="system.d88" ||
        config.floppy2d[3]!="extra.d88" ||
@@ -52,7 +53,7 @@ int main() {
     if(defaults.mainSpeed!=0 || defaults.displaySpeed!=-1 || defaults.displaySpeedLimit!=-1)return 40;
     if(config.mainSpeed!=0 || config.displaySpeed!=-1 || config.displaySpeedLimit!=-1)return 41;
     if(defaults.hddTimed)return 24;
-    if(defaults.displayHeight!=400)return 19;
+    if(defaults.displayHeight!=400 || defaults.displayAspect!=MachineConfig::DisplayAspect::Crt)return 19;
     if(defaults.displayCpu!=CpuType::MC6809)return 29;
     if(defaults.ramKiB!=1024)return 23;
     if(defaults.bootDip()!=0x9f)return 10;
