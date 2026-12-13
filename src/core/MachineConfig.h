@@ -68,8 +68,8 @@ struct MachineConfig {
     bool boot2dFdd=true;
     bool boot2hdFdd=true;
     bool bootHdd=false;
-    // Stage 2-A physical switch settings; not yet wired to hardware.
-    unsigned dipBootDrive=0; // BootLoader SW1-2
+    // BootLoader SW1-2 are active-low in FD23 bits 0-1.
+    unsigned dipBootDrive=0;
     bool dipBootBubble=false; // SW5 (not implemented)
     bool dipBootRom=false; // SW4, FM-11ST ROM card (not implemented)
     enum class SerialCd { Ignore, CdAndDsr };
@@ -79,7 +79,7 @@ struct MachineConfig {
     unsigned dipSerialBaudSwitches=0; // SW4..8, decimal 0..31 (x=1, o=0)
     unsigned dipSystemDisplayLines=400; // System Select SW1
     std::uint8_t bootDip() const {
-        return static_cast<std::uint8_t>(0x1f |
+        return static_cast<std::uint8_t>(0x1c | ((~dipBootDrive)&3u) |
             (boot2dFdd?0:0x20) |
             (boot2hdFdd?0:0x40) |
             (bootHdd?0:0x80));

@@ -451,7 +451,7 @@ fdc_read_wait:
     stc
     ret
 
-; 2D drive 0. The ROM does not need a full disk geometry: the IPL
+; Selected 2D drive. The ROM does not need a full disk geometry: the IPL
 ; handles all remaining sectors itself.
 boot2d:
     mov dx,0xFD1D
@@ -492,7 +492,7 @@ boot2d:
     stc
     ret
 
-; 2HD drive 0 special boot track: four 128-byte FM sectors.
+; Selected 2HD drive special boot track: four 128-byte FM sectors.
 boot2hd:
     mov dx,0xFD36
     in al,dx
