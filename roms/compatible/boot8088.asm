@@ -156,6 +156,10 @@ boot_failure:
     hlt
     jmp .halt
 enter_hdd:
+    ; HDD unit 0 is independent of the floppy drive DIP switches.
+    ; Clear the handoff unit only after a successful HDD boot, so a
+    ; failed HDD attempt leaves the selected floppy unit intact.
+    mov byte [0x0f85],0
     mov bl,8
     jmp boot_ipl
 enter_2hd:
@@ -541,11 +545,6 @@ boot2hd:
 ; MDC HDD0. Binary LBA mode, DMA channel 2.
 ; Read LBA0 and 1 into contiguous IPL buffer.
 boothdd:
-    cmp byte [0x0f85],0
-    je .selected
-    stc
-    ret
-.selected:
     mov dx,0xFDC2
     mov al,0x20
     out dx,al

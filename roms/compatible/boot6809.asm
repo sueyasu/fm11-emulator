@@ -339,11 +339,7 @@ fail_2hd
 
 * MDC binary LBA, HD6844 channel 2.
 boot_hdd
-* Match the 8088 bootstrap: HDD unit zero only for now.
-        lda     >$FD23
-        anda    #3
-        cmpa    #3
-        lbne    restore_fail
+* Always boot HDD unit 0, independent of the floppy drive DIP bits.
         lda     #$20
         sta     >$FDC2
         lda     #$11
