@@ -62,6 +62,11 @@ enter_2hd
 enter_2d
         lda     #$20
 enter_ipl
+        pshs    a
+        lda     >$FD23
+        coma
+        anda    #3
+        ora     ,s+
         sta     >$FFEA
 * The stock ROM clears the subsystem's three 16-byte asynchronous
 * result blocks before entering the IPL. CP/M's NMI handler copies
@@ -339,12 +344,19 @@ fail_2hd
 
 * MDC binary LBA, HD6844 channel 2.
 boot_hdd
-* Always boot HDD unit 0, independent of the floppy drive DIP bits.
-        lda     #$20
+* Select the controller from the high bit of the DIP unit.
+        lda     >$FD23
+        coma
+        anda    #3
+        lsra
+        ora     #$20
         sta     >$FDC2
         lda     #$11
         sta     >$FDC0
-        lda     #$70
+        lda     >$FD23
+        coma
+        anda    #1
+        ora     #$70
         sta     >$FDC1
         clr     >$FDC1
         lbsr    hdd_result
@@ -360,7 +372,10 @@ hdd_next
         sta     >$FD52
         lda     #$22
         sta     >$FDC0
-        clr     >$FDC1
+        lda     >$FD23
+        coma
+        anda    #1
+        sta     >$FDC1
         clr     >$FDC1
         clr     >$FDC1
         clr     >$FDC1

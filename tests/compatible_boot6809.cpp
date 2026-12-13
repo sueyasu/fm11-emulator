@@ -56,10 +56,10 @@ Bytes make2hdD88() {
     le32(out,0x1c,cursor);
     return out;
 }
-Bytes makeHdd() {
+Bytes makeHdd(unsigned drive) {
     Bytes bytes(256*64);
     bytes[0]=0x20;bytes[1]=0xfe;
-    for(unsigned i=2;i<512;++i)bytes[i]=BYTE(i^0xa5);
+    for(unsigned i=2;i<512;++i)bytes[i]=BYTE(i^0xa5^drive);
     return bytes;
 }
 // Verify the peripheral state handed back to legacy OS code.
@@ -149,7 +149,10 @@ bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
     const unsigned drive=(~dipsw)&3u;
     if(installed&1)machine.systemBoard().floppyDevice()->load2d(make2d(),drive);
     if(installed&2)machine.systemBoard().floppyDevice()->loadD882hd(make2hdD88(),drive);
-    if(installed&4)machine.systemBoard().hddDevice()->load(makeHdd());
+    if(installed&4)machine.systemBoard().hddDevice()->load(makeHdd(drive),drive);
+    // Mount competing HDDs with distinct IPL contents; never alias unit 0.
+    if(installed&8)for(unsigned u=0;u<4;++u)
+        if(u!=drive)machine.systemBoard().hddDevice()->load(makeHdd(u),u);
     machine.reset();
     card->setCpuClockHz(2000000);
     machine.systemBoard().floppyDevice()->enableSeekTiming(timed);
@@ -209,14 +212,14 @@ bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
             bool payloadOkay=true;
             for(unsigned j=2;j<512;++j) {
                 const BYTE expected=media==0?BYTE(j^0x5a):
-                    media==1?BYTE(j^0x3c):BYTE(j^0xa5);
+                    media==1?BYTE(j^0x3c):BYTE(j^0xa5^drive);
                 if(card->readCpu(0x0400+j)!=expected) {
                     payloadOkay=false;break;
                 }
             }
             if(payloadOkay) {
                 const BYTE expectedDevice=media==0?0x20:media==1?0x40:0x80;
-                if(card->readCpu(0xffea)!=expectedDevice) {
+                if(card->readCpu(0xffea)!=BYTE(expectedDevice|drive)) {
                     std::cerr<<"Incorrect boot-device byte at FFEA\n";
                     return false;
                 }
@@ -272,13 +275,12 @@ int main(int argc,char** argv) {
         for(unsigned drive=1;drive<4;++drive) {
             if(!boot(rom,cpu,0xdf-drive,0,++count))return 10+count;
             if(!boot(rom,cpu,0xbf-drive,1,++count))return 10+count;
-            // The floppy unit DIP must neither suppress HDD boot nor
-            // change its priority, even with bootable floppies inserted.
+            // The DIP selects the HDD unit as well as the floppy unit.
             if(!boot(rom,cpu,0x7f-drive,2,++count))return 10+count;
-            if(!boot(rom,cpu,0x1f-drive,2,++count,7))return 10+count;
+            if(!boot(rom,cpu,0x1f-drive,2,++count,15))return 10+count;
             // A failed/absent HDD must preserve the selected floppy unit.
-            if(!boot(rom,cpu,0x1f-drive,1,++count,3))return 10+count;
-            if(!boot(rom,cpu,0x1f-drive,0,++count,1))return 10+count;
+            if(!boot(rom,cpu,0x1f-drive,1,++count,11))return 10+count;
+            if(!boot(rom,cpu,0x1f-drive,0,++count,9))return 10+count;
         }
         if(!boot(rom,cpu,0xdc,0,++count,1,true))return 10+count;
         if(!boot(rom,cpu,0xbc,1,++count,2,true))return 10+count;

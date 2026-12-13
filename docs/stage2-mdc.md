@@ -58,6 +58,6 @@ Timed operations latch both the slot and DMA channel when scheduled.
 Media replacement/ejection cancels outstanding work and clears the old
 writer; other mounted images and address modes survive. The existing
 no-index API defaults to slot 0. The GUI and configuration mount slots 0..3 using [hdd] drive0..drive3.
-The legacy image key aliases drive0. ROM boot behavior is unchanged.
+The legacy image key aliases drive0. Both compatible ROMs select the DIP unit for HDD boot.
 The per-slot SET CMASK mode is an implementation assumption pending
 hardware documentation. CTest mdc_multi_drive covers both timing modes.
