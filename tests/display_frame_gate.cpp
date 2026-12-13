@@ -25,6 +25,19 @@ int main() {
     // padding is required above or below the guest area.
     const auto tight=displayGeometry(642,450,10.0/7.0);
     if(tight.x!=1 || tight.y!=1 || tight.w!=640 || tight.h!=448)return 30;
+    // A one/two-pixel mismatch at the requested aspect should not
+    // create a visible blank strip on either side.
+    for(int extra=0;extra<=2;++extra) {
+        const auto g=displayGeometry(642+extra,450,10.0/7.0);
+        if(g.x!=1 || g.y!=1 || g.w!=640+extra || g.h!=448)return 31;
+        const auto v=displayGeometry(642,450+extra,10.0/7.0);
+        if(v.x!=1 || v.y!=1 || v.w!=640 || v.h!=448+extra)return 32;
+    }
+    const auto letterbox=displayGeometry(650,450,10.0/7.0);
+    if(letterbox.w!=640 || letterbox.x!=5)return 33;
+    const auto nativeTight=displayGeometry(642,402,0);
+    if(nativeTight.x!=1 || nativeTight.y!=1 ||
+       nativeTight.w!=640 || nativeTight.h!=400)return 34;
     Machine machine;
     auto& display=machine.systemBoard().displaySubsystem();
     DisplayFrameGate gate;
