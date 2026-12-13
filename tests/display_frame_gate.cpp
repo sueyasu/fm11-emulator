@@ -3,42 +3,23 @@
 #include <iostream>
 
 int main() {
-    // Shared viewport rules for OpenGL and SDL.
-    const auto crt=displayGeometry(960,displayWindowHeight(10.0/7.0,40)-40,10.0/7.0);
-    if(crt.x!=1 || crt.y<1 || crt.w!=958 || crt.h!=671)return 22;
-    const auto tall=displayGeometry(800,800,10.0/7.0);
-    if(tall.w!=798 || tall.h!=559 || tall.x!=1 || tall.y<1)return 23;
-    const auto wide=displayGeometry(1600,448,10.0/7.0);
-    if(wide.w!=637 || wide.h!=446 || wide.x<1 || wide.y!=1)return 24;
-    const auto native=displayGeometry(1500,1000,0);
-    if(native.w!=1280 || native.h!=800 || native.x!=110 || native.y!=100)return 25;
-    const auto clipped=displayGeometry(320,200,0);
-    if(clipped.w!=640 || clipped.h!=400 || clipped.x!=-160 || clipped.y!=-100)return 26;
-    const auto custom=displayGeometry(640,480,4.0/3.0);
-    // The one-pixel horizontal discrepancy is absorbed by tight fitting.
-    if(custom.w!=638 || custom.h!=478 || custom.x!=1 || custom.y!=1)return 27;
-    if(displayWindowHeight(10.0/7.0,40)!=728 || displayWindowHeight(0,40)!=656)return 28;
-    for(int w:{320,640,960,1280})for(int h:{200,400,672,900}) {
-        const auto g=displayGeometry(w,h,10.0/7.0);
-        if(g.x<1 || g.y<1 || g.x+g.w>=w || g.y+g.h>=h)return 29;
+    // Window size follows the selected scale; the client has only an outline.
+    for(double scale:{0.5,1.0,1.5,2.0,3.0}) {
+        for(double aspect:{0.0,10.0/7.0,4.0/3.0}) {
+            const auto g=scaledDisplayGeometry(aspect,scale);
+            if(g.w!=std::lround(640*scale) ||
+               g.h!=std::lround((aspect>0?640/aspect:400)*scale))return 22;
+            const auto actual=displayGeometry(g.w+2,g.h+2);
+            if(actual.x!=1 || actual.y!=1 || actual.w!=g.w || actual.h!=g.h)return 23;
+        }
     }
-    // At the exact guest aspect plus a one-pixel outline, no extra
-    // padding is required above or below the guest area.
-    const auto tight=displayGeometry(642,450,10.0/7.0);
-    if(tight.x!=1 || tight.y!=1 || tight.w!=640 || tight.h!=448)return 30;
-    // A one/two-pixel mismatch at the requested aspect should not
-    // create a visible blank strip on either side.
-    for(int extra=0;extra<=2;++extra) {
-        const auto g=displayGeometry(642+extra,450,10.0/7.0);
-        if(g.x!=1 || g.y!=1 || g.w!=640+extra || g.h!=448)return 31;
-        const auto v=displayGeometry(642,450+extra,10.0/7.0);
-        if(v.x!=1 || v.y!=1 || v.w!=640 || v.h!=448+extra)return 32;
-    }
-    const auto letterbox=displayGeometry(650,450,10.0/7.0);
-    if(letterbox.w!=640 || letterbox.x!=5)return 33;
-    const auto nativeTight=displayGeometry(642,402,0);
-    if(nativeTight.x!=1 || nativeTight.y!=1 ||
-       nativeTight.w!=640 || nativeTight.h!=400)return 34;
+    const auto crt=scaledDisplayGeometry(10.0/7.0,1);
+    if(crt.w!=640 || crt.h!=448)return 24;
+    const auto native=scaledDisplayGeometry(0,2);
+    if(native.w!=1280 || native.h!=800)return 25;
+    if(!displayScaleFits(10.0/7.0,1,30,642,480) ||
+        displayScaleFits(10.0/7.0,1,30,641,480) ||
+        displayScaleFits(10.0/7.0,1,30,642,479))return 26;
     Machine machine;
     auto& display=machine.systemBoard().displaySubsystem();
     DisplayFrameGate gate;

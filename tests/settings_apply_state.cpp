@@ -109,6 +109,9 @@ int main() {
     if(state.hasPendingReset())return 23;
     state.stageHdd("replacement.hdd",editor);
     if(!state.hasPendingReset() || state.applied().hddImage!="replacement.hdd")return 24;
+    state.setDisplayScale(1.5,editor);
+    if(state.applied().displayScale!=1.5 || editor.displayScale!=1.5 ||
+       state.applied().hddImage!="replacement.hdd" || !state.hasPendingReset())return 27;
     // Reset-and-run must not inherit an inspection pause from the old CPU.
     for(bool prior:{false,true}) {
         if(guiResetPausedAfter(prior,true))return 25;

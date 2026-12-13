@@ -3,6 +3,16 @@
 namespace fm11::i18n {
 inline constexpr const char* guiMessages[]={
     "File",
+    "View",
+    "Custom scale...",
+    "Scale",
+    "Scale does not fit the screen.",
+    "Fractional scale is not pixel-perfect.",
+    "Display scale error",
+    "Scale applied, but save failed: ",
+    "Display aspect ratio:",
+    "CRT (10:7)",
+    "Native (8:5)",
     "Settings",
     "Help",
     "Configuration...",

@@ -100,6 +100,10 @@ public:
             " FDD"+std::to_string(request.drive)+": "+
             (request.path.empty()?fm11::i18n::translate("(empty)"):request.path);
     }
+    void setDisplayScale(double scale) {
+        original_.displayScale=scale;
+        pending_.setDisplayScale(scale,edited_);
+    }
     void stageHddPath(const std::string& path) {
         try {
             pending_.stageHdd(path,edited_);

@@ -112,8 +112,24 @@ struct Window {
     SDL_GLContext glContext=nullptr;
     double aspect=0;
     int menuHeight=0;
+    double scale=1.0;
+    double maxScale() const {
+        SDL_Rect bounds{};
+        const int display=SDL_GetWindowDisplayIndex(window);
+        if(display<0 || SDL_GetDisplayUsableBounds(display,&bounds)!=0)
+            return MachineConfig::maxDisplayScale;
+        int top=0,left=0,bottom=0,right=0;
+        SDL_GetWindowBordersSize(window,&top,&left,&bottom,&right);
+        const int w=bounds.w-left-right-2*displayBorder;
+        const int h=bounds.h-top-bottom-menuHeight-2*displayBorder;
+        const double baseH=aspect>0?640/aspect:400;
+        return std::min({MachineConfig::maxDisplayScale,w/640.0,h/baseH});
+    }
     void resizeForAspect() {
-        SDL_SetWindowSize(window,960,displayWindowHeight(aspect,menuHeight));
+        const double limit=maxScale();
+        const double effective=std::max(MachineConfig::minDisplayScale,std::min(scale,limit));
+        const auto g=scaledDisplayGeometry(aspect,effective);
+        SDL_SetWindowSize(window,g.w+2*displayBorder,g.h+2*displayBorder+menuHeight);
     }
     std::unique_ptr<OpenGlRenderer> glRenderer;
     ~Window() {
@@ -480,10 +496,14 @@ int main(int argc,char** argv) {
         if(!noGui)sdl=std::make_unique<Sdl>();
         Window ui;
         ui.aspect=configuredAspect();
+        ui.scale=config.displayScale;
         auto createWindow=[&](Uint32 flags) {
+            // Create at 1x first; the actual monitor and menu determine
+            // the final fixed client size after initialization.
+            const auto g=scaledDisplayGeometry(ui.aspect,1);
             return SDL_CreateWindow("FM-11 Emulator",
-                 SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,960,
-                 displayWindowHeight(ui.aspect,ui.menuHeight),flags|SDL_WINDOW_RESIZABLE);
+                 SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,
+                 g.w+2*displayBorder,g.h+2*displayBorder,flags);
         };
         if(!noGui && rendererMode!="software") {
             SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,3);
@@ -583,12 +603,7 @@ int main(int argc,char** argv) {
             const int oldMenuHeight=ui.menuHeight;
             ui.menuHeight=mainMenuGui->menuHeight();
             // Account for the actual font-dependent menu reservation.
-            if(startup)ui.resizeForAspect();
-            else if(ui.menuHeight!=oldMenuHeight) {
-                int w=0,h=0;
-                SDL_GetWindowSize(ui.window,&w,&h);
-                SDL_SetWindowSize(ui.window,w,std::max(1,h+ui.menuHeight-oldMenuHeight));
-            }
+            if(startup || ui.menuHeight!=oldMenuHeight)ui.resizeForAspect();
             menu.release();
             return true;
         };
@@ -978,10 +993,11 @@ int main(int argc,char** argv) {
                     audio=std::make_unique<SdlBeeper>(
                         machine->systemBoard().beeperDevice());
                     if(apply)high=config.displayHeight==400;
-                    const double oldAspect=ui.aspect;
+                    const double oldAspect=ui.aspect,oldScale=ui.scale;
                     ui.aspect=configuredAspect();
+                    ui.scale=config.displayScale;
                     if(high!=oldHigh)ui.setMode(high);
-                    else if(ui.aspect!=oldAspect)
+                    else if(ui.aspect!=oldAspect || ui.scale!=oldScale)
                         ui.resizeForAspect();
                     frameGate=DisplayFrameGate{};
                     // Leave the new workers parked until reset finalization.
@@ -1309,9 +1325,9 @@ int main(int argc,char** argv) {
 #else
                                        0
 #endif
-                                       ,ui.aspect);
+                                       );
 #ifdef FM11_SETTINGS_GUI
-                mainMenuGui->render(*settingsGui,paused,running);
+                mainMenuGui->render(*settingsGui,paused,running,ui.aspect,ui.scale,ui.maxScale());
 #endif
                 SDL_GL_SwapWindow(ui.window);
             } else {
@@ -1363,7 +1379,7 @@ int main(int argc,char** argv) {
                 const int menuPixels=0;
 #endif
                 const int availableHeight=std::max(0,outputH-menuPixels);
-                const auto geometry=displayGeometry(outputW,availableHeight,ui.aspect);
+                const auto geometry=displayGeometry(outputW,availableHeight);
                 const SDL_Rect destination{geometry.x,menuPixels+geometry.y,
                                            geometry.w,geometry.h};
                 // The emulator image stays untouched. Paint the letterbox
@@ -1397,7 +1413,7 @@ int main(int argc,char** argv) {
                 if(SDL_RenderDrawRect(ui.renderer,&border)!=0)
                     throw std::runtime_error(SDL_GetError());
 #ifdef FM11_SETTINGS_GUI
-                mainMenuGui->render(*settingsGui,paused,running);
+                mainMenuGui->render(*settingsGui,paused,running,ui.aspect,ui.scale,ui.maxScale());
 #endif
                 SDL_RenderPresent(ui.renderer);
                 }
@@ -1415,11 +1431,24 @@ int main(int argc,char** argv) {
             // atlases before touching any live renderer texture or font.
             if(mainMenuGui) {
                 // The actual ImGui bar height is known after rendering.
-                // Repaint once if it differs from the initial estimate;
-                // do not resize a window the user has manually adjusted.
                 if(ui.menuHeight!=mainMenuGui->menuHeight()) {
                     ui.menuHeight=mainMenuGui->menuHeight();
+                    ui.resizeForAspect();
                     redrawRequested=true;
+                }
+                if(const auto requested=mainMenuGui->takeScaleRequest()) {
+                    if(*requested>=MachineConfig::minDisplayScale && *requested<=ui.maxScale()) {
+                        ui.scale=config.displayScale=*requested;
+                        settingsGui->setDisplayScale(*requested);
+                        ui.resizeForAspect();
+                        redrawRequested=true;
+                        try {
+                            saveDisplayScale(*requested,configPath);
+                            mainMenuGui->scaleResult({});
+                        } catch(const std::exception& e) {
+                            mainMenuGui->scaleResult(std::string(fm11::i18n::translate("Scale applied, but save failed: "))+e.what());
+                        }
+                    } else mainMenuGui->scaleResult(fm11::i18n::translate("Scale does not fit the screen."));
                 }
                 if(const auto choice=mainMenuGui->takeFontRequest()) {
                     const bool ok=applyGuiFonts(choice->fonts,false);

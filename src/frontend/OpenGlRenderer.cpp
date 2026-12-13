@@ -279,7 +279,7 @@ struct OpenGlRenderer::Impl {
         gl.Uniform1i(gl.GetUniformLocation(program,key),val);
     }
     void render(const OpenGlRenderer::Snapshot& snapshot,bool high,
-                bool hasAnk,int outputWidth,int outputHeight,unsigned frameTick,bool scanlines,int topInset,double aspect) {
+                bool hasAnk,int outputWidth,int outputHeight,unsigned frameTick,bool scanlines,int topInset) {
         gl.UseProgram(program);
         gl.BindVertexArray(vao);
         // ImGui uses the same context; restore our bindings and unpack
@@ -326,7 +326,7 @@ struct OpenGlRenderer::Impl {
         setInt("uCursorVisible",cursorVisible?1:0);
 
         const int availableHeight=std::max(0,outputHeight-topInset);
-        const auto geometry=displayGeometry(outputWidth,availableHeight,aspect);
+        const auto geometry=displayGeometry(outputWidth,availableHeight);
         const int w=geometry.w,h=geometry.h;
         const int x=geometry.x,y=availableHeight-geometry.y-h;
         gl.Disable(SCISSOR_TEST);
@@ -383,6 +383,6 @@ OpenGlRenderer::Snapshot OpenGlRenderer::capture(const Machine& machine,bool has
     return snapshot;
 }
 void OpenGlRenderer::render(const Snapshot& snapshot,bool high,
-                            bool hasAnk,int width,int height,unsigned frameTick,bool scanlines,int topInset,double aspect) {
-    impl_->render(snapshot,high,hasAnk,width,height,frameTick,scanlines,topInset,aspect);
+                            bool hasAnk,int width,int height,unsigned frameTick,bool scanlines,int topInset) {
+    impl_->render(snapshot,high,hasAnk,width,height,frameTick,scanlines,topInset);
 }

@@ -411,3 +411,24 @@ msgstr "CRT補正 (10:7)"
 
 msgid "Native (8:5)"
 msgstr "ドットバイドット (8:5)"
+
+msgid "View"
+msgstr "表示"
+
+msgid "Custom scale..."
+msgstr "任意倍率..."
+
+msgid "Scale"
+msgstr "倍率"
+
+msgid "Scale does not fit the screen."
+msgstr "画面に収まらない倍率です。"
+
+msgid "Fractional scale is not pixel-perfect."
+msgstr "小数倍率ではドットバイドットになりません。"
+
+msgid "Display scale error"
+msgstr "表示倍率のエラー"
+
+msgid "Scale applied, but save failed: "
+msgstr "倍率を適用しましたが、保存できませんでした："

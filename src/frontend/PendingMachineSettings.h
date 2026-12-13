@@ -39,6 +39,10 @@ public:
         if(usedAppliedSettings)pendingReset_=false;
     }
 
+    void setDisplayScale(double scale,MachineConfig& edited) {
+        applied_.displayScale=edited.displayScale=scale;
+    }
+
     // Main-menu HDD selection stages only the medium for the next reset.
     // Do not apply unrelated, possibly unfinished editor changes.
     void stageHdd(const std::string& path,MachineConfig& edited) {
