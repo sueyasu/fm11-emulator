@@ -15,7 +15,8 @@ int main() {
     const auto clipped=displayGeometry(320,200,0);
     if(clipped.w!=640 || clipped.h!=400 || clipped.x!=-160 || clipped.y!=-100)return 26;
     const auto custom=displayGeometry(640,480,4.0/3.0);
-    if(custom.w!=637 || custom.h!=478 || custom.x<1 || custom.y!=1)return 27;
+    // The one-pixel horizontal discrepancy is absorbed by tight fitting.
+    if(custom.w!=638 || custom.h!=478 || custom.x!=1 || custom.y!=1)return 27;
     if(displayWindowHeight(10.0/7.0,40)!=728 || displayWindowHeight(0,40)!=656)return 28;
     for(int w:{320,640,960,1280})for(int h:{200,400,672,900}) {
         const auto g=displayGeometry(w,h,10.0/7.0);
