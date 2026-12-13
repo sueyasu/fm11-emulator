@@ -9,12 +9,13 @@
 #include <stdexcept>
 #include <vector>
 
-// FM-11 MDC hard-disk adapter (FDC0-FDC3), one physical drive.
+// FM-11 MDC hard-disk adapter (FDC0-FDC3), four independently mounted drives.
 // Uses the reference command protocol and 256-byte records.
 // CPU-card DMA remains on the 6809/8088 adapter; the mounted medium
 // and the command/status registers belong to the system board.
 class MdcHddDevice {
 public:
+    static constexpr unsigned DriveCount=4;
     struct Geometry {
         BYTE type;
         unsigned cylinders,heads,records;
@@ -49,13 +50,24 @@ public:
     void setRealtimeCommandObservers(std::function<void()> before,std::function<void()> wake) {
         beforeCommand_=std::move(before);commandWake_=std::move(wake);
     }
-    void load(const std::vector<BYTE>& bytes) {
+    // Media changes cancel outstanding controller work before replacing
+    // the image or its host writer. Call under the existing bus lock.
+    void load(const std::vector<BYTE>& bytes,unsigned drive=0) {
+        auto& medium=drives_.at(drive);
         if(bytes.empty() || bytes.size()%256)
             throw std::invalid_argument("MDC disk image must contain 256-byte records");
-        geometry_=selectGeometry(bytes.size()/256u);
-        image_=bytes;
-        modeBinary_=false;
+        const auto geometry=selectGeometry(bytes.size()/256u);
+        auto image=bytes;
         reset();
+        medium.image=std::move(image);
+        medium.geometry=geometry;
+        medium.modeBinary=false;
+        medium.writer={};
+    }
+    void eject(unsigned drive=0) {
+        auto& medium=drives_.at(drive);
+        reset();
+        medium=Drive{};
     }
     // Switching timing modes while a command is pending aborts the old
     // operation. Never leave BUSY set with no scheduler to finish it.
@@ -77,8 +89,9 @@ public:
         if(!timed_ || phase_!=3 || !ns)return;
         while(phase_==3 && ns>=pending_.remainingNs) {
             ns-=pending_.remainingNs;
+            auto& medium=drives_[pending_.drive];
             if(pending_.seekOnly) {
-                currentCylinder_=pending_.cylinder;
+                medium.currentCylinder=pending_.cylinder;
                 publishResult();
                 break;
             }
@@ -87,46 +100,50 @@ public:
                 256,pending_.length-pending_.completed);
             std::vector<BYTE> bytes(length);
             if(!pending_.writing)
-                std::copy_n(image_.begin()+offset,length,bytes.begin());
+                std::copy_n(medium.image.begin()+offset,length,bytes.begin());
             if(!dma_ || !dma_(pending_.dmaChannel,pending_.writing,bytes)) {
-                failure(0x90,0x40,0x01,0x60);
+                failure(BYTE(0x90|(params_[0]&0x0f)),0x40,0x01,0x60);
                 publishResult();
                 break;
             }
             if(pending_.writing) {
-                if(writer_ && !writer_(offset,bytes.data(),length)) {
-                    failure(0x90,0x40,0x01,0x60);
+                if(medium.writer && !medium.writer(offset,bytes.data(),length)) {
+                    failure(BYTE(0x90|(params_[0]&0x0f)),0x40,0x01,0x60);
                     publishResult();
                     break;
                 }
-                std::copy(bytes.begin(),bytes.end(),image_.begin()+offset);
+                std::copy(bytes.begin(),bytes.end(),medium.image.begin()+offset);
             }
             pending_.completed+=length;
             if(pending_.completed==pending_.length) {
                 const std::uint64_t next=pending_.record+
                     pending_.length/256;
-                if(modeBinary_) {
+                if(medium.modeBinary) {
                     result_[4]=BYTE(next>>24);result_[5]=BYTE(next>>16);
                     result_[6]=BYTE(next>>8);result_[7]=BYTE(next);
                 } else {
                     auto n=next;
-                    result_[7]=BYTE(n%geometry_.records);n/=geometry_.records;
-                    result_[6]=BYTE(n%geometry_.heads);n/=geometry_.heads;
+                    result_[7]=BYTE(n%medium.geometry.records);n/=medium.geometry.records;
+                    result_[6]=BYTE(n%medium.geometry.heads);n/=medium.geometry.heads;
                     result_[5]=BYTE(n);n>>=8;result_[4]=BYTE(n);
                 }
                 result_[8]=result_[9]=0;
-                currentCylinder_=pending_.cylinder;
+                medium.currentCylinder=pending_.cylinder;
                 publishResult();
             } else pending_.remainingNs=recordTimeNs_;
         }
         if(phase_==3)pending_.remainingNs-=ns;
     }
-    bool present() const {return !image_.empty();}
+    bool present(unsigned drive=0) const {
+        return drive<DriveCount && !drives_[drive].image.empty();
+    }
     // Parameter request is not an interrupt; result readiness is.
     bool irqPending() const {return phase_==2;}
-    const Geometry& geometry() const {return geometry_;}
+    const Geometry& geometry(unsigned drive=0) const {return drives_.at(drive).geometry;}
     void setDmaTransfer(DmaTransfer handler) {dma_=std::move(handler);}
-    void setHostWriter(HostWrite handler) {writer_=std::move(handler);}
+    void setHostWriter(HostWrite handler,unsigned drive=0) {
+        drives_.at(drive).writer=std::move(handler);
+    }
     void reset() {
         command_=0;
         phase_=0;
@@ -137,7 +154,7 @@ public:
         status_=0x80;
         control_=0x10;
         pending_=Pending{};
-        currentCylinder_=0;
+        for(auto& medium:drives_)medium.currentCylinder=0;
     }
     BYTE read(unsigned port) {
         switch(port&0xff) {
@@ -193,7 +210,7 @@ public:
         default:break;
         }
     }
-    const std::vector<BYTE>& image() const {return image_;}
+    const std::vector<BYTE>& image(unsigned drive=0) const {return drives_.at(drive).image;}
 private:
     static unsigned parameterCount(BYTE cmd) {
         switch(cmd) {
@@ -219,104 +236,111 @@ private:
         success();
         for(unsigned i=0;i<6;++i)result_[4+i]=params_[2+i];
         const unsigned drive=((selected_&3u)<<1)|(params_[0]&1u);
+        // A dummy geometry keeps invalid-address arithmetic safe; never
+        // access an installed drive through an out-of-range unit number.
+        Drive absent;
+        auto& medium=drive<DriveCount?drives_[drive]:absent;
         if(command_==0x01 || command_==0x12 || command_==0x13) {
             result_[3]=0;
         } else if(command_==0x14) {
-            if(drive!=0 || !present() || (params_[0]&0x10)) {
+            if(!present(drive) || (params_[0]&0x10)) {
                 failure(0x90,0x40,0x01,0);
                 result_[8]=command_;
             } else {
                 result_[3]=0;
-                result_[4]=geometry_.type;
+                result_[4]=medium.geometry.type;
                 result_[5]=0;
                 result_[6]=2;
-                result_[7]=BYTE(4|(modeBinary_?0x80:0));
+                result_[7]=BYTE(4|(medium.modeBinary?0x80:0));
                 result_[8]=1;
                 result_[9]=0;
             }
         } else if(command_==0x11) {
-            if(drive!=0 || !present())failure(0x80,0x80,0x02,0);
-            else if((params_[0]&0xf0)==0x60)modeBinary_=false;
-            else if((params_[0]&0xf0)==0x70)modeBinary_=true;
+            if(!present(drive))failure(0x80,0x80,0x02,0);
+            else if((params_[0]&0xf0)==0x60)medium.modeBinary=false;
+            else if((params_[0]&0xf0)==0x70)medium.modeBinary=true;
         } else if(command_==0x10) {
-            if(drive!=0 || !present())failure(0x80,0x80,0x02,0);
-            else if(timed_)schedule(0,0,0,false,0,true);
+            if(!present(drive))failure(0x80,0x80,0x02,0);
+            else if(timed_)schedule(drive,0,0,0,false,0,true);
+            else medium.currentCylinder=0;
         } else if(command_==0x20 || command_==0x22 ||
                   command_==0x23 || command_==0x24) {
-            const std::uint64_t record=modeBinary_
+            const std::uint64_t record=medium.modeBinary
                 ?((std::uint64_t(params_[2])<<24) |
                   (std::uint64_t(params_[3])<<16) |
                   (std::uint64_t(params_[4])<<8) | params_[5])
                 :(((std::uint64_t(params_[2])*256+params_[3]) *
-                    geometry_.heads+params_[4])*geometry_.records+params_[5]);
+                    medium.geometry.heads+params_[4])*medium.geometry.records+params_[5]);
             std::size_t length=(std::size_t(params_[6])<<8)|params_[7];
-            if(length==0)length=geometry_.records*256;
+            if(length==0)length=medium.geometry.records*256;
             const std::uint64_t begin=record*256;
-            const bool badChs=!modeBinary_ &&
-                (params_[4]>=geometry_.heads || params_[5]>=geometry_.records);
+            const bool badChs=!medium.modeBinary &&
+                (params_[4]>=medium.geometry.heads || params_[5]>=medium.geometry.records);
             // Original MDC SEEK validates disk geometry (not image size)
             // and returns 90/40/10 for missing drives or invalid CHR/LBA.
             const std::uint64_t capacity=
-                std::uint64_t(geometry_.cylinders)*geometry_.heads*
-                geometry_.records;
+                std::uint64_t(medium.geometry.cylinders)*medium.geometry.heads*
+                medium.geometry.records;
             if(command_==0x20) {
-                if(drive!=0 || !present())
+                if(!present(drive))
                     failure(0x90,0x40,0x10,0);
                 else if(badChs || record>=capacity)
                     failure(0x90,0x40,0x10,0x60);
                 else if(timed_)
-                    schedule(record,0,0,false,unsigned(record/
-                        (geometry_.heads*geometry_.records)),true);
-            } else if(drive!=0 || !present())
+                    schedule(drive,record,0,0,false,unsigned(record/
+                        (medium.geometry.heads*medium.geometry.records)),true);
+                else medium.currentCylinder=unsigned(record/(medium.geometry.heads*medium.geometry.records));
+            } else if(!present(drive))
                 failure(0x80,0x80,0x02,0);
-            else if(badChs || begin>image_.size() ||
-                    length>image_.size()-static_cast<std::size_t>(begin))
+            else if(badChs || begin>medium.image.size() ||
+                    length>medium.image.size()-static_cast<std::size_t>(begin))
                 failure(0x80,0x02,0x80,0x60);
             else {
                 const bool writing=command_==0x23;
                 if(timed_) {
-                    schedule(record,static_cast<std::size_t>(begin),length,
+                    schedule(drive,record,static_cast<std::size_t>(begin),length,
                         writing,unsigned(record/
-                            (geometry_.heads*geometry_.records)),false);
+                            (medium.geometry.heads*medium.geometry.records)),false);
                 } else {
                 std::vector<BYTE> bytes(length);
                 if(!writing) {
-                    std::copy_n(image_.begin()+static_cast<std::size_t>(begin),
+                    std::copy_n(medium.image.begin()+static_cast<std::size_t>(begin),
                                 length,bytes.begin());
                 }
                 const unsigned dmaChannel=(selected_>>4)&3u;
                 if(!dma_ || !dma_(dmaChannel,writing,bytes)) {
                     failure(0x90,0x40,0x01,0x60);
                 } else if(writing) {
-                    if(writer_ &&
-                       !writer_(static_cast<std::size_t>(begin),bytes.data(),length))
+                    if(medium.writer &&
+                       !medium.writer(static_cast<std::size_t>(begin),bytes.data(),length))
                         failure(0x90,0x40,0x01,0x60);
                     else
                         std::copy(bytes.begin(),bytes.end(),
-                                  image_.begin()+static_cast<std::size_t>(begin));
+                                  medium.image.begin()+static_cast<std::size_t>(begin));
                 }
                 if(result_[0]==0x10) {
                     // Reference returns the advanced CHR/LBA and zero count.
                     const std::uint64_t next=record+length/256;
-                    if(modeBinary_) {
+                    if(medium.modeBinary) {
                         result_[4]=BYTE(next>>24);
                         result_[5]=BYTE(next>>16);
                         result_[6]=BYTE(next>>8);
                         result_[7]=BYTE(next);
                     } else {
                         auto n=next;
-                        result_[7]=BYTE(n%geometry_.records); n/=geometry_.records;
-                        result_[6]=BYTE(n%geometry_.heads); n/=geometry_.heads;
+                        result_[7]=BYTE(n%medium.geometry.records); n/=medium.geometry.records;
+                        result_[6]=BYTE(n%medium.geometry.heads); n/=medium.geometry.heads;
                         result_[5]=BYTE(n); n>>=8;
                         result_[4]=BYTE(n);
                     }
                     result_[8]=result_[9]=0;
+                    medium.currentCylinder=unsigned(record/(medium.geometry.heads*medium.geometry.records));
                 }
                 } // fast synchronous DMA
             }
         } else if(command_==0x71) {
-            if(drive!=0 || !present())failure(0x80,0x80,0x02,0);
-            else if(params_[2]!=geometry_.type || params_[5]!=2 ||
+            if(!present(drive))failure(0x80,0x80,0x02,0);
+            else if(params_[2]!=medium.geometry.type || params_[5]!=2 ||
                     params_[6]!=1 || params_[7]!=0)
                 failure(0x80,0x80,0x10,0);
         } else {
@@ -330,7 +354,7 @@ private:
     struct Pending {
         std::uint64_t record=0,remainingNs=0;
         std::size_t start=0,length=0,completed=0;
-        unsigned dmaChannel=0,cylinder=0;
+        unsigned drive=0,dmaChannel=0,cylinder=0;
         bool writing=false,seekOnly=false;
     };
     void publishResult() {
@@ -340,32 +364,38 @@ private:
         status_=0x43;
         control_=0x4c;
     }
-    void schedule(std::uint64_t record,std::size_t start,
+    void schedule(unsigned drive,std::uint64_t record,std::size_t start,
                   std::size_t length,bool writing,unsigned cylinder,
                   bool seekOnly) {
         if(beforeCommand_)beforeCommand_();
         pending_=Pending{};
+        pending_.drive=drive;
         pending_.record=record;pending_.start=start;
         pending_.length=length;pending_.writing=writing;
         pending_.cylinder=cylinder;pending_.seekOnly=seekOnly;
         pending_.dmaChannel=(selected_>>4)&3u;
-        const unsigned steps=currentCylinder_>cylinder?
-            currentCylinder_-cylinder:cylinder-currentCylinder_;
+        const auto& medium=drives_[drive];
+        const unsigned steps=medium.currentCylinder>cylinder?
+            medium.currentCylinder-cylinder:cylinder-medium.currentCylinder;
         pending_.remainingNs=(steps?2000000ULL+steps*200000ULL:0ULL)+
             (seekOnly?2000000ULL:8333333ULL+recordTimeNs_);
         phase_=3;status_=0x01;control_=0x00;
         if(commandWake_)commandWake_();
     }
     static constexpr std::uint64_t recordTimeNs_=1000000ULL;
-    std::vector<BYTE> image_;
-    Geometry geometry_{0x09,315,4,32};
+    struct Drive {
+        std::vector<BYTE> image;
+        Geometry geometry{0x09,315,4,32};
+        HostWrite writer;
+        bool modeBinary=false;
+        unsigned currentCylinder=0;
+    };
+    std::array<Drive,DriveCount> drives_;
     std::function<void()> beforeCommand_,commandWake_;
     DmaTransfer dma_;
-    HostWrite writer_;
     BYTE command_=0,phase_=0,selected_=0,status_=0x80,control_=0x10;
     unsigned paramPos_=0,resultPos_=0,paramExpected_=0;
-    bool modeBinary_=false,timed_=false;
-    unsigned currentCylinder_=0;
+    bool timed_=false;
     Pending pending_{};
     std::array<BYTE,8> params_{};
     std::array<BYTE,10> result_{};
