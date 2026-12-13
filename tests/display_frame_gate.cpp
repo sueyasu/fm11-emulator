@@ -4,18 +4,23 @@
 
 int main() {
     // Shared viewport rules for OpenGL and SDL.
-    const auto crt=displayGeometry(960,672,10.0/7.0);
-    if(crt.x!=0 || crt.y!=0 || crt.w!=960 || crt.h!=672)return 22;
+    const auto crt=displayGeometry(960,displayWindowHeight(10.0/7.0,40)-40,10.0/7.0);
+    if(crt.x!=1 || crt.y<1 || crt.w!=958 || crt.h!=671)return 22;
     const auto tall=displayGeometry(800,800,10.0/7.0);
-    if(tall.w!=800 || tall.h!=560 || tall.y!=120)return 23;
+    if(tall.w!=798 || tall.h!=559 || tall.x!=1 || tall.y<1)return 23;
     const auto wide=displayGeometry(1600,448,10.0/7.0);
-    if(wide.w!=640 || wide.h!=448 || wide.x!=480)return 24;
+    if(wide.w!=637 || wide.h!=446 || wide.x<1 || wide.y!=1)return 24;
     const auto native=displayGeometry(1500,1000,0);
     if(native.w!=1280 || native.h!=800 || native.x!=110 || native.y!=100)return 25;
     const auto clipped=displayGeometry(320,200,0);
     if(clipped.w!=640 || clipped.h!=400 || clipped.x!=-160 || clipped.y!=-100)return 26;
     const auto custom=displayGeometry(640,480,4.0/3.0);
-    if(custom.w!=640 || custom.h!=480)return 27;
+    if(custom.w!=637 || custom.h!=478 || custom.x<1 || custom.y!=1)return 27;
+    if(displayWindowHeight(10.0/7.0,40)!=728 || displayWindowHeight(0,40)!=656)return 28;
+    for(int w:{320,640,960,1280})for(int h:{200,400,672,900}) {
+        const auto g=displayGeometry(w,h,10.0/7.0);
+        if(g.x<1 || g.y<1 || g.x+g.w>=w || g.y+g.h>=h)return 29;
+    }
     Machine machine;
     auto& display=machine.systemBoard().displaySubsystem();
     DisplayFrameGate gate;

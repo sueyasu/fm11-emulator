@@ -335,8 +335,10 @@ struct OpenGlRenderer::Impl {
         gl.Clear(COLOR_BUFFER_BIT);
         // Draw the same 1-pixel outline as the software renderer.
         gl.Enable(SCISSOR_TEST);
-        gl.Scissor(std::max(0,x-1),std::max(0,y-1),
-                   std::min(outputWidth,w+2),std::min(outputHeight,h+2));
+        const int left=std::max(0,x-1),bottom=std::max(0,y-1);
+        const int right=std::min(outputWidth,x+w+1);
+        const int top=std::min(availableHeight,y+h+1);
+        gl.Scissor(left,bottom,std::max(0,right-left),std::max(0,top-bottom));
         gl.ClearColor(144/255.0f,148/255.0f,152/255.0f,1);
         gl.Clear(COLOR_BUFFER_BIT);
         gl.Disable(SCISSOR_TEST);
