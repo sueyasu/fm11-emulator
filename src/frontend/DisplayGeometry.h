@@ -21,8 +21,18 @@ inline DisplayGeometry displayGeometry(int width,int height,double aspect) {
         const int innerH=std::max(0,height-2*displayBorder);
         w=std::max(1,std::min(innerW,static_cast<int>(std::lround(innerH*aspect))));
         h=std::max(1,std::min(innerH,static_cast<int>(std::lround(w/aspect))));
+        // Absorb rounding and small resize discrepancies rather than
+        // leave a one- or two-pixel strip beside the outline. Larger
+        // aspect mismatches still use centered letterboxing.
+        if(innerW-w<=2 && innerH-h<=2) {
+            w=std::max(1,innerW);
+            h=std::max(1,innerH);
+        }
     } else {
-        const int scale=std::max(1,std::min(width/640,height/400));
+        // Prefer a complete outline whenever an integer-scaled image fits.
+        // Keep the original clipped 1:1 fallback for smaller windows.
+        const int scale=std::max(1,std::min((width-2*displayBorder)/640,
+                                           (height-2*displayBorder)/400));
         w=640*scale;h=400*scale;
     }
     return {(width-w)/2,(height-h)/2,w,h};
