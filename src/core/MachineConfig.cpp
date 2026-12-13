@@ -30,6 +30,23 @@ double diskSpeed(const std::string& s) {
         throw std::invalid_argument("disk speed must be 0.1..100");
     return value;
 }
+bool validDisplayScale(double scale) {
+    return std::isfinite(scale) && scale>=MachineConfig::minDisplayScale &&
+           scale<=MachineConfig::maxDisplayScale;
+}
+double parseDisplayScale(const std::string& value) {
+    std::size_t end=0;
+    const double scale=std::stod(value,&end);
+    if(end!=value.size() || !validDisplayScale(scale))
+        throw std::invalid_argument("display.scale must be 0.5..8");
+    return scale;
+}
+std::string displayScaleText(double scale) {
+    if(!validDisplayScale(scale))throw std::invalid_argument("display.scale must be 0.5..8");
+    std::ostringstream out;
+    out<<std::setprecision(17)<<scale;
+    return out.str();
+}
 bool boolean(const std::string& s) {
     if(s=="true")return true;
     if(s=="false")return false;
@@ -298,7 +315,8 @@ MachineConfig parseMachineConfigFile(const std::string& path) {
                     if(value=="crt")cfg.displayAspect=MachineConfig::DisplayAspect::Crt;
                     else if(value=="native")cfg.displayAspect=MachineConfig::DisplayAspect::Native;
                     else throw std::invalid_argument("display.aspect must be crt or native");
-                } else handled=false;
+                } else if(key=="scale")cfg.displayScale=parseDisplayScale(value);
+                else handled=false;
             } else if(section=="display_cpu") {
                 if(key=="cpu") {
                     if(value=="6809")cfg.displayCpu=CpuType::MC6809;
@@ -356,6 +374,7 @@ std::string serializeMachineConfig(const MachineConfig& cfg) {
         throw std::invalid_argument("the selected main CPU card is not installed");
     if(cfg.ramKiB<128 || cfg.ramKiB>1024 || cfg.ramKiB%128 ||
        (cfg.displayHeight!=200 && cfg.displayHeight!=400) ||
+       !validDisplayScale(cfg.displayScale) ||
        (cfg.displayAspect!=MachineConfig::DisplayAspect::Crt &&
         cfg.displayAspect!=MachineConfig::DisplayAspect::Native) ||
        cfg.dipBootDrive>3 || cfg.dipSerialBaudSwitches>31 ||
@@ -411,7 +430,8 @@ std::string serializeMachineConfig(const MachineConfig& cfg) {
        <<"\nkanji2_rom = "<<cfg.kanji2Rom<<"\n\n"
        <<"[memory]\nram_kib = "<<cfg.ramKiB<<"\n\n"
        <<"[display]\nheight = "<<cfg.displayHeight
-       <<"\naspect = "<<(cfg.displayAspect==MachineConfig::DisplayAspect::Crt?"crt":"native")<<"\n\n"
+       <<"\naspect = "<<(cfg.displayAspect==MachineConfig::DisplayAspect::Crt?"crt":"native")
+       <<"\nscale = "<<displayScaleText(cfg.displayScale)<<"\n\n"
        <<"[DIPSW]\nmain_cpu = "<<(cfg.mainSelected==MachineConfig::MainSelection::Cpu6809?"6809":"8088")
        <<"\n2D_FDD = "<<boolean(cfg.boot2dFdd)
        <<"\n2HD_FDD = "<<boolean(cfg.boot2hdFdd)
@@ -490,8 +510,10 @@ void saveUserMachineConfig(const MachineConfig& config) {
     if(exists(path))saved.frontendFonts=parseMachineConfigFile(path).frontendFonts;
     atomicConfigWrite(path,serializeMachineConfig(saved));
 }
-void saveFrontendFonts(const FrontendFonts& fonts,const std::string& explicitPath) {
-    const auto fields=fontFields(fonts);
+namespace {
+template<typename Fields>
+void savePreferenceFields(const Fields& fields,const std::string& targetSection,
+                          const std::string& explicitPath) {
     const auto destination=explicitPath.empty()?userMachineConfigPath():explicitPath;
     if(destination.empty())throw std::runtime_error("no writable user config path");
     std::string original;
@@ -521,9 +543,9 @@ void saveFrontendFonts(const FrontendFonts& fonts,const std::string& explicitPat
     while(std::getline(in,line)) {
         auto logical=trim(line.substr(0,line.find_first_of("#;")));
         if(!logical.empty() && logical.front()=='[' && logical.back()==']') {
-            if(section=="frontend" && !inserted)insert();
+            if(section==targetSection && !inserted)insert();
             section=trim(logical.substr(1,logical.size()-2));
-        } else if(section=="frontend") {
+        } else if(section==targetSection) {
             const auto eq=logical.find('=');
             if(eq!=std::string::npos) {
                 const auto key=trim(logical.substr(0,eq));
@@ -534,8 +556,16 @@ void saveFrontendFonts(const FrontendFonts& fonts,const std::string& explicitPat
         out<<line<<"\n";
     }
     if(!inserted) {
-        if(section!="frontend")out<<"\n[frontend]\n";
+        if(section!=targetSection)out<<"\n["<<targetSection<<"]\n";
         insert();
     }
     atomicConfigWrite(destination,out.str());
+}
+}
+void saveFrontendFonts(const FrontendFonts& fonts,const std::string& explicitPath) {
+    savePreferenceFields(fontFields(fonts),"frontend",explicitPath);
+}
+void saveDisplayScale(double scale,const std::string& explicitPath) {
+    const std::array<std::pair<std::string,std::string>,1> fields={{{"scale",displayScaleText(scale)}}};
+    savePreferenceFields(fields,"display",explicitPath);
 }

@@ -45,6 +45,8 @@ struct MachineConfig {
     unsigned displayHeight=400;
     enum class DisplayAspect {Crt,Native};
     DisplayAspect displayAspect=DisplayAspect::Crt;
+    double displayScale=1.0;
+    static constexpr double minDisplayScale=0.5,maxDisplayScale=8.0;
     std::string displayRom="external/roms/display6809.bin";
     std::string ankRom;
     std::string kanjiRom;
@@ -104,3 +106,4 @@ void saveUserMachineConfig(const MachineConfig& config);
 // Update just the font keys, preserving other settings/comments. Explicit
 // --config is the target when supplied; otherwise use the user XDG file.
 void saveFrontendFonts(const FrontendFonts& fonts,const std::string& explicitPath="");
+void saveDisplayScale(double scale,const std::string& explicitPath="");

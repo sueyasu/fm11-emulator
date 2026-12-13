@@ -31,6 +31,7 @@ int main() {
     cfg.kanjiRom="kanji1.rom";cfg.kanji2Rom="kanji2.rom";
     cfg.ramKiB=384;cfg.displayHeight=200;
     cfg.displayAspect=MachineConfig::DisplayAspect::Native;
+    cfg.displayScale=1.5;
     cfg.floppy2d={"a.d88","b.d88","","d.d88"};
     cfg.floppy2hd={"hd0.d88","","hd2.d88",""};
     cfg.hddImage="hdd.raw";cfg.hddTimed=true;cfg.floppyTimed=true;
@@ -123,6 +124,17 @@ int main() {
     {std::ofstream out(explicitConfig);out<<"[frontend]\nfont_size = 999\nja_font_size = bad\n";}
     if(loadMachineConfig(explicitConfig.string()).frontendFonts.english.size!=19 ||
        loadMachineConfig(explicitConfig.string()).frontendFonts.japanese.size!=19)return 27;
+    // Scale-only save preserves unrelated settings and comments.
+    {std::ofstream out(explicitConfig);out<<"# preserved\n[memory]\nram_kib=256\n[display]\naspect=native\nscale=1\n";}
+    saveDisplayScale(1.75,explicitConfig.string());
+    const auto scaled=loadMachineConfig(explicitConfig.string());
+    if(scaled.displayScale!=1.75 || scaled.ramKiB!=256 ||
+       scaled.displayAspect!=MachineConfig::DisplayAspect::Native)return 30;
+    {std::ifstream in(explicitConfig);std::string data((std::istreambuf_iterator<char>(in)),{});
+     if(data.find("# preserved")==std::string::npos)return 31;}
+    try {saveDisplayScale(0,explicitConfig.string());return 32;}
+    catch(const std::invalid_argument&) {}
+    if(loadMachineConfig(explicitConfig.string()).displayScale!=1.75)return 33;
     std::filesystem::remove_all(home);
     return 0;
 }

@@ -77,6 +77,8 @@ ank_rom = external/roms/ank.bin
 height = 400
 # crt: corrected 10:7 (default); native: integer-scaled 8:5.
 aspect = crt
+# Window scale (0.5..8, limited by available screen size).
+scale = 1
 
 # 2D Mini-FDC: up to four independent physical drives.
 # Raw 320 KiB images and 2D D88 containers are accepted.

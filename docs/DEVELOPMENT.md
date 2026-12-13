@@ -299,7 +299,7 @@ See [FDD](stage2-disk.md) and [HDD](stage2-mdc.md).
 
 ## GUI, headless operation and debugger
 
-Use the CRT File / Settings / Help menus. Ctrl+F10 opens settings,
+Use the CRT File / View / Settings / Help menus. Ctrl+F10 opens settings,
 F2 pauses/resumes, and Ctrl+F12 quits. The Settings editor's Apply
 stages configuration for the next Reset and closes the editor.
 Unapplied edits are discarded on closing; live floppy mounting
@@ -308,9 +308,13 @@ The renderer defaults to auto (OpenGL 3.3 with software fallback);
 `--renderer gl` requires OpenGL and `--renderer software`
 selects the software renderer. `--scanlines` enables dark CRT rows.
 The `[display] aspect = crt` default uses a 10:7 viewport; `native`
-preserves integer-scaled 8:5 presentation. Both OpenGL and SDL renderers
+uses 8:5 presentation (pixel-perfect at integer scales). Both OpenGL and SDL renderers
 support these modes. Select the aspect in ROM / Display settings;
 Apply and Reset activate it and Save persists it.
+View selects x1, x2, x3 or a custom scale (0.5..8, limited by the monitor).
+Changes apply immediately and save only `[display] scale` to the config.
+The default is x1. The main window is not freely resizable; its size
+is the scaled guest image plus the menu and one-pixel outline.
 `--aspect W:H` overrides the viewport ratio for the current run without
 changing saved settings. Positive decimal components are accepted, with
 ratios from 1:4 to 4:1. `--aspect-4-3` is an alias for `--aspect 4:3`.

@@ -1,6 +1,7 @@
 #pragma once
 #ifdef FM11_SETTINGS_GUI
 #include "SettingsGui.h"
+#include "DisplayGeometry.h"
 #include "imgui.h"
 #include "GuiFonts.h"
 #include "I18n.h"
@@ -22,6 +23,10 @@
 class MainMenuGui {
 public:
     int menuHeight() const {return menuHeight_;}
+    std::optional<double> takeScaleRequest() {
+        auto request=scaleRequest_;scaleRequest_.reset();return request;
+    }
+    void scaleResult(const std::string& error) {scaleError_=error;}
     void replaceFont(ImFontAtlas* atlas) {
         ImGui::SetCurrentContext(context_);
         if(gl_) {
@@ -117,7 +122,7 @@ public:
     // ImGui hover delays, keyboard navigation and modal input keep working.
     bool wantsContinuousFrames() const {return continuousFrames_;}
 
-    void render(SettingsGui& settings,bool& paused,bool& running) {
+    void render(SettingsGui& settings,bool& paused,bool& running,double aspect,double scale,double maxScale) {
         ImGui::SetCurrentContext(context_);
         if(gl_) {
             if(SDL_GL_MakeCurrent(window_,gl_)!=0)
@@ -174,6 +179,18 @@ public:
                 if(ImGui::MenuItem(fm11::i18n::translate("Exit"),"Ctrl+F12"))running=false;
                 ImGui::EndMenu();
             }
+            if(ImGui::BeginMenu(fm11::i18n::translate("View"))) {
+                for(int n=1;n<=3;++n) {
+                    const std::string label="x"+std::to_string(n);
+                    if(ImGui::MenuItem(label.c_str(),nullptr,std::abs(scale-n)<1e-9,n<=maxScale))
+                        scaleRequest_=double(n);
+                }
+                ImGui::Separator();
+                if(ImGui::MenuItem(fm11::i18n::translate("Custom scale..."))) {
+                    customScale_=scale;openScale_=true;scaleError_.clear();
+                }
+                ImGui::EndMenu();
+            }
             if(ImGui::BeginMenu(fm11::i18n::translate("Settings"))) {
                 if(ImGui::MenuItem(fm11::i18n::translate("Configuration..."),"Ctrl+F10"))
                     pendingSettingsToggle_=true;
@@ -200,6 +217,35 @@ public:
                 ImGui::EndMenu();
             }
             ImGui::EndMainMenuBar();
+        }
+        const char* scalePopup=fm11::i18n::translate("Custom scale...");
+        if(openScale_) {ImGui::OpenPopup(scalePopup);openScale_=false;}
+        if(ImGui::BeginPopupModal(scalePopup,nullptr,ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::InputDouble(fm11::i18n::translate("Scale"),&customScale_,0.1,0.5,"%.3f");
+            const bool valid=std::isfinite(customScale_) &&
+                customScale_>=MachineConfig::minDisplayScale && customScale_<=maxScale;
+            if(valid) {
+                const auto g=scaledDisplayGeometry(aspect,customScale_);
+                ImGui::Text("%d x %d",g.w,g.h);
+            } else ImGui::TextUnformatted(fm11::i18n::translate("Scale does not fit the screen."));
+            if(aspect==0 && valid && std::floor(customScale_)!=customScale_)
+                ImGui::TextWrapped("%s",fm11::i18n::translate("Fractional scale is not pixel-perfect."));
+            ImGui::BeginDisabled(!valid);
+            if(ImGui::Button(fm11::i18n::translate("Apply"))) {
+                scaleRequest_=customScale_;ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if(ImGui::Button(fm11::i18n::translate("Close")))ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+        if(!scaleError_.empty())ImGui::OpenPopup(fm11::i18n::translate("Display scale error"));
+        if(ImGui::BeginPopupModal(fm11::i18n::translate("Display scale error"),nullptr,ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextWrapped("%s",scaleError_.c_str());
+            if(ImGui::Button(fm11::i18n::translate("OK"))) {
+                scaleError_.clear();ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
         }
         const std::string fontPopup=std::string(fm11::i18n::translate("Font"))+"###fm11-font";
         if(openFont_) {
@@ -349,6 +395,10 @@ private:
     SDL_GLContext gl_;
     ImGuiContext* context_=nullptr;
     int menuHeight_=0;
+    bool openScale_=false;
+    double customScale_=1.0;
+    std::optional<double> scaleRequest_;
+    std::string scaleError_;
     bool openFont_=false;
     int fontSelection_=0,fontPixels_=19,japaneseSelection_=0,japanesePixels_=19;
     FrontendFonts appliedFonts_;
