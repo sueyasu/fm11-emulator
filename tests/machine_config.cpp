@@ -44,10 +44,18 @@ int main() {
        config.floppy2hd[1]!="hd1.raw" ||
        config.floppy2hd[2]!="hd2.raw" ||
        config.ramKiB!=384 ||
-       config.hddImage!="fixed-disk.img" || !config.hddTimed ||
+       config.hddImages[0]!="fixed-disk.img" || !config.hddTimed ||
        !config.boot2dFdd || config.boot2hdFdd || config.bootHdd ||
        config.bootDip()!=0xdf)return 2;
 
+    {std::ofstream out(path);out<<"[hdd]\nimage=old.img\ndrive1=one.img\ndrive3=three.img\n";}
+    const auto disks=parseMachineConfigFile(path);
+    if(disks.hddImages!=std::array<std::string,4>{"old.img","one.img","","three.img"})return 60;
+    for(const char* invalid:{"drive4=bad.img","image=a.img\ndrive0=b.img","drive0=b.img\nimage=a.img"}) {
+        {std::ofstream out(path);out<<"[hdd]\n"<<invalid<<"\n";}
+        try {(void)parseMachineConfigFile(path);return 61;}
+        catch(const std::runtime_error&) {}
+    }
     // Original DIP default enables both FDD formats and disables HDD.
     MachineConfig defaults;
     if(defaults.mainSpeed!=0 || defaults.displaySpeed!=-1 || defaults.displaySpeedLimit!=-1)return 40;

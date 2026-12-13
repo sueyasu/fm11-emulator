@@ -57,7 +57,7 @@ per slot. The shared command/result/IRQ and DMA interface remains serial.
 Timed operations latch both the slot and DMA channel when scheduled.
 Media replacement/ejection cancels outstanding work and clears the old
 writer; other mounted images and address modes survive. The existing
-no-index API defaults to slot 0. The GUI/configuration still mounts only
-slot 0 until the separate frontend change. ROM boot behavior is unchanged.
+no-index API defaults to slot 0. The GUI and configuration mount slots 0..3 using [hdd] drive0..drive3.
+The legacy image key aliases drive0. ROM boot behavior is unchanged.
 The per-slot SET CMASK mode is an implementation assumption pending
 hardware documentation. CTest mdc_multi_drive covers both timing modes.

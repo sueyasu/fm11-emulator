@@ -15,28 +15,28 @@ int main() {
     MachineConfig editor=boot;
     editor.ramKiB=512;
     editor.main6809Cpu=CpuType::HD6309;
-    editor.hddImage="disk1.img";
+    editor.hddImages[0]="disk1.img";
     // Close without Apply must never affect next Reset.
     state.discardEdits(editor);
     if(editor.ramKiB!=256 || editor.main6809Cpu!=CpuType::MC6809 ||
-       !editor.hddImage.empty() || state.hasPendingReset())return 2;
+       !editor.hddImages[0].empty() || state.hasPendingReset())return 2;
 
     editor.ramKiB=512;
     editor.main6809Cpu=CpuType::HD6309;
-    editor.hddImage="disk1.img";
+    editor.hddImages[0]="disk1.img";
     state.apply(editor);
     if(!state.hasPendingReset() || state.applied().ramKiB!=512 ||
        state.applied().main6809Cpu!=CpuType::HD6309 ||
-       state.applied().hddImage!="disk1.img")return 3;
+       state.applied().hddImages[0]!="disk1.img")return 3;
     // Applying changes the next boot only; the independently running
     // configuration is still the original instance.
     if(boot.ramKiB!=256 || boot.main6809Cpu!=CpuType::MC6809)return 4;
 
     // A second editor session can be closed without erasing the first Apply.
     editor.ramKiB=768;
-    editor.hddImage="unsaved.img";
+    editor.hddImages[0]="unsaved.img";
     state.discardEdits(editor);
-    if(editor.ramKiB!=512 || editor.hddImage!="disk1.img" ||
+    if(editor.ramKiB!=512 || editor.hddImages[0]!="disk1.img" ||
        !state.hasPendingReset())return 5;
 
     // Reject invalid Apply without replacing previously staged settings.
@@ -84,34 +84,46 @@ int main() {
     // must request a reset even if Apply has not been clicked.
     editor.ramKiB=1024;
     state.stageHdd("menu.img",editor);
-    if(!state.hasPendingReset() || state.applied().hddImage!="menu.img" ||
-       editor.hddImage!="menu.img" || state.applied().ramKiB!=640 ||
+    if(!state.hasPendingReset() || state.applied().hddImages[0]!="menu.img" ||
+       editor.hddImages[0]!="menu.img" || state.applied().ramKiB!=640 ||
        editor.ramKiB!=1024)return 17;
     state.discardEdits(editor);
-    if(editor.hddImage!="menu.img" || editor.ramKiB!=640)return 18;
+    if(editor.hddImages[0]!="menu.img" || editor.ramKiB!=640)return 18;
     state.resetSucceeded(true);
     if(state.hasPendingReset())return 19;
     state.stageHdd("",editor);
-    if(!state.hasPendingReset() || !state.applied().hddImage.empty() ||
-       !editor.hddImage.empty())return 20;
+    if(!state.hasPendingReset() || !state.applied().hddImages[0].empty() ||
+       !editor.hddImages[0].empty())return 20;
     // Eject is staged, not a live detach; preserve unrelated staged edits.
     editor.ramKiB=768;
-    editor.hddImage="next.img";
+    editor.hddImages[0]="next.img";
     state.apply(editor);
     editor.ramKiB=1024;
     state.stageHdd("",editor);
-    if(!state.hasPendingReset() || !state.applied().hddImage.empty() ||
-       !editor.hddImage.empty() || state.applied().ramKiB!=768 ||
+    if(!state.hasPendingReset() || !state.applied().hddImages[0].empty() ||
+       !editor.hddImages[0].empty() || state.applied().ramKiB!=768 ||
        editor.ramKiB!=1024)return 21;
     state.discardEdits(editor);
-    if(!editor.hddImage.empty() || editor.ramKiB!=768)return 22;
+    if(!editor.hddImages[0].empty() || editor.ramKiB!=768)return 22;
     state.resetSucceeded(true);
     if(state.hasPendingReset())return 23;
     state.stageHdd("replacement.hdd",editor);
-    if(!state.hasPendingReset() || state.applied().hddImage!="replacement.hdd")return 24;
+    if(!state.hasPendingReset() || state.applied().hddImages[0]!="replacement.hdd")return 24;
     state.setDisplayScale(1.5,editor);
     if(state.applied().displayScale!=1.5 || editor.displayScale!=1.5 ||
-       state.applied().hddImage!="replacement.hdd" || !state.hasPendingReset())return 27;
+       state.applied().hddImages[0]!="replacement.hdd" || !state.hasPendingReset())return 27;
+    // Indexed menu changes must preserve other staged drives and editor edits.
+    editor.hddImages[1]="unapplied.img";
+    state.stageHdd("unit3.img",editor,3);
+    if(state.applied().hddImages[3]!="unit3.img" ||
+       state.applied().hddImages[0]!="replacement.hdd" ||
+       !state.applied().hddImages[1].empty() ||
+       editor.hddImages[1]!="unapplied.img")return 28;
+    state.stageHdd("",editor,3);
+    if(!state.applied().hddImages[3].empty() ||
+       state.applied().hddImages[0]!="replacement.hdd")return 29;
+    try {state.stageHdd("bad.img",editor,4);return 30;}
+    catch(const std::out_of_range&) {}
     // Reset-and-run must not inherit an inspection pause from the old CPU.
     for(bool prior:{false,true}) {
         if(guiResetPausedAfter(prior,true))return 25;
