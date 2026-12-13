@@ -272,6 +272,13 @@ int main(int argc,char** argv) {
         for(unsigned drive=1;drive<4;++drive) {
             if(!boot(rom,cpu,0xdf-drive,0,++count))return 10+count;
             if(!boot(rom,cpu,0xbf-drive,1,++count))return 10+count;
+            // The floppy unit DIP must neither suppress HDD boot nor
+            // change its priority, even with bootable floppies inserted.
+            if(!boot(rom,cpu,0x7f-drive,2,++count))return 10+count;
+            if(!boot(rom,cpu,0x1f-drive,2,++count,7))return 10+count;
+            // A failed/absent HDD must preserve the selected floppy unit.
+            if(!boot(rom,cpu,0x1f-drive,1,++count,3))return 10+count;
+            if(!boot(rom,cpu,0x1f-drive,0,++count,1))return 10+count;
         }
         if(!boot(rom,cpu,0xdc,0,++count,1,true))return 10+count;
         if(!boot(rom,cpu,0xbc,1,++count,2,true))return 10+count;
