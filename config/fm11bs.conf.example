@@ -8,6 +8,7 @@ main_cpu = 8088
 2D_FDD = true
 2HD_FDD = false
 HDD = false
+boot_drive = 0          # BootLoader SW1-2: physical unit 0..3 for all boot media
 
 # Installed RAM of the FM-11 main CPU, in 128 KiB increments.
 # Valid: 128, 256, 384, 512, 640, 768, 896, 1024 (default).
@@ -53,7 +54,7 @@ ank_rom = external/roms/ank.bin
 height = 400
 # crt: corrected 10:7 (default); native: integer-scaled 8:5.
 aspect = crt
-# Window scale (0.5..8, limited by available screen size).
+# Startup window scale (0.5..8, limited by available screen size).
 scale = 1
 
 # 2D Mini-FDC: up to four independent physical drives.
