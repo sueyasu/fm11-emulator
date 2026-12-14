@@ -107,6 +107,55 @@ int main() {
         if(!step() || b->cpu().pc()!=0x100a)return fail("masked FIRQ SYNC wake");
         if(b->readCpu(0xfd04)!=2 || b->firqPending())return fail("BREAK clear");
     }
+    // Explicit idle hint: the two actual XCHG instructions are retired,
+    // then the runtime may park once at the following boundary.
+    for(auto type:{CpuType::I8088,CpuType::NECV20}) {
+        Machine m;
+        auto card=std::make_unique<Main8088Board>(type);
+        auto* b=card.get();
+        m.addBoard(std::move(card));
+        m.set8088ClockHz(4000000);
+        auto& c=static_cast<Main8088Board::Core&>(b->cpu());
+        std::array<WORD,8> regs{};
+        regs[3]=0x1234;regs[2]=0x5678;regs[4]=0x8000;
+        const BYTE code[]={0x87,0xdb,0x87,0xd2,0x90,0x90};
+        for(unsigned i=0;i<sizeof(code);++i)b->bus().writeMemory(0x10000+i,code[i]);
+        auto init=[&](WORD flags){c.setConformanceState(regs,{0,0x1000,0,0},0,flags);};
+        init(0x0202);
+        m.executeOne();m.executeOne();
+        if(c.ip()!=4 || c.reg(3)!=regs[3] || c.reg(2)!=regs[2] ||
+           c.flags()!=0x0202 || !c.takeIdleHint() || c.takeIdleHint())
+            return fail("idle hint architectural state / one shot");
+        init(2);m.executeOne();m.executeOne();
+        if(c.takeIdleHint())return fail("idle hint IF clear");
+        init(0x0302);m.executeOne();m.executeOne();
+        if(c.takeIdleHint())return fail("idle hint TF set");
+        init(0x0202);
+        b->bus().writeMemory(0x10002,0x90);
+        m.executeOne();m.executeOne();m.executeOne();
+        if(c.takeIdleHint())return fail("idle hint nonconsecutive");
+        b->bus().writeMemory(0x10002,0x87);
+        init(0x0202);m.executeOne();m.executeOne();
+        b->bus().requestIrq(3);
+        if(c.takeIdleHint())return fail("pending IRQ overrides hint");
+        b->bus().reset();
+        for(unsigned i=0;i<sizeof(code);++i)b->bus().writeMemory(0x10000+i,code[i]);
+        m.setDisplayCpuClockHz(2000000);
+        m.startDisplayCpu();
+        m.startRealtimePtm();
+        auto step=[&](bool allow=true){auto lock=m.lockMainBus();return m.executeRealtimeOneLocked(allow);};
+        init(0x0202);
+        if(!step() || !step() || step() || c.ip()!=4 ||
+           m.lastExecutionCycles()!=0 || !step() || c.ip()!=5)
+            return fail("runtime hint park and timeout resume");
+        init(0x0202);m.setMainIdleHintEnabled(false);
+        if(!step() || !step() || !step() || c.ip()!=5)
+            return fail("runtime hint disabled");
+        init(0x0202);m.setMainIdleHintEnabled(true);
+        if(!step() || !step() || !step(false) || c.ip()!=5)
+            return fail("runtime hint debugger override");
+        m.stopRealtimePtm();m.stopDisplayCpu();
+    }
     // Runtime park decision does not change deterministic stepping.
     for(auto type:{CpuType::I8088,CpuType::NECV20}) {
         Machine m;

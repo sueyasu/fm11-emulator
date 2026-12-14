@@ -232,7 +232,11 @@ MachineConfig parseMachineConfigFile(const std::string& path) {
                 else throw std::invalid_argument("main.active must be 6809 or 8088");
             } else if(section=="main_cpu") {
                 if(key=="speed")cfg.mainSpeed=unsigned(parseCpuSpeed(value,false));
-                else handled=false;
+                else if(key=="idle") {
+                    if(value=="auto")cfg.mainIdleHint=true;
+                    else if(value=="off")cfg.mainIdleHint=false;
+                    else throw std::invalid_argument("main_cpu.idle must be off or auto");
+                } else handled=false;
             } else if(section=="main_6809") {
                 if(key=="installed")cfg.main6809Installed=boolean(value);
                 else if(key=="cpu") {
@@ -421,7 +425,8 @@ std::string serializeMachineConfig(const MachineConfig& cfg) {
     const auto boolean=[](bool enabled){return enabled?"true":"false";};
     std::ostringstream out;
     out<<"# FM-11 emulator user configuration\n"
-       <<"[main_cpu]\nspeed = "<<cfg.mainSpeed<<"\n\n"
+       <<"[main_cpu]\nspeed = "<<cfg.mainSpeed
+       <<"\nidle = "<<(cfg.mainIdleHint?"auto":"off")<<"\n\n"
        <<"[main_6809]\ninstalled = "<<boolean(cfg.main6809Installed)
        <<"\ncpu = "<<(cfg.main6809Cpu==CpuType::HD6309?"6309":"6809")
        <<"\nclock_hz = "<<cfg.main6809ClockHz

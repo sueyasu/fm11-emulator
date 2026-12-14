@@ -25,7 +25,7 @@ int main() {
     cfg.mainSelected=MachineConfig::MainSelection::Cpu8088;
     cfg.z80Installed=true;cfg.z80ClockHz=4000000;
     cfg.displayCpu=CpuType::HD6309;cfg.displayClockHz=3000000;
-    cfg.mainSpeed=7;cfg.displaySpeed=0;cfg.displaySpeedLimit=12;
+    cfg.mainSpeed=7;cfg.mainIdleHint=false;cfg.displaySpeed=0;cfg.displaySpeedLimit=12;
     cfg.displayIdle=DisplayIdleDetector::Mode::Off;
     cfg.displayRom="display.rom";cfg.ankRom="ank.rom";
     cfg.kanjiRom="kanji1.rom";cfg.kanji2Rom="kanji2.rom";
@@ -50,7 +50,7 @@ int main() {
     auto roundtrip=loadMachineConfig();
     if(!roundtrip.dipBootRom || !roundtrip.dipBootBubble)return 28;
     if(serializeMachineConfig(roundtrip)!=serializeMachineConfig(cfg))return 5;
-    if(roundtrip.mainSpeed!=7 || roundtrip.displaySpeed!=0 || roundtrip.displaySpeedLimit!=12 ||
+    if(roundtrip.mainSpeed!=7 || roundtrip.mainIdleHint || roundtrip.displaySpeed!=0 || roundtrip.displaySpeedLimit!=12 ||
        roundtrip.displayIdle!=DisplayIdleDetector::Mode::Off)return 19;
     if(MachineConfig{}.displayIdle!=DisplayIdleDetector::Mode::Auto)return 20;
     auto autoLimit=cfg;

@@ -14,6 +14,7 @@ void X86Core::reset()
     flags_=0x0002;
     lastCycles_=0;
     halted_=false;
+    idleHintPrefix_=idleHint_=false;
     emulation8080_=false;
     interruptModeStack_.clear();
     irqInhibit_=0;
@@ -71,6 +72,7 @@ WORD X86Core::pop16()
 }
 void X86Core::interrupt(BYTE vector)
 {
+    idleHintPrefix_=idleHint_=false;
     timingRepeatActive_=false;
     
     interruptModeStack_.push_back(emulation8080_ ? ModeFrame::EmulationInterrupt
@@ -500,6 +502,8 @@ const std::array<unsigned,256> kV20EmulationCycles=makeV20EmulationCycles();
 }
 void X86Core::executeOne()
 {
+    const bool idlePrefix=idleHintPrefix_;
+    idleHintPrefix_=idleHint_=false;
     lastCycles_=0;
     timingModRmMemory_=false;
     timingEaCycles_=0;
@@ -1768,6 +1772,14 @@ void X86Core::executeOne()
     case 0xa9: setLogicFlags(regs_[0]&fetch16(),16);break; // TEST AX,imm16
     case 0x86: case 0x87: { // XCHG r/m,reg
         const auto op=decodeModRm();
+        // Exact unprefixed 87 DB / 87 D2: XCHG BX,BX / XCHG DX,DX.
+        // Both instructions still execute normally. Only a consecutive
+        // pair with interrupts enabled can request a host-side yield.
+        if(opcode==0x87 && prefixCount==0 && op.registerOperand &&
+           (flags_&0x0300)==0x0200 && !inhibited) {
+            idleHintPrefix_=op.reg==3 && op.index==3;
+            idleHint_=idlePrefix && op.reg==2 && op.index==2;
+        }
         if(opcode==0x86) {
             const BYTE old=read8(op);
             write8(op,getReg8(op.reg));

@@ -456,6 +456,7 @@ int main(int argc,char** argv) {
             config.displaySpeedLimit);
         machine->setDisplayCpuSpeedMultiplier(subSpeed,0);
         machine->setDisplayIdleMode(config.displayIdle);
+        machine->setMainIdleHintEnabled(config.mainIdleHint);
         machine->reset();
         if(testKanji) {
             machine->loadKanjiRomFile(fm11::resolveRom(kanjiPath,"kanji.bin"));
@@ -775,7 +776,11 @@ int main(int argc,char** argv) {
                             }
                             const auto activeType=cpuSpeed?machine->activeCpuType():CpuType::MC6809;
                             const auto hz=machine->activeCpuClockHz();
-                            if(!machine->executeRealtimeOneLocked()) {
+                            // Do not yield on guest hints while a debugger
+                            // probe/watchpoint is active.
+                            auto* idleMonitor=monitorProbe.load(std::memory_order_acquire);
+                            if(!machine->executeRealtimeOneLocked(
+                                   !idleMonitor || !idleMonitor->needsProbe())) {
                                 parked=true;
                                 break;
                             }
@@ -794,7 +799,7 @@ int main(int argc,char** argv) {
                 }
                 // Flush guest output before yielding.
                 serviceSerial();
-                // No cycle credit accrues during architectural HALT.
+                // No cycle credit accrues during HALT or guest idle hints.
                 // PTY readiness and completed TX wake the CPU directly.
                 // Only physical modem pins keep the 1 ms fallback.
                 if(parked || debuggerHalt) {
