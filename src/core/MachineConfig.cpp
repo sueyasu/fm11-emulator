@@ -420,7 +420,7 @@ std::string serializeMachineConfig(const MachineConfig& cfg) {
         throw std::invalid_argument("serial0 must be pty, none or /dev/...");
     const auto boolean=[](bool enabled){return enabled?"true":"false";};
     std::ostringstream out;
-    out<<"# FM-11 emulator user configuration (Stage 4)\n"
+    out<<"# FM-11 emulator user configuration\n"
        <<"[main_cpu]\nspeed = "<<cfg.mainSpeed<<"\n\n"
        <<"[main_6809]\ninstalled = "<<boolean(cfg.main6809Installed)
        <<"\ncpu = "<<(cfg.main6809Cpu==CpuType::HD6309?"6309":"6809")

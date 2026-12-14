@@ -149,7 +149,13 @@ def main():
                                stdout=subprocess.DEVNULL,timeout=15)
                 subprocess.run([sys.executable,str(ROOT/"tests/sdl_no_gui_integration.py"),
                                 str(binary)],cwd=tmp,env=env,check=True,timeout=90)
-                print("PASS: extracted executable help and headless regression")
+                # Reproduce a first-run preference-only save from an unrelated cwd.
+                cfg=Path(env["XDG_CONFIG_HOME"])/"fm11emu/fm11emu.conf"
+                cfg.parent.mkdir(parents=True,exist_ok=True)
+                cfg.write_text("[display]\nscale = 2\n",encoding="ascii")
+                subprocess.run([str(binary),"--no-gui","--config",str(cfg),
+                                "--run-for-ms","180"],cwd=tmp,env=env,check=True,timeout=15)
+                print("PASS: extracted executable help, headless regression and partial config")
         print("Package:",deb.name)
         print("SHA256:",sha(deb))
         print("Depends:",deps)

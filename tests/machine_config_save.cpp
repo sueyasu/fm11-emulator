@@ -135,6 +135,16 @@ int main() {
     try {saveDisplayScale(0,explicitConfig.string());return 32;}
     catch(const std::invalid_argument&) {}
     if(loadMachineConfig(explicitConfig.string()).displayScale!=1.75)return 33;
+    // A partial preference-only INI must inherit exactly the normal defaults.
+    {std::ofstream out(explicitConfig);out<<"[display]\nscale=2\n";}
+    const auto partial=loadMachineConfig(explicitConfig.string());
+    auto expected=MachineConfig{};
+    expected.displayScale=2;
+    if(serializeMachineConfig(partial)!=serializeMachineConfig(expected))return 34;
+    {std::ofstream out(explicitConfig);out<<"[display_cpu]\nrom=/custom/display.rom\nank_rom=\nkanji_rom=\n";}
+    const auto custom=loadMachineConfig(explicitConfig.string());
+    if(custom.displayRom!="/custom/display.rom" || !custom.ankRom.empty() ||
+       !custom.kanjiRom.empty() || custom.kanji2Rom!="builtin")return 35;
     std::filesystem::remove_all(home);
     return 0;
 }

@@ -41,7 +41,7 @@ inline bool hasBundledRoms() {
     return true;
 }
 
-inline constexpr const char* bundledRom="builtin";
+inline constexpr const char* bundledRom=MachineConfig::bundledRom;
 
 inline std::string resolveRom(const std::string& value,const char* filename) {
     if(value!=bundledRom)return value;
@@ -53,30 +53,4 @@ inline std::string resolveRom(const std::string& value,const char* filename) {
     return path.string();
 }
 
-// Only use bundled defaults when no configuration file exists. In
-// particular, an explicit empty path in an existing INI remains empty.
-inline bool hasSavedConfig(const std::string& explicitPath) {
-    if(!explicitPath.empty())return true;
-    std::error_code ec;
-    const auto user=userMachineConfigPath();
-    if(!user.empty() && fs::exists(user,ec))return true;
-    ec.clear();
-    return fs::exists("/etc/fm11emu.conf",ec);
-}
-
-inline void setBundledDefaults(MachineConfig& cfg,const std::string& explicitPath) {
-    if(!hasBundledRoms() || hasSavedConfig(explicitPath))return;
-    // Fresh installed-package startup exposes every supported CPU card.
-    // Keep the 6809 as the DIP-selected boot master; FD05 selects Z80.
-    cfg.main6809Installed=true;
-    cfg.main8088Installed=true;
-    cfg.z80Installed=true;
-    cfg.mainSelected=MachineConfig::MainSelection::Cpu6809;
-    cfg.main6809Rom=bundledRom;
-    cfg.main8088Rom=bundledRom;
-    cfg.displayRom=bundledRom;
-    cfg.ankRom=bundledRom;
-    cfg.kanjiRom=bundledRom;
-    cfg.kanji2Rom=bundledRom;
-}
 }

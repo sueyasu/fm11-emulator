@@ -62,7 +62,7 @@ python3 tools/make_compatible_font_roms.py \
 
 詳細は [フォント生成手順](../roms/compatible/FONTS.md) を参照してください。入力フォントの著作権・ライセンス表示は配布時にも保持してください。Ubuntu 24.04 / 26.04 LTS (amd64) 用 deb の作成・検証手順は [PACKAGING.md](PACKAGING.md) を参照してください。
 
-7個の互換 ROM が生成されていれば、インストールせず `./build-release/fm11-sdl`（開発用では `./build/fm11-sdl`）で起動できます。既存設定の `builtin` は実行ファイルの隣の `roms/compatible/` を参照します。作業ディレクトリーには依存せず、インストール済みの別バージョンの ROM も使用しません。設定ファイルが存在しない場合は互換 ROM がデフォルトになります。明示した ROM パスと既存設定は維持されます。
+7個の互換 ROM が生成されていれば、インストールせず `./build-release/fm11-sdl`（開発用では `./build/fm11-sdl`）で起動できます。既存設定の `builtin` は実行ファイルの隣の `roms/compatible/` を参照します。作業ディレクトリーには依存せず、インストール済みの別バージョンの ROM も使用しません。ROM の設定項目を省略した場合は、設定ファイルの有無にかかわらず互換 ROM（`builtin`）がデフォルトになります。明示した ROM パスや空欄の指定は維持されます。
 
 設定ファイル例は [EX](../config/fm11emu.conf.example) および [BS](../config/fm11bs.conf.example) を参照し、生成した ROM やディスクのパスを指定します。
 

@@ -40,13 +40,13 @@ speed = 0
 installed = true
 cpu = 6309
 clock_hz = 2000000
-rom = external/roms/boot6809.bin
+rom = builtin
 
 [main_8088]
 installed = true
 cpu = v20
 clock_hz = 8000000
-rom = external/roms/boot8088.bin
+rom = builtin
 
 # Separate optional CPU. FD05 selects between the DIP-selected
 # main CPU and this card, not between the two main CPU cards.
@@ -66,10 +66,10 @@ speed_limit = auto
 idle = auto
 cpu = 6809
 clock_hz = 2000000
-rom = external/roms/display6809.bin
-ank_rom = external/roms/ank.bin
-# kanji_rom = /path/to/kanji.bin   # JIS level 1, exact 128 KiB
-# kanji2_rom = /path/to/kanji2.bin # optional JIS level 2, exact 128 KiB
+rom = builtin
+ank_rom = builtin
+kanji_rom = builtin   # JIS level 1, exact 128 KiB
+kanji2_rom = builtin # JIS level 2, exact 128 KiB
 
 # Initial SDL window height (not a physical DIP switch).
 [display]
