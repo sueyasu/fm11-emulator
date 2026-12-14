@@ -123,6 +123,8 @@ restart:
     mov dx,0xFDA0
     mov al,0xff
     out dx,al
+    mov si,msg_banner
+    call boot_message
 .display_done:
     mov dx,DIPSW
     in al,dx
@@ -132,26 +134,40 @@ restart:
     mov [0x0f85],al
     test bl,0x80
     jnz .nohdd
+    mov si,msg_hdd
+    call boot_attempt
     push bx
     call boothdd
     pop bx
-    jc .nohdd
+    jnc .hdd_ok
+    call boot_failed
+    jmp .nohdd
+.hdd_ok:
     jmp near enter_hdd
 .nohdd:
     test bl,0x40
     jnz .no2hd
+    mov si,msg_2hd
+    call boot_attempt
     push bx
     call boot2hd
     pop bx
-    jc .no2hd
+    jnc .2hd_ok
+    call boot_failed
+    jmp .no2hd
+.2hd_ok:
     jmp near enter_2hd
 .no2hd:
     test bl,0x20
     jnz boot_failure
+    mov si,msg_2d
+    call boot_attempt
     call boot2d
-    jc boot_failure
-    jmp near enter_2d
+    jnc enter_2d
+    call boot_failed
 boot_failure:
+    mov si,msg_no_media
+    call boot_message
     ; All enabled devices absent or failed. Halt instead of running garbage.
     cli
 .halt:
@@ -182,6 +198,8 @@ floppy_vectors:
     mov word [0x0f8a],0xff00
     mov word [0x0f8e],0xff00
 boot_ipl:
+    mov si,msg_ok
+    call boot_message
     call handoff_display
     mov [0x0f84],bl
     mov bh,[0x0f85]
@@ -348,6 +366,62 @@ display_char:
 .ok:
     clc
     ret
+
+; Boot-only output from CS:SI. Preserve caller registers and flags.
+boot_message:
+    pushf
+    push ax
+    push cx
+    push dx
+    push si
+.next:
+    mov ah,[cs:si]
+    inc si
+    or ah,ah
+    jz .done
+    call display_char
+    jnc .next
+.done:
+    pop si
+    pop dx
+    pop cx
+    pop ax
+    popf
+    ret
+boot_attempt:
+    pushf
+    push ax
+    push cx
+    push dx
+    push si
+    call boot_message
+    mov ah,[0x0f85]
+    add ah,'0'
+    call display_char
+    jc .done
+    mov si,msg_dots
+    call boot_message
+.done:
+    pop si
+    pop dx
+    pop cx
+    pop ax
+    popf
+    ret
+boot_failed:
+    push si
+    mov si,msg_failed
+    call boot_message
+    pop si
+    ret
+msg_banner: db "FM-11 Compatible IPL",13,10,13,10,0
+msg_hdd: db "Booting from HDD",0
+msg_2hd: db "Booting from 2HD FDD",0
+msg_2d: db "Booting from 2D FDD",0
+msg_dots: db "... ",0
+msg_failed: db "Failed",13,10,0
+msg_ok: db "OK",13,10,0
+msg_no_media: db 13,10,"No bootable media.",13,10,0
 
 ; Common 8237 setup, one sector per command.
 ; IN: DX=DMA address port (10h for 2D,12h for 2HD,14h for HDD)

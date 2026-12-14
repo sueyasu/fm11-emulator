@@ -34,24 +34,38 @@ reset   orcc    #$50
 * Match stock 6809 boot ROM display control.
         lda     #$F3
         sta     >$FDA0
+        leay    msg_banner,pcr
+        lbsr    boot_message
 display_done
         lda     >$FD23
         bita    #$80
         bne     no_hdd
+        leay    msg_hdd,pcr
+        lbsr    boot_attempt
         pshs    a
         lbsr    boot_hdd
         puls    a
         lbcc    enter_hdd
+        lbsr    boot_failed
 no_hdd  bita    #$40
         bne     no_2hd
+        leay    msg_2hd,pcr
+        lbsr    boot_attempt
         pshs    a
         lbsr    boot_2hd
         puls    a
         lbcc    enter_2hd
+        lbsr    boot_failed
 no_2hd  bita    #$20
-        bne     stop
+        bne     no_media
+        leay    msg_2d,pcr
+        lbsr    boot_attempt
         lbsr    boot_2d
-        bcc     enter_2d
+        lbcc    enter_2d
+        lbsr    boot_failed
+no_media
+        leay    msg_no_media,pcr
+        lbsr    boot_message
 * No enabled boot device could be read. Match the 8088 CLI/HLT
 * failure path: mask IRQ/FIRQ and wait for reset, not a busy loop.
 stop    cwai    #$FF
@@ -71,6 +85,8 @@ enter_ipl
         anda    #3
         ora     ,s+
         sta     >$FFEA
+        leay    msg_ok,pcr
+        lbsr    boot_message
 * The stock ROM clears the subsystem's three 16-byte asynchronous
 * result blocks before entering the IPL. CP/M's NMI handler copies
 * FC83..FCB2 and ORs FC83/FC93/FCA3 as status bytes. Leaving the last
@@ -173,6 +189,61 @@ disp_fail
         rts
 disp_ok andcc   #$FE
         rts
+
+* Boot-only console output. Preserve caller registers and carry.
+* The stack grows below $3F00; no IPL workspace is modified.
+boot_message
+        pshs    cc,a,b,x,y
+msg_next
+        ldb     ,y+
+        beq     msg_end
+        lbsr    display_char
+        bcc     msg_next
+msg_end
+        puls    cc,a,b,x,y,pc
+boot_attempt
+        pshs    cc,a,b,x,y
+        lbsr    boot_message
+        ldb     >$FD23
+        comb
+        andb    #3
+        addb    #'0
+        lbsr    display_char
+        bcs     attempt_end
+        leay    msg_dots,pcr
+        lbsr    boot_message
+attempt_end
+        puls    cc,a,b,x,y,pc
+boot_failed
+        pshs    y
+        leay    msg_failed,pcr
+        lbsr    boot_message
+        puls    y,pc
+msg_banner
+        fcc     "FM-11 Compatible IPL"
+        fcb     13,10,13,10,0
+msg_hdd
+        fcc     "Booting from HDD"
+        fcb     0
+msg_2hd
+        fcc     "Booting from 2HD FDD"
+        fcb     0
+msg_2d
+        fcc     "Booting from 2D FDD"
+        fcb     0
+msg_dots
+        fcc     "... "
+        fcb     0
+msg_failed
+        fcc     "Failed"
+        fcb     13,10,0
+msg_ok
+        fcc     "OK"
+        fcb     13,10,0
+msg_no_media
+        fcb     13,10
+        fcc     "No bootable media."
+        fcb     13,10,0
 
 * Type I RESTORE; Y=FDC command/status address.
 restore
