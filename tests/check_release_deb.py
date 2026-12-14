@@ -107,7 +107,7 @@ def verify(root):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("deb",type=Path)
-    p.add_argument("--smoke",action="store_true",help="run extracted binary on Ubuntu 24.04")
+    p.add_argument("--smoke",action="store_true",help="run extracted binary on its target Ubuntu release")
     a=p.parse_args()
     deb=a.deb.resolve()
     try:
@@ -115,14 +115,31 @@ def main():
             return subprocess.check_output(["dpkg-deb","-f",str(deb),name],text=True).strip()
         require(field("Package")=="fm11-emulator","wrong package name")
         require(field("Architecture")=="amd64","wrong architecture")
+        version=field("Version")
+        match=re.fullmatch(r"[0-9][0-9A-Za-z.+~]*-[1-9][0-9]*~ubuntu(24\.04|26\.04)",version)
+        require(match is not None,"missing or invalid Ubuntu release suffix")
+        target=match.group(1)
+        if a.smoke:
+            host=dict(line.split("=",1) for line in Path("/etc/os-release").read_text().splitlines()
+                      if "=" in line and not line.startswith("#"))
+            require(host.get("ID","").strip('"')=="ubuntu" and
+                    host.get("VERSION_ID","").strip('"')==target,
+                    "smoke test must run on the target Ubuntu "+target)
         deps=field("Depends")
-        for name in ("libc6","libstdc++6","libsdl2-2.0-0","python3"):
+        for name in ("libc6","libstdc++6","python3"):
             require(re.search(r"(?:^|,\s*)"+re.escape(name)+r"(?:\s|,|$)",deps),
                     "missing dependency: "+name)
+        # SDL2 may be supplied by the native library or SDL2 compatibility
+        # packages. dpkg-shlibdeps determines the actual dependency.
+        require(re.search(r"(?:^|[,|]\s*)(?:libsdl2-2\.0-0|libsdl2-compat(?:-0)?)(?=\s|[,|]|$)",deps),
+                "missing SDL2 runtime dependency")
         with tempfile.TemporaryDirectory(prefix="fm11-release-check-") as tmp:
             root=Path(tmp)/"payload"
             subprocess.run(["dpkg-deb","-x",str(deb),str(root)],check=True)
             binary=verify(root)
+            require(f"Native Ubuntu {target} package." in
+                    (root/"usr/share/doc/fm11-emulator/README.Debian").read_text(),
+                    "package documentation target mismatch")
             if a.smoke:
                 env=dict(os.environ)
                 env.pop("LD_LIBRARY_PATH",None)

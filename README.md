@@ -10,12 +10,12 @@
 
 画面描画には OpenGL 3.3 を使用できます。利用できない環境ではソフトウェア描画に切り替わります。画面の縦横比は CRT補正（10:7）がデフォルトです。設定画面からドットバイドット（8:5）に切り替えることもできます。「表示」メニューで x1、x2、x3 または任意倍率を選択すると、ウィンドウサイズが自動的に調整され、倍率が設定ファイルに保存され、次回の起動時にもその倍率で表示されます。画面の利用可能な領域に収まるよう実際の倍率を制限します。デフォルトは x1 です。
 
-## Ubuntu 24.04 LTS での利用方法
+## Ubuntu 24.04 / 26.04 LTS での利用方法
 
-Ubuntu 24.04 LTS（amd64）用の deb パッケージを [Releases](https://github.com/sueyasu/fm11-emulator/releases) から入手してください。必要な共有ライブラリは APT がインストールします。
+Ubuntu 24.04 / 26.04 LTS（amd64）用の deb パッケージを [Releases](https://github.com/sueyasu/fm11-emulator/releases) から入手してください。ファイル名の `ubuntu24.04` または `ubuntu26.04` が使用中のUbuntuに一致するものを選択してください。必要な共有ライブラリは APT がインストールします。
 
 ```sh
-sudo apt install ./fm11-emulator_0.3_amd64.deb
+sudo apt install ./fm11-emulator_0.4-1~ubuntu24.04_amd64.deb
 fm11-sdl
 ```
 

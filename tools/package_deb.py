@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a native Ubuntu 24.04 amd64 binary package from a release build."""
+"""Build a native Ubuntu 24.04 or 26.04 amd64 binary package from a release build."""
 import argparse
 import os
 from pathlib import Path
@@ -16,7 +16,8 @@ ROMS={"boot6809.bin":4096,"boot8088.bin":4096,"display6809.bin":20480,
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--build",type=Path,default=ROOT/"build-release")
-    p.add_argument("--version",required=True,help="Debian package version")
+    p.add_argument("--version",required=True,help="upstream release version, e.g. 0.4")
+    p.add_argument("--revision",type=int,default=1,help="positive packaging revision (default: 1)")
     p.add_argument("--output",type=Path,help="output .deb path")
     p.add_argument("--font-sources",type=Path,default=ROOT/"fonts/font-sources.json")
     a=p.parse_args()
@@ -26,18 +27,22 @@ def main():
         return subprocess.run(args,env=env,check=True,**kwargs)
     os_release=dict(line.split("=",1) for line in Path("/etc/os-release").read_text().splitlines()
                     if "=" in line and not line.startswith("#"))
-    if os_release.get("ID","").strip('"')!="ubuntu" or os_release.get("VERSION_ID","").strip('"')!="24.04":
-        p.error("build the package on Ubuntu 24.04")
+    ubuntu_version=os_release.get("VERSION_ID","").strip('"')
+    if os_release.get("ID","").strip('"')!="ubuntu" or ubuntu_version not in ("24.04","26.04"):
+        p.error("build the package on Ubuntu 24.04 or 26.04")
+    if a.revision<1:
+        p.error("--revision must be positive")
     for tool in ("dpkg","dpkg-deb","dpkg-shlibdeps","readelf","cmake"):
         if not shutil.which(tool):
             p.error("missing tool: "+tool)
     if run(["dpkg","--print-architecture"],capture_output=True,text=True).stdout.strip()!="amd64":
         p.error("only amd64 is supported")
-    run(["dpkg","--validate-version",a.version])
-    if not re.fullmatch(r"[0-9][0-9A-Za-z.+~-]*",a.version):
-        p.error("use a version without an epoch or path separators")
+    if not re.fullmatch(r"[0-9][0-9A-Za-z.+~]*",a.version):
+        p.error("use an upstream version without an epoch or packaging revision")
+    package_version=f"{a.version}-{a.revision}~ubuntu{ubuntu_version}"
+    run(["dpkg","--validate-version",package_version])
     build=a.build.resolve()
-    output=(a.output or build/f"fm11-emulator_{a.version}_amd64.deb").resolve()
+    output=(a.output or build/f"fm11-emulator_{package_version}_amd64.deb").resolve()
     if output.exists() or output.suffix!=".deb":
         p.error("output must be a new .deb file")
     run(["python3",str(ROOT/"tests/check_release_build.py"),str(build),"--built"])
@@ -84,7 +89,7 @@ def main():
         doc.mkdir(parents=True,exist_ok=True)
         shutil.copyfile(notices/"LICENSE",doc/"copyright")
         (doc/"README.Debian").write_text(
-            "Native Ubuntu 24.04 package. System shared libraries are not bundled.\n"
+            f"Native Ubuntu {ubuntu_version} package. System shared libraries are not bundled.\n"
             "Additional third-party notices: /usr/share/licenses/fm11emu/\n"
             "MAME unidasm is optional and is not included.\n")
         report=inventory(root,build,notices)
@@ -94,7 +99,7 @@ def main():
         control.mkdir()
         size=sum(x.stat().st_size for x in root.rglob("*") if x.is_file() and not x.is_symlink())
         (control/"control").write_text(
-            f"Package: fm11-emulator\nVersion: {a.version}\nArchitecture: amd64\n"
+            f"Package: fm11-emulator\nVersion: {package_version}\nArchitecture: amd64\n"
             "Section: otherosfs\nPriority: optional\n"
             "Maintainer: FM-11 Emulator maintainers <fm11-emulator@users.noreply.github.com>\n"
             f"Installed-Size: {(size+1023)//1024}\nDepends: {depends}\n"
