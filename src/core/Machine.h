@@ -98,7 +98,8 @@ public:
     bool mainCpuWaiting();
     // Frontend already holds lockMainBus() for the instruction boundary.
     // Catch up disks, sample IRQs once, and park or execute atomically.
-    bool executeRealtimeOneLocked();
+    bool executeRealtimeOneLocked(bool allowIdleHint=true);
+    void setMainIdleHintEnabled(bool enabled) {mainIdleHintEnabled_=enabled;}
     std::uint64_t activeCpuClockHz() const;
     void set8088ClockHz(std::uint64_t hz);
     void setZ80ClockHz(std::uint64_t hz);
@@ -245,6 +246,7 @@ private:
     void publishSerialIrq();
 
     std::uint64_t hddFraction_=0,hddClockHz_=0;
+    bool mainIdleHintEnabled_=true;
     bool fd05SelectionEnabled_=false;
     bool fd05WiringExplicit_=false;
     std::shared_ptr<MainBoard> mainBoard_=std::make_shared<MainBoard>();

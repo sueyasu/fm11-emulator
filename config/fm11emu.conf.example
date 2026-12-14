@@ -35,6 +35,9 @@ serial0 = pty
 # Main/optional CPU runtime multiplier: 0 (unlimited), 1..20.
 [main_cpu]
 speed = 0
+# auto = recognize explicit guest idle hints; off = execute them as NOPs.
+# Architectural HLT/SYNC/CWAI handling is unchanged.
+idle = auto
 
 [main_6809]
 installed = true

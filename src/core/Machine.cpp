@@ -914,13 +914,24 @@ bool Machine::mainCpuWaitingLocked() const
     }
 }
 
-bool Machine::executeRealtimeOneLocked()
+bool Machine::executeRealtimeOneLocked(bool allowIdleHint)
 {
     if(disksRunning_ && diskWorkPending_)advanceRealtimeDisksLocked();
     prepareMainCpuInterrupts();
     if(mainCpuWaitingLocked()) {
         lastExecutionCycles_=0;
         return false;
+    }
+    // Consume once, even if disabled or debugging. IRQs were sampled
+    // above; a pending IRQ takes precedence over a scheduling hint.
+    if(activeExecution_.kind==ExecutionKind::Main8088) {
+        auto& cpu=static_cast<Main8088Board::Core&>(*activeExecution_.core);
+        if(cpu.takeIdleHint() && mainIdleHintEnabled_ && allowIdleHint &&
+           ptmRunning_ && !ptmPaused_ && displayCpuThreadEnabled() &&
+           !diskWorkPending_) {
+            lastExecutionCycles_=0;
+            return false;
+        }
     }
     executePreparedOne(true);
     return true;

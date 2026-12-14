@@ -278,6 +278,12 @@ int main() {
        old.displayIdle!=DisplayIdleDetector::Mode::Auto)return 48;
     if(parseDisplayIdle("heuristic")!=DisplayIdleDetector::Mode::Auto ||
        std::string(displayIdleName(parseDisplayIdle("heuristic")))!="auto")return 50;
+    if(!old.mainIdleHint)return 91;
+    {std::ofstream out(path);out<<"[main_cpu]\nidle=off\n";}
+    if(parseMachineConfigFile(path).mainIdleHint)return 92;
+    {std::ofstream out(path);out<<"[main_cpu]\nidle=heuristic\n";}
+    try {(void)parseMachineConfigFile(path);return 93;}
+    catch(const std::runtime_error&) {}
     // Explicit limits still cap unlimited and finite requests.
     if(resolveDisplaySpeed(0,-1,4)!=4 ||
        resolveDisplaySpeed(20,-1,7)!=7 ||

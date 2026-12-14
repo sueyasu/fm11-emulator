@@ -26,6 +26,7 @@ struct MachineConfig {
     static constexpr int autoSpeed=-1;
     static constexpr unsigned maxCpuSpeed=20;
     unsigned mainSpeed=0;
+    bool mainIdleHint=true;
     int displaySpeed=autoSpeed,displaySpeedLimit=autoSpeed;
     DisplayIdleDetector::Mode displayIdle=DisplayIdleDetector::Mode::Auto;
     bool main6809Installed=true;

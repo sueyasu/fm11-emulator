@@ -37,6 +37,14 @@ public:
         irqInhibit_=0;
         segmentOverride_=-1;
         timingRepeatActive_=false;
+        idleHintPrefix_=idleHint_=false;
+    }
+    // A one-shot host scheduling hint, never an architectural CPU state.
+    bool takeIdleHint() {
+        const bool hint=idleHint_;
+        idleHint_=false;
+        return hint && !halted_ && !emulation8080_ && !irqInhibit_ &&
+               (flags_&0x0300)==0x0200 && !bus_.interruptPending();
     }
     bool halted() const {return halted_;}
     // Match executeOne(): an inhibited boundary must still execute once
@@ -99,6 +107,7 @@ private:
     std::array<WORD,4> segments_{}; // ES, CS, SS, DS
     WORD ip_=0;
     WORD flags_=0x0002;
+    bool idleHintPrefix_=false, idleHint_=false;
     bool halted_=false;
     bool emulation8080_=false;
     enum class ModeFrame : BYTE { NativeInterrupt, EmulationInterrupt, Brkem };
