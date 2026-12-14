@@ -243,6 +243,51 @@ bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
              <<" PC="<<core.pc()<<std::dec<<"\n";
     return false;
 }
+bool failedBootWait(const Main6809Board::BootRomImage& rom,CpuType cpuType,BYTE dip) {
+    Machine machine;
+    auto board=std::make_unique<Main6809Board>(cpuType);
+    auto* card=board.get();
+    card->loadBootRom(rom);
+    machine.addBoard(std::move(board));
+    machine.systemBoard().setBootDip(dip);
+    card->setBootDip(dip);
+    machine.reset();
+    machine.writeDisplayMemory(0xafe0,1);
+    bool wasHalted=false;
+    for(unsigned i=0;i<1500000;++i) {
+        machine.executeOne();
+        const bool halted=machine.displayHalted();
+        if(wasHalted && !halted)machine.writeDisplayMemory(0xafe0,1);
+        wasHalted=halted;
+        if(card->cpuWaitState()!=Cpu6x09::WaitState::Cwai)continue;
+        if(!machine.mainCpuWaiting())return false;
+        const auto pc=card->cpu().pc();
+        {
+            auto bus=machine.lockMainBus();
+            for(unsigned n=0;n<32;++n)
+                if(machine.executeRealtimeOneLocked())return false;
+        }
+        if(card->cpu().pc()!=pc || card->readCpu(0xffea)!=0)return false;
+        // Reset with media installed must leave the architectural wait.
+        machine.systemBoard().floppyDevice()->load2d(make2d(),(~dip)&3u);
+        machine.systemBoard().setBootDip(BYTE(0xdf-( (~dip)&3u)));
+        card->setBootDip(BYTE(0xdf-( (~dip)&3u)));
+        machine.reset();
+        machine.writeDisplayMemory(0xafe0,1);
+        wasHalted=false;
+        for(unsigned j=0;j<1500000;++j) {
+            machine.executeOne();
+            const bool h=machine.displayHalted();
+            if(wasHalted && !h)machine.writeDisplayMemory(0xafe0,1);
+            wasHalted=h;
+            if(card->cpu().pc()==0x0400 && card->readCpu(0x0400)==0x20)return true;
+        }
+        return false;
+    }
+    std::cerr<<"Boot failure did not enter CWAI: CPU="<<int(cpuType)
+             <<" DIP="<<std::hex<<unsigned(dip)<<std::dec<<"\n";
+    return false;
+}
 }
 int main(int argc,char** argv) {
     if(argc!=2)return 2;
@@ -263,6 +308,8 @@ int main(int argc,char** argv) {
         if(!legacyFloppy(rom,hd,timed))return 6;
     unsigned count=0;
     for(auto cpu:{CpuType::MC6809,CpuType::HD6309}) {
+        for(BYTE dip:{BYTE(0xdf),BYTE(0xbf),BYTE(0x7f),BYTE(0x1c),BYTE(0xff)})
+            if(!failedBootWait(rom,cpu,dip))return 7;
         if(!boot(rom,cpu,0xdf,0,++count))return 10+count; // 2D only
         if(!boot(rom,cpu,0xbf,1,++count))return 10+count; // 2HD only
         if(!boot(rom,cpu,0x7f,2,++count))return 10+count; // HDD only
