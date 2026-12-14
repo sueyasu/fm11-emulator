@@ -157,7 +157,18 @@ bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
     card->setCpuClockHz(2000000);
     machine.systemBoard().floppyDevice()->enableSeekTiming(timed);
     // Simulate the display ROM mailbox endpoint without proprietary ROM bytes.
-    const std::array<BYTE,5> expectedChars{{0x1b,'G',7,0x16,0x0b}};
+    std::vector<BYTE> expectedChars{0x1b,'G',7,0x16,0x0b};
+    std::string message="FM-11 Compatible IPL\r\n\r\n";
+    for(int candidate=2;candidate>=0;--candidate) {
+        const unsigned mask=candidate==2?0x80:candidate==1?0x40:0x20;
+        if(dipsw&mask)continue;
+        message+=candidate==2?"Booting from HDD":candidate==1?"Booting from 2HD FDD":"Booting from 2D FDD";
+        message+=char('0'+drive);
+        message+="... ";
+        if(unsigned(candidate)==media) {message+="OK\r\n";break;}
+        message+="Failed\r\n";
+    }
+    expectedChars.insert(expectedChars.end(),message.begin(),message.end());
     unsigned chars=0;
     bool handoff=false;
     bool wasHalted=false;
@@ -202,7 +213,7 @@ bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
             machine.writeDisplayMemory(0xafe0,1);
         }
         wasHalted=halted;
-        if(chars<expectedChars.size() && machine.systemBoard().displayControl()!=0) {
+        if(chars<5 && machine.systemBoard().displayControl()!=0) {
             std::cerr<<"Display enabled before initialization completed\n";
             return false;
         }
