@@ -356,7 +356,7 @@ public:
                 channel?fm11::i18n::translate("Choose 2HD floppy image"):fm11::i18n::translate("Choose 2D floppy image"),
                 current,[&settings,channel,drive](const std::string& path) {
                     settings.stageFddPath(channel,drive,path);
-                },"Floppy images (D88 / RAW){.d88,.D88,.raw,.RAW,.img,.IMG,.dsk,.DSK,.2d,.2D,.2hd,.2HD,.bin,.BIN},All files{.*}");
+                },"Floppy images (D88 / D77 / RAW){.d88,.D88,.d77,.D77,.raw,.RAW,.img,.IMG,.dsk,.DSK,.2d,.2D,.2hd,.2HD,.bin,.BIN},All files{.*}");
         }
         if(pendingHdd_>=0) {
             const unsigned drive=static_cast<unsigned>(pendingHdd_);
