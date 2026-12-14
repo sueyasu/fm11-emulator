@@ -29,18 +29,20 @@ org 0
 ; Restore: AL=drive. Read: DS:DX -> parameter block:
 ; +1 status, +2 offset, +4 segment, +6 cylinder, +7 sector,
 ; +8 head, +9 drive, +11 density flag (2HD).
+; Force E9 rel16 even when NASM can shorten the jump (e.g. NASM 3.01).
+; Each public ABI entry must remain exactly three bytes.
 start:
-    jmp near reset
-    jmp near restart
-    jmp near api_read2d
-    jmp near api_restore2d
-    jmp near api_read2hd
-    jmp near api_restore2hd
-    jmp near api_string
-    jmp near api_bubble_read
-    jmp near api_bubble_reset
-    jmp near api_hdd_read
-    jmp near api_hdd_restore
+    jmp strict near reset
+    jmp strict near restart
+    jmp strict near api_read2d
+    jmp strict near api_restore2d
+    jmp strict near api_read2hd
+    jmp strict near api_restore2hd
+    jmp strict near api_string
+    jmp strict near api_bubble_read
+    jmp strict near api_bubble_reset
+    jmp strict near api_hdd_read
+    jmp strict near api_hdd_restore
 reset:
     cli
     ; Identity mapping and stock PIC/PTM startup configuration.
