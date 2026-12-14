@@ -500,12 +500,13 @@ int main(int argc,char** argv) {
         ui.aspect=configuredAspect();
         ui.scale=config.displayScale;
         auto createWindow=[&](Uint32 flags) {
-            // Create at 1x first; the actual monitor and menu determine
-            // the final fixed client size after initialization.
-            const auto g=scaledDisplayGeometry(ui.aspect,1);
+            // Keep the window unmapped while the renderer, monitor limits
+            // and font-dependent menu height determine its final size.
+            // In particular, a failed OpenGL attempt must never flash on screen.
+            const auto g=scaledDisplayGeometry(ui.aspect,ui.scale);
             return SDL_CreateWindow("FM-11 Emulator",
                  SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,
-                 g.w+2*displayBorder,g.h+2*displayBorder,flags);
+                 g.w+2*displayBorder,g.h+2*displayBorder,flags|SDL_WINDOW_HIDDEN);
         };
         if(!noGui && rendererMode!="software") {
             SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,3);
@@ -685,6 +686,8 @@ int main(int argc,char** argv) {
         if(!noGui)SDL_StartTextInput();
         bool running=true,paused=false;
         // Limit the paint cadence to approximately 32 ms.
+        // Reveal only after the first complete frame at the configured size.
+        bool initialWindowPending=!noGui;
         auto lastFrame=std::chrono::steady_clock::now()-std::chrono::milliseconds(32);
         DisplayFrameGate frameGate;
         bool redrawRequested=true;
@@ -1474,6 +1477,16 @@ int main(int argc,char** argv) {
                         (mainMenuGui && mainMenuGui->wantsContinuousFrames());
 #endif
             if(!running)break;
+            // Menu rendering may refine its height on the first frame.
+            // If that resized the hidden window, draw again before showing it.
+            if(initialWindowPending && !redrawRequested) {
+                SDL_SetWindowPosition(ui.window,SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED);
+                SDL_ShowWindow(ui.window);
+                initialWindowPending=false;
+                // Some SDL backends discard rendering to hidden windows.
+                // Repaint on the first visible frame regardless of guest changes.
+                redrawRequested=true;
+            }
             if(noGui)std::this_thread::sleep_for(std::chrono::milliseconds(1));
             else {
                 const auto untilFrame=lastFrame+std::chrono::milliseconds(32)-
