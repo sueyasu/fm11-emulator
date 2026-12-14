@@ -114,12 +114,29 @@ int main() {
        state.applied().hddImages[0]!="replacement.hdd" || !state.hasPendingReset())return 27;
     // Indexed menu changes must preserve other staged drives and editor edits.
     editor.hddImages[1]="unapplied.img";
+    if(!hddCanSelect(state.applied(),0) || !hddCanSelect(state.applied(),1) ||
+       hddCanSelect(state.applied(),2) || hddCanSelect(state.applied(),3))return 31;
+    try {state.stageHdd("unit3.img",editor,3);return 32;}
+    catch(const std::invalid_argument&) {}
+    if(!state.applied().hddImages[3].empty() ||
+       editor.hddImages[1]!="unapplied.img")return 33;
+    state.stageHdd("unit1.img",editor,1);
+    state.stageHdd("unit2.img",editor,2);
+    editor.hddImages[1]="unapplied.img";
     state.stageHdd("unit3.img",editor,3);
     if(state.applied().hddImages[3]!="unit3.img" ||
        state.applied().hddImages[0]!="replacement.hdd" ||
-       !state.applied().hddImages[1].empty() ||
+       state.applied().hddImages[1]!="unit1.img" ||
        editor.hddImages[1]!="unapplied.img")return 28;
+    if(hddCanRemove(state.applied(),0) || hddCanRemove(state.applied(),1) ||
+       hddCanRemove(state.applied(),2) || !hddCanRemove(state.applied(),3))return 34;
+    try {state.stageHdd("",editor,0);return 35;}
+    catch(const std::invalid_argument&) {}
+    if(state.applied().hddImages[0]!="replacement.hdd")return 36;
     state.stageHdd("",editor,3);
+    state.stageHdd("",editor,2);
+    state.stageHdd("",editor,1);
+    if(hddCanSelect(state.applied(),2) || !hddCanRemove(state.applied(),0))return 37;
     if(!state.applied().hddImages[3].empty() ||
        state.applied().hddImages[0]!="replacement.hdd")return 29;
     try {state.stageHdd("bad.img",editor,4);return 30;}

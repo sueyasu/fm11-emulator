@@ -4,6 +4,22 @@
 #include <stdexcept>
 #include <utility>
 
+// HDDs are configured in ascending order and removed in reverse order.
+// Existing sparse configuration files remain readable; an occupied slot
+// may still be removed even if a preceding slot is empty.
+inline bool hddCanSelect(const MachineConfig& cfg,unsigned drive) noexcept {
+    if(drive>=cfg.hddImages.size())return false;
+    for(unsigned i=0;i<drive;++i)
+        if(cfg.hddImages[i].empty())return false;
+    return true;
+}
+inline bool hddCanRemove(const MachineConfig& cfg,unsigned drive) noexcept {
+    if(drive>=cfg.hddImages.size() || cfg.hddImages[drive].empty())return false;
+    for(unsigned i=drive+1;i<cfg.hddImages.size();++i)
+        if(!cfg.hddImages[i].empty())return false;
+    return true;
+}
+
 // Stage 4-D: independent, headless-testable state for the Settings/Reset UI.
 // Editing, applying, booting and saving are deliberately different actions.
 // This model never manipulates a running Machine or writes a config file.
@@ -47,7 +63,12 @@ public:
     // Do not apply unrelated, possibly unfinished editor changes.
     void stageHdd(const std::string& path,MachineConfig& edited,unsigned drive=0) {
         MachineConfig next=applied_;
-        next.hddImages.at(drive)=path;
+        auto& slot=next.hddImages.at(drive);
+        if(!path.empty() && !hddCanSelect(next,drive))
+            throw std::invalid_argument("Connect preceding HDDs first");
+        if(path.empty() && !slot.empty() && !hddCanRemove(next,drive))
+            throw std::invalid_argument("Remove higher-numbered HDDs first");
+        slot=path;
         apply(next);
         edited.hddImages.at(drive)=path;
     }

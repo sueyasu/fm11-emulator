@@ -167,14 +167,16 @@ public:
                         const auto& hdd=settings.applied().hddImages[drive];
                         const auto label="HDD "+std::to_string(drive)+": "+
                             (hdd.empty()?fm11::i18n::translate("(empty)"):std::filesystem::path(hdd).filename().string());
-                        if(ImGui::BeginMenu(label.c_str())) {
+                        const bool selectable=hddCanSelect(settings.applied(),drive);
+                        const bool removable=hddCanRemove(settings.applied(),drive);
+                        if(ImGui::BeginMenu(label.c_str(),selectable || removable)) {
                             ImGui::TextDisabled("%s",fm11::i18n::translate("Selected:"));
                             ImGui::TextWrapped("%s",hdd.empty()?fm11::i18n::translate("(no disk)"):hdd.c_str());
                             ImGui::TextDisabled("%s",fm11::i18n::translate("HDD changes take effect on Reset."));
                             ImGui::Separator();
-                            if(ImGui::MenuItem(fm11::i18n::translate("Choose image...")))
+                            if(ImGui::MenuItem(fm11::i18n::translate("Choose image..."),nullptr,false,selectable))
                                 pendingHdd_=int(drive);
-                            if(ImGui::MenuItem(fm11::i18n::translate("Eject on Reset"),nullptr,false,!hdd.empty()))
+                            if(ImGui::MenuItem(fm11::i18n::translate("Eject on Reset"),nullptr,false,removable))
                                 pendingHddEject_=int(drive);
                             ImGui::EndMenu();
                         }
