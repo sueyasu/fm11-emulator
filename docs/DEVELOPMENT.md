@@ -175,18 +175,18 @@ Main settings:
 
 | Section | Important settings |
 |---|---|
-| DIPSW | main_cpu = 6809 or 8088; boot device enables 2D_FDD, 2HD_FDD, HDD |
+| DIPSW | main_cpu = 6809 or 8088; boot_drive = 0..3; boot device enables 2D_FDD, 2HD_FDD, HDD |
 | memory | ram_kib = 128..1024 in steps of 128 |
 | main_6809 | installed, cpu = 6809 or 6309, clock_hz, rom |
 | main_8088 | installed, cpu = 8088 or v20, clock_hz, rom |
 | optional_cpu | type = none or z80, clock_hz |
 | main_cpu | speed |
 | display_cpu | cpu = 6809 or 6309, clock_hz, rom, ank_rom, kanji_rom, kanji2_rom, speed, speed_limit, idle |
-| display | height = 200 or 400 |
+| display | height = 200 or 400; aspect = crt or native; scale = 0.5..8 |
 | serial | serial0 = pty, none or device path; flow_control; timing |
 | floppy | timing = fast or timed |
 | floppy_2d / floppy_2hd | drive0 through drive3 |
-| hdd | image; timing = fast or timed |
+| hdd | drive0 through drive3 (image aliases drive0); timing = fast or timed |
 
 The DIP-selected main card and optional Z80 selection are independent;
 FD05 selects the optional CPU relative to the selected main card.
@@ -260,8 +260,11 @@ not performance guarantees. See [historical scheduler measurements](realtime-sch
 ## Disk images
 
 Configure image paths in the INI file or mount floppy images using
-the File menu. Up to four drives per floppy controller and one HDD
+the File menu. Up to four drives per floppy controller and four MDC HDDs
 are supported. Boot-enable DIP switches are separate from mounting.
+Set [DIPSW] boot_drive to the physical unit (0..3) on every enabled
+boot medium. The compatible ROM searches HDD, 2HD, then 2D without
+renumbering units. The guest OS must support the selected unit.
 
 ```ini
 [floppy_2d]
@@ -271,7 +274,8 @@ drive0 = /path/to/system.d88
 drive0 = /path/to/data.d88
 
 [hdd]
-image = /path/to/hdd.raw
+drive0 = /path/to/hdd.raw
+# drive1 = /path/to/second-hdd.img
 ```
 
 2D supports raw 320 KiB and D88. Native 2HD supports

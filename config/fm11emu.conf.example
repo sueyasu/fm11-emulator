@@ -8,8 +8,7 @@ main_cpu = 6809
 2D_FDD = true
 2HD_FDD = false
 HDD = false
-# additional physical DIP settings: parsed only, not yet applied.
-boot_drive = 0          # BootLoader SW1-2: 0..3
+boot_drive = 0          # BootLoader SW1-2: physical unit 0..3 for all boot media
 bubble = false          # BootLoader SW5 (128 KiB bubble, not implemented)
 rom_boot = false        # BootLoader SW4 (FM-11ST ROM card, not implemented)
 serial_cd = ignore      # Communication SW2: ignore | cd_dsr (RX gating)
@@ -77,7 +76,7 @@ ank_rom = external/roms/ank.bin
 height = 400
 # crt: corrected 10:7 (default); native: integer-scaled 8:5.
 aspect = crt
-# Window scale (0.5..8, limited by available screen size).
+# Startup window scale (0.5..8, limited by available screen size).
 scale = 1
 
 # 2D Mini-FDC: up to four independent physical drives.
