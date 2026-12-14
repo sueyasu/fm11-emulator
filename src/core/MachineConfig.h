@@ -18,6 +18,7 @@ struct FrontendFonts {
 
 // Installed cards and DIP-selected startup main CPU are independent.
 struct MachineConfig {
+    static constexpr const char* bundledRom="builtin";
     FrontendFonts frontendFonts;
     // Installed main RAM, shared capacity setting for all CPU cards.
     // The existing default is 1024 KiB; valid sizes are 128 KiB steps.
@@ -30,14 +31,14 @@ struct MachineConfig {
     bool main6809Installed=true;
     CpuType main6809Cpu=CpuType::MC6809;
     std::uint64_t main6809ClockHz=2000000;
-    std::string main6809Rom;
-    bool main8088Installed=false;
+    std::string main6809Rom=bundledRom;
+    bool main8088Installed=true;
     CpuType main8088Cpu=CpuType::I8088;
     std::uint64_t main8088ClockHz=8000000;
-    std::string main8088Rom;
+    std::string main8088Rom=bundledRom;
     enum class MainSelection { Cpu6809, Cpu8088 };
     MainSelection mainSelected=MainSelection::Cpu6809;
-    bool z80Installed=false;
+    bool z80Installed=true;
     std::uint64_t z80ClockHz=4000000;
     std::uint64_t displayClockHz=2000000;
     CpuType displayCpu=CpuType::MC6809;
@@ -47,10 +48,10 @@ struct MachineConfig {
     DisplayAspect displayAspect=DisplayAspect::Crt;
     double displayScale=1.0;
     static constexpr double minDisplayScale=0.5,maxDisplayScale=8.0;
-    std::string displayRom="external/roms/display6809.bin";
-    std::string ankRom;
-    std::string kanjiRom;
-    std::string kanji2Rom;
+    std::string displayRom=bundledRom;
+    std::string ankRom=bundledRom;
+    std::string kanjiRom=bundledRom;
+    std::string kanji2Rom=bundledRom;
     // Empty paths mean no medium mounted. 2D accepts raw 320 KiB or D88;
     // 2HD accepts raw 77x2x26x256 or 77x2x8x1024, and native D88.
     // Drive indices are physical 0..3.

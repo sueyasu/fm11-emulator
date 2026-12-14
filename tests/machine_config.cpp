@@ -58,6 +58,10 @@ int main() {
     }
     // Original DIP default enables both FDD formats and disables HDD.
     MachineConfig defaults;
+    if(!defaults.main6809Installed || !defaults.main8088Installed || !defaults.z80Installed ||
+       defaults.main6809Rom!="builtin" || defaults.main8088Rom!="builtin" ||
+       defaults.displayRom!="builtin" || defaults.ankRom!="builtin" ||
+       defaults.kanjiRom!="builtin" || defaults.kanji2Rom!="builtin")return 90;
     if(defaults.mainSpeed!=0 || defaults.displaySpeed!=-1 || defaults.displaySpeedLimit!=-1)return 40;
     if(config.mainSpeed!=0 || config.displaySpeed!=-1 || config.displaySpeedLimit!=-1)return 41;
     if(defaults.hddTimed)return 24;

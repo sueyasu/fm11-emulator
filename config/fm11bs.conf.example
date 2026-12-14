@@ -23,13 +23,13 @@ speed = 0
 installed = false
 cpu = 6809
 clock_hz = 2000000
-rom = external/roms/boot6809.bin
+rom = builtin
 
 [main_8088]
 installed = true
 cpu = 8088
 clock_hz = 8000000
-rom = external/roms/boot8088.bin
+rom = builtin
 
 [optional_cpu]
 type = none
@@ -46,8 +46,8 @@ idle = auto
 # Choose 6809 or 6309 independently of the installed main CPU.
 cpu = 6809
 clock_hz = 2000000
-rom = external/roms/display6809.bin
-ank_rom = external/roms/ank.bin
+rom = builtin
+ank_rom = builtin
 
 # Initial SDL window height (not a physical DIP switch).
 [display]

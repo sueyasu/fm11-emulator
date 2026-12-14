@@ -33,6 +33,9 @@ def main() -> int:
         (root / "display.bin").write_bytes(display_rom)
         (root / "machine.conf").write_text(
             "[main_6809]\ninstalled = true\n"
+            "[main_8088]\ninstalled = false\nrom =\n"
+            "[optional_cpu]\ntype = none\n"
+            "[display_cpu]\nank_rom =\nkanji_rom =\nkanji2_rom =\n"
             "[serial]\nserial0 = none\n",
             encoding="ascii",
         )

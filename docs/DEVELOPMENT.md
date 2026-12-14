@@ -136,9 +136,9 @@ generated images. No proprietary Fujitsu ROM is embedded in these sources.
 ### Original firmware
 
 Use ROM images obtained from your own machine or other authorized source.
-Place the raw binary images in the directory below.
-
-The default ROM directory is `external/roms/`, excluded from Git.
+Specify the paths of the raw binary images explicitly in the configuration.
+For local development, `external/roms/` is an optional directory excluded
+from Git; it is not a runtime default. Omitted ROM settings use `builtin`.
 
 | File | Size |
 |---|---:|

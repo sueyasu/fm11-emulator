@@ -171,7 +171,7 @@ std::uint64_t parseCount(const std::string& text) {
 void usage() {
     std::cout<<"usage: fm11-sdl [--no-gui] [--run-for-ms N] [--rom FILE] [--6809-rom FILE] [--high] [--cycles N] [--test-kanji] [--main-rom FILE] [--ank-rom FILE] [--kanji-rom FILE] [--kanji2-rom FILE] [--test-kanji-level 1|2] [--floppy-2d FILE | --floppy-2hd FILE] [--floppy-drive 0..3] [--boot-dip VALUE] [--config FILE] [--8088-rom FILE] [--cpu-speed] [--display-idle off|auto] [--speed 0..20] [--display-speed auto|0..20] [--display-speed-limit auto|0..20] [--renderer auto|gl|software] [--scanlines] [--aspect W:H] [--aspect-4-3] [--monitor] [--breakpoint ADDR]...\n"
              <<"  Floppy options accept RAW or D88 (format detected by image size/content).\n"
-             <<"  ROM defaults to [display_cpu].rom (external/roms/display6809.bin); CPU ROM paths may be set in the config file\n"
+             <<"  ROM defaults to builtin (compatible firmware); explicit ROM paths may be set in the config file\n"
              <<"  Initial window height: [display].height=200|400 (default 400); --high forces 400\n"
              <<"  File / Settings / Help in CRT menu; Ctrl+F10 settings; F2 pause; Ctrl+F12 quit\n"
              <<"  --no-gui: run CPU, display CPU, PTM, disks and serial without initializing SDL.\n"
@@ -179,7 +179,7 @@ void usage() {
              <<"  --breakpoint ADDR: initial CPU hex breakpoint; repeatable, implies --monitor.\n"
              <<"  --run-for-ms N: exit headless mode after N milliseconds (integration testing).\n"
              <<"  --test-kanji: ROM glyph gallery, PgUp/PgDn change page (40x25 glyphs).\n"
-             <<"                Uses --kanji-rom FILE or external/roms/kanji.bin.\n"
+             <<"                Uses --kanji-rom FILE or the configured ROM (default: builtin).\n"
              <<"                F3 switches level 1/2 when --kanji2-rom is loaded.\n"
              <<"  --kanji2-rom FILE: optional JIS level-2 128-KiB ROM.\n"
              <<"  --test-kanji-level 1|2: initial gallery ROM bank.\n"
@@ -297,7 +297,6 @@ int main(int argc,char** argv) {
         if(aspectOverride>0 && noGui)
             throw std::invalid_argument("--aspect requires a GUI");
         MachineConfig config=loadMachineConfig(configPath);
-        fm11::setBundledDefaults(config,configPath);
         const auto configuredAspect=[&] {
             return aspectOverride>0?aspectOverride:
                 config.displayAspect==MachineConfig::DisplayAspect::Crt?10.0/7.0:0.0;
@@ -328,7 +327,7 @@ int main(int argc,char** argv) {
            (!mainRomPath.empty() || !main6809RomOverride.empty() || !main8088RomOverride.empty()))
             throw std::invalid_argument("CPU ROMs cannot be combined with display test modes");
         if(testKanji && kanjiPath.empty())
-            kanjiPath="external/roms/kanji.bin";
+            kanjiPath=fm11::bundledRom;
         if(instructions>1000000)
             throw std::invalid_argument("--cycles must be <= 1000000");
         // Declare before Machine: CPU callbacks must be destroyed before
