@@ -12,6 +12,7 @@ sudo apt install build-essential cmake git libsdl2-dev libgl1-mesa-dev \
     libx11-dev libwayland-dev libfontconfig1-dev gettext python3 nasm
 ```
 
+- Ubuntu 26.04でSDL2開発環境がSDL3互換レイヤーとして提供される場合は、`libsdl2-compat-dev` を使用してください。
 - `libx11-dev` / `libwayland-dev`：補助ウィンドウの非モーダルな親子関係に使用（任意）。
 - `libfontconfig1-dev` / `gettext`：システムフォントと日本語メッセージカタログに使用（任意）。
 - `nasm`：8088/V20 互換ブート ROM の生成。
@@ -59,7 +60,7 @@ python3 tools/make_compatible_font_roms.py \
   --provenance build-release/roms/compatible/font-provenance.json
 ```
 
-詳細は [フォント生成手順](../roms/compatible/FONTS.md) を参照してください。入力フォントの著作権・ライセンス表示は配布時にも保持してください。Ubuntu 24.04 LTS (amd64) 用 deb の作成・検証手順は [PACKAGING.md](PACKAGING.md) を参照してください。
+詳細は [フォント生成手順](../roms/compatible/FONTS.md) を参照してください。入力フォントの著作権・ライセンス表示は配布時にも保持してください。Ubuntu 24.04 / 26.04 LTS (amd64) 用 deb の作成・検証手順は [PACKAGING.md](PACKAGING.md) を参照してください。
 
 7個の互換 ROM が生成されていれば、インストールせず `./build-release/fm11-sdl`（開発用では `./build/fm11-sdl`）で起動できます。既存設定の `builtin` は実行ファイルの隣の `roms/compatible/` を参照します。作業ディレクトリーには依存せず、インストール済みの別バージョンの ROM も使用しません。設定ファイルが存在しない場合は互換 ROM がデフォルトになります。明示した ROM パスと既存設定は維持されます。
 
