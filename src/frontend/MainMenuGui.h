@@ -330,7 +330,7 @@ public:
         if(ImGui::BeginPopupModal(fm11::i18n::translate("About FM-11 Emulator"),&showAbout_,
                                   ImGuiWindowFlags_AlwaysAutoResize)) {
             ImGui::TextUnformatted(fm11::i18n::translate("FM-11 Emulator"));
-            ImGui::TextUnformatted(fm11::i18n::translate("Version 0.1"));
+            ImGui::TextUnformatted(fm11::i18n::translate("Version 0.4"));
             if(ImGui::Button(fm11::i18n::translate("Close")))showAbout_=false;
             ImGui::EndPopup();
         }

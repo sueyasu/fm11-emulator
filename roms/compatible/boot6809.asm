@@ -52,7 +52,10 @@ no_2hd  bita    #$20
         bne     stop
         lbsr    boot_2d
         bcc     enter_2d
-stop    bra     stop
+* No enabled boot device could be read. Match the 8088 CLI/HLT
+* failure path: mask IRQ/FIRQ and wait for reset, not a busy loop.
+stop    cwai    #$FF
+        bra     stop
 enter_hdd
         lda     #$80
         bra     enter_ipl
