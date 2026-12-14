@@ -172,7 +172,9 @@ bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
     unsigned chars=0;
     bool handoff=false;
     bool wasHalted=false;
-    machine.writeDisplayMemory(0xafe0,1);
+    // Leave FD05 busy initially; inject a 200 ms delayed READY after
+    // the ROM arms its hardware timeout, independent of host speed.
+    bool initialReady=false;
     if(machine.systemBoard().displayControl()!=0) {
         std::cerr<<"Unexpected display control after reset\n";
         return false;
@@ -182,6 +184,13 @@ bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
     // after all IPL sectors have been DMA-transferred.
     for(unsigned i=0;i<1500000;++i) {
         machine.executeOne();
+        if(!initialReady && machine.systemBoard().ptmDevice()->channels[2].running) {
+            const auto& timer=machine.systemBoard().ptmDevice()->channels[2];
+            if(timer.control!=0x20 || timer.latch!=4850)return false;
+            machine.systemBoard().advanceTimeNanoseconds(200000000);
+            machine.writeDisplayMemory(0xafe0,1);
+            initialReady=true;
+        }
         const bool halted=machine.displayHalted();
         if(wasHalted && !halted) {
             if(chars<expectedChars.size()) {
@@ -235,7 +244,10 @@ bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
                     return false;
                 }
                 // Match the stock 6809 ROM display control exactly.
-                if(!handoff || chars!=expectedChars.size() || machine.systemBoard().displayControl()!=0xf3) {
+                if(!initialReady || machine.systemBoard().ptmDevice()->channels[2].running ||
+                   machine.systemBoard().ptmDevice()->channels[2].control!=0 ||
+                   machine.systemBoard().ptmDevice()->channels[2].latch!=0 ||
+                   !handoff || chars!=expectedChars.size() || machine.systemBoard().displayControl()!=0xf3) {
                     std::cerr<<"Boot IPL reached without stock FDA0=F3h display setup\n";
                     return false;
                 }

@@ -98,7 +98,9 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
     unsigned chars=0;
     bool handoff=false;
     bool wasHalted=false;
-    machine.writeDisplayMemory(0xafe0,1);
+    // Leave FD05 busy initially; inject a 200 ms delayed READY after
+    // the ROM arms its hardware timeout, independent of host speed.
+    bool initialReady=false;
     if(machine.systemBoard().displayControl()!=0) {
         std::cerr<<"Unexpected display control after reset\n";
         return false;
@@ -108,6 +110,13 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
     // after BOTH disk sectors have been DMA-transferred.
     for(unsigned i=0;i<2000000;++i) {
         machine.executeOne();
+        if(!initialReady && machine.systemBoard().ptmDevice()->channels[2].running) {
+            const auto& timer=machine.systemBoard().ptmDevice()->channels[2];
+            if(timer.control!=0x20 || timer.latch!=4850)return false;
+            machine.systemBoard().advanceTimeNanoseconds(200000000);
+            machine.writeDisplayMemory(0xafe0,1);
+            initialReady=true;
+        }
         const bool halted=machine.displayHalted();
         if(wasHalted && !halted) {
             if(chars<expectedChars.size()) {
@@ -148,7 +157,10 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
             if(payloadOkay) {
                 // Match the stock 8088 ROM: both text and graphics
                 // must be enabled for Japanese CP/M-86 full-width output.
-                if(!handoff || chars!=expectedChars.size() || machine.systemBoard().displayControl()!=0xff) {
+                if(!initialReady || machine.systemBoard().ptmDevice()->channels[2].running ||
+                   machine.systemBoard().ptmDevice()->channels[2].control!=0 ||
+                   machine.systemBoard().ptmDevice()->channels[2].latch!=0 ||
+                   !handoff || chars!=expectedChars.size() || machine.systemBoard().displayControl()!=0xff) {
                     std::cerr<<"Boot IPL reached without stock FDA0=FFh display setup\n";
                     return false;
                 }
