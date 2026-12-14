@@ -339,15 +339,29 @@ private:
         for(unsigned drive=0;drive<edited_.hddImages.size();++drive) {
             ImGui::PushID(int(drive));
             const auto label="HDD "+std::to_string(drive);
+            const bool selectable=hddCanSelect(edited_,drive);
+            const bool removable=hddCanRemove(edited_,drive);
+            ImGui::BeginDisabled(!selectable);
             ImGui::TextUnformatted(label.c_str());
             ImGui::SetNextItemWidth(-1);
-            editText("##image",edited_.hddImages[drive]);
-            if(ImGui::Button(fm11::i18n::translate("Change")))
-                chooseFile(&edited_.hddImages[drive],label.c_str(),FilePickerGui::hddImageFilters);
+            // Emptying the text field must not bypass ordered removal.
+            auto path=edited_.hddImages[drive];
+            if(editText("##image",path) && !path.empty())
+                edited_.hddImages[drive]=path;
+            if(ImGui::Button(fm11::i18n::translate("Change")) && filePicker_)
+                filePicker_->open(window_,label,edited_.hddImages[drive],
+                    [this,drive](const std::string& chosen) {
+                        if(!chosen.empty() && hddCanSelect(edited_,drive))
+                            edited_.hddImages[drive]=chosen;
+                    },FilePickerGui::hddImageFilters);
+            ImGui::EndDisabled();
             ImGui::SameLine();
+            ImGui::BeginDisabled(!removable);
             if(ImGui::Button(fm11::i18n::translate("Remove HDD image")))edited_.hddImages[drive].clear();
+            ImGui::EndDisabled();
             ImGui::PopID();
         }
+        ImGui::TextDisabled("%s",fm11::i18n::translate("Connect HDDs in ascending order; remove in reverse order."));
         ImGui::TextDisabled("%s",fm11::i18n::translate("HDD changes take effect on Reset."));
     }
     void roms() {
