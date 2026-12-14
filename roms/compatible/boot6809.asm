@@ -68,6 +68,7 @@ no_media
         lbsr    boot_message
 * No enabled boot device could be read. Match the 8088 CLI/HLT
 * failure path: mask IRQ/FIRQ and wait for reset, not a busy loop.
+        lbsr    boot_timer_restore
 stop    cwai    #$FF
         bra     stop
 enter_hdd
@@ -93,27 +94,30 @@ enter_ipl
 * CHARACTER OUT argument (0Bh) there causes a false subsystem error.
 * FC80 bit 7 acknowledges the old result. Do not issue a new command.
         lbsr    handoff_display
+        lbsr    boot_timer_restore
         jmp     $0400
 
 handoff_display
-        ldx     #$FFFF
+        lbsr    boot_timer_start
 handoff_ready
         lda     >$FD05
         bita    #$80
         beq     handoff_halt
-        leax    -1,x
-        bne     handoff_ready
+        lda     >$FD39
+        bita    #4
+        beq     handoff_ready
         rts
 handoff_halt
         lda     #$80
         sta     >$FD05
-        ldx     #$FFFF
+        lbsr    boot_timer_start
 handoff_wait
         lda     >$FD05
         bita    #$80
         bne     handoff_clear
-        leax    -1,x
-        bne     handoff_wait
+        lda     >$FD39
+        bita    #4
+        beq     handoff_wait
         clr     >$FD05
         rts
 handoff_clear
@@ -149,24 +153,26 @@ init_display
 display_return
         rts
 display_char
-        ldx     #$FFFF
+        lbsr    boot_timer_start
 disp_ready
         lda     >$FD05
         bita    #$80
         beq     disp_halt
-        leax    -1,x
-        bne     disp_ready
+        lda     >$FD39
+        bita    #4
+        beq     disp_ready
         bra     disp_fail
 disp_halt
         lda     #$80
         sta     >$FD05
-        ldx     #$FFFF
+        lbsr    boot_timer_start
 disp_wait_halt
         lda     >$FD05
         bita    #$80
         bne     disp_install
-        leax    -1,x
-        bne     disp_wait_halt
+        lda     >$FD39
+        bita    #4
+        beq     disp_wait_halt
         clr     >$FD05
         bra     disp_fail
 disp_install
@@ -177,18 +183,46 @@ disp_install
         stb     >$FC83
         clr     >$FC84
         clr     >$FD05
-        ldx     #$FFFF
+        lbsr    boot_timer_start
 disp_complete
         lda     >$FD05
         bita    #$80
         beq     disp_ok
-        leax    -1,x
-        bne     disp_complete
+        lda     >$FD39
+        bita    #4
+        beq     disp_complete
 disp_fail
         orcc    #1
         rts
 disp_ok andcc   #$FE
         rts
+
+* PTM timer 3, external 9.7 kHz clock, single shot, IRQ disabled.
+* 4850 ticks = approximately 500 ms at any emulated CPU multiplier.
+* Re-arm for each mailbox phase. A status read does not clear T3.
+boot_timer_start
+        pshs    a
+        clr     >$FD39          * CR2 bit 0 selects CR3 at FD38
+        lda     #$20            * single shot, external clock, no IRQ
+        sta     >$FD38
+        lda     #$12
+        sta     >$FD3E
+        lda     #$F2            * 4850
+        sta     >$FD3F
+        puls    a,pc
+
+* The 6809 boot ROM starts with an unconfigured PTM. Restore that
+* quiescent state before disk IPL entry or architectural failure wait.
+boot_timer_restore
+        pshs    cc,a
+        lda     #1
+        sta     >$FD39
+        sta     >$FD38          * CR1 master reset
+        lda     #1
+        sta     >$FD39          * reset also clears CR2 on emulator
+        clr     >$FD38          * release reset
+        clr     >$FD39
+        puls    cc,a,pc
 
 * Boot-only console output. Preserve caller registers and carry.
 * The stack grows below $3F00; no IPL workspace is modified.

@@ -168,6 +168,7 @@ restart:
 boot_failure:
     mov si,msg_no_media
     call boot_message
+    call boot_timer_restore
     ; All enabled devices absent or failed. Halt instead of running garbage.
     cli
 .halt:
@@ -201,6 +202,7 @@ boot_ipl:
     mov si,msg_ok
     call boot_message
     call handoff_display
+    call boot_timer_restore
     mov [0x0f84],bl
     mov bh,[0x0f85]
     mov ax,[0x0f86]
@@ -212,22 +214,24 @@ boot_ipl:
 ; CP/M interprets as an error status. Preserve the boot device in BX.
 handoff_display:
     mov dx,0xfd05
-    mov cx,0xffff
+    call boot_timer_start
 .ready:
     in al,dx
     test al,0x80
     jz .halt
-    loop .ready
+    call boot_timer_expired
+    jz .ready
     ret
 .halt:
     mov al,0x80
     out dx,al
-    mov cx,0xffff
+    call boot_timer_start
 .wait:
     in al,dx
     test al,0x80
     jnz .clear
-    loop .wait
+    call boot_timer_expired
+    jz .wait
     xor al,al
     out dx,al
     ret
@@ -317,23 +321,25 @@ init_display:
 ; AH=native character. CF indicates mailbox timeout.
 display_char:
     mov dx,0xFD05
-    mov cx,0xFFFF
+    call boot_timer_start
 .ready:
     in al,dx
     test al,0x80
     jz .halt
-    loop .ready
+    call boot_timer_expired
+    jz .ready
     stc
     ret
 .halt:
     mov al,0x80
     out dx,al
-    mov cx,0xFFFF
+    call boot_timer_start
 .wait_halt:
     in al,dx
     test al,0x80
     jnz .install
-    loop .wait_halt
+    call boot_timer_expired
+    jz .wait_halt
     xor al,al
     out dx,al
     stc
@@ -355,16 +361,74 @@ display_char:
     out dx,al
     mov dx,0xFD05
     out dx,al                   ; release sub-CPU
-    mov cx,0xFFFF
+    call boot_timer_start
 .complete:
     in al,dx
     test al,0x80
     jz .ok
-    loop .complete
+    call boot_timer_expired
+    jz .complete
     stc
     ret
 .ok:
     clc
+    ret
+
+; Timer 3: 4850 external 9.7 kHz ticks = approximately 500 ms.
+; Preserve AH (character), DX (mailbox port), and other caller registers.
+boot_timer_start:
+    push ax
+    push dx
+    mov dx,0xfd39
+    xor al,al
+    out dx,al                   ; select CR3 at FD38
+    dec dx
+    mov al,0x20                 ; single shot, no IRQ, external clock
+    out dx,al
+    mov dx,0xfd3e
+    mov al,0x12
+    out dx,al
+    inc dx
+    mov al,0xf2
+    out dx,al
+    pop dx
+    pop ax
+    ret
+boot_timer_expired:
+    push ax
+    push dx
+    mov dx,0xfd39
+    in al,dx
+    test al,4                   ; ZF=1 until timer 3 expires
+    pop dx
+    pop ax
+    ret
+
+; Restore the original compatible 8088 startup PTM configuration.
+; Master reset removes the temporary timer and clears pending status.
+boot_timer_restore:
+    pushf
+    push ax
+    push dx
+    mov dx,0xfd39
+    mov al,1
+    out dx,al
+    dec dx
+    out dx,al                   ; CR1 master reset
+    inc dx
+    out dx,al                   ; select CR1 again
+    dec dx
+    mov al,0x80
+    out dx,al                   ; original CR1
+    mov dx,0xfd3a
+    xor al,al
+    out dx,al
+    inc dx
+    mov al,4
+    out dx,al                   ; original timer 1 latch
+    pop dx
+    pop ax
+    popf
     ret
 
 ; Boot-only output from CS:SI. Preserve caller registers and flags.
