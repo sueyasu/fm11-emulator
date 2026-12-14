@@ -60,7 +60,7 @@ public:
     }
     static constexpr const char* hddImageFilters="HDD images{.img,.IMG,.raw,.RAW,.hdd,.HDD,.nhd,.NHD,.bin,.BIN},All files{.*}";
     bool open(SDL_Window* parent,const std::string& title,const std::string& selected,
-              SelectionFn accept,const char* filters="Disk images{.d88,.raw,.img,.nhd},.*") {
+              SelectionFn accept,const char* filters="Disk images{.d88,.D88,.d77,.D77,.raw,.img,.nhd},.*") {
         if(active_) {
             // A second file request must not steal focus or signal attention.
             return false;
