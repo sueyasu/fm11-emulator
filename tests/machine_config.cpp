@@ -129,13 +129,25 @@ int main() {
     board6809->writeCpu(0xfd05,0x00);
     if(machine.activeCpuType()!=CpuType::HD6309)return 8;
     std::remove(path.c_str());
-    // Explicitly reject a DIP selection of a card that is not fitted.
+    // A DIP-only configuration inherits the installed-card defaults.
     {
         std::ofstream out(path);
         out<<"[DIPSW]\nmain_cpu=8088\n";
     }
-    try { (void)parseMachineConfigFile(path);return 9; }
-    catch(const std::runtime_error&) {}
+    const auto dipOnly=parseMachineConfigFile(path);
+    if(!dipOnly.main8088Installed || !dipOnly.main6809Installed ||
+       !dipOnly.z80Installed ||
+       dipOnly.mainSelected!=MachineConfig::MainSelection::Cpu8088)return 91;
+    // Explicitly reject a DIP selection of a card that is not fitted.
+    for(const char* missing:{"6809","8088"}) {
+        {
+            std::ofstream out(path);
+            out<<"[main_"<<missing<<"]\ninstalled=false\n"
+               <<"[DIPSW]\nmain_cpu="<<missing<<"\n";
+        }
+        try {(void)parseMachineConfigFile(path);return 9;}
+        catch(const std::runtime_error&) {}
+    }
     std::remove(path.c_str());
     // Invalid boot switch values must be rejected rather than silently
     // producing an unintended DIP mask.
