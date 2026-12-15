@@ -93,3 +93,25 @@ Exact stock behavior for every malformed request, text selection of
 compatible managed JIS rasters, and other untested flag combinations
 is not established; do not claim bit-exact equivalence. Local CTest
 not run.
+
+## Remaining graphics work (COMPAT-4, not COMPAT-5)
+
+User confirmed c62e328 all CTests, F-BASIC/F-BASIC86 DEMOs,
+FM-JWP now working and Fujitsu OS-9 PF display restored. The user
+clarified that all graphics work belongs to COMPAT-4; COMPAT-5 is
+keyboard/events/residual differences.
+
+33h: direct inspection of supplied display6809_std(3).bin at
+E998..EADB, especially EA5D..EA8E: source selectors BC,7A,39;
+when a single source bit is selected, combine its read selector
+with destination low three bits. Multiple selected source planes
+retain their own selectors. E9BE..EA20 divides offsets by 80 and
+reduces dimensions to screen boundaries; reject start outside
+16000/32000 bytes. EA26..EA37 calls D0CF for source/destination
+page origins, and EAA2..EABD applies them during transfer.
+Implement these differences with the existing row buffer and
+reverse overlap traversal. Screen clipping is not a claim of
+complete stock alias/wrap behavior across different origins.
+Tests cover broadcast, multi-source identity, clipping and invalid
+start. ROM size and CTest not measured locally. 1Fh, line and PAINT
+comparison remain in COMPAT-4.

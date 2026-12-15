@@ -578,6 +578,31 @@ int main(int argc,char** argv) {
         if(m.displaySharedByte(0)!=0 ||
            bus.readPhysicalVram(0x10002)!=0x80 ||
            bus.readPhysicalVram(0x20002)!=0x40)return 418;
+        // Single source B broadcasts to R/G (not intersection).
+        call(0x25,0);
+        bus.writeMemory(0xafe1,0x39);
+        bus.writeMemory(0,0xa5);
+        graphicsCall(0x33,{1,0,0,0,1,0,1,6,0,1});
+        if(m.displaySharedByte(0)!=0 ||
+           bus.readPhysicalVram(1)!=0 ||
+           bus.readPhysicalVram(0x10001)!=0xa5 ||
+           bus.readPhysicalVram(0x20001)!=0xa5)return 618;
+        // Multiple source planes preserve their own plane identity.
+        graphicsCall(0x33,{3,0,0,0,2,0,1,4,0,4});
+        if(m.displaySharedByte(0)!=0 ||
+           bus.readPhysicalVram(4)!=0xa5 ||
+           bus.readPhysicalVram(0x10005)!=0xa5 ||
+           bus.readPhysicalVram(0x20004)!=0)return 619;
+        // Clip both width and height, preserving the following row.
+        bus.writeMemory(0xafe1,0x39);
+        bus.writeMemory(31999,0x96);
+        bus.writeMemory(81,0x5a);
+        graphicsCall(0x33,{1,0x7c,0xff,0,3,0,3,1,0,80});
+        if(m.displaySharedByte(0)!=0 ||
+           bus.readPhysicalVram(80)!=0x96 ||
+           bus.readPhysicalVram(81)!=0x5a)return 620;
+        graphicsCall(0x33,{1,0x7d,0,0,1,0,1,1,0,0});
+        if(m.displaySharedByte(0)!=0x41)return 621;
         call(0x25,0);
         // 20h character line: attribute/character +3/+4, BE
         // cell coordinate pairs +5..12, flags at +13.
