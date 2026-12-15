@@ -4393,8 +4393,8 @@ char_line_return
 
 * B003 -> BD1F: color +3, coordinate count +4 (1..10),
 * initial X/Y +5/+7. Return +3=0 and BE coordinate pairs +4.
-* Initial compatible subset: arrow/shift-arrow movement, digits
-* select step 1..10, CR accepts; Ctrl-C cancels. XOR marker removed
+* Arrow movement uses digit-selected step 1..10; shifted arrows
+* move 20 pixels. CR accepts; Ctrl-C cancels. XOR marker removed
 * before each movement or exit. Movement wraps at screen edges.
 * Keep coordinates separate from
 * gfx_line/pixel scratch. 200-line clipping follows active mode.
@@ -4444,6 +4444,14 @@ cursor_gfx_step
         std     copy_delta
         bra     cursor_gfx_wait
 cursor_gfx_direction
+* Stock BE1F..BE68: shifted arrows use 0014h instead of the
+* digit-selected step. Keep the selected step for the next key.
+        ldx     #20
+        cmpb    #$1c
+        blo     cursor_gfx_delta
+        ldx     copy_delta
+cursor_gfx_delta
+        stx     blk_addr
         cmpb    #$1c
         beq     cursor_gfx_right
         cmpb    #$1d
@@ -4464,7 +4472,7 @@ cursor_gfx_direction
 cursor_gfx_right
         lbsr    cursor_gfx_marker
         ldd     gfirstx
-        addd    copy_delta
+        addd    blk_addr
         cmpd    #639
         bls     cursor_gfx_store_x
         ldd     #0
@@ -4472,7 +4480,7 @@ cursor_gfx_right
 cursor_gfx_left
         lbsr    cursor_gfx_marker
         ldd     gfirstx
-        subd    copy_delta
+        subd    blk_addr
         bpl     cursor_gfx_store_x
         ldd     #639
 cursor_gfx_store_x
@@ -4481,7 +4489,7 @@ cursor_gfx_store_x
 cursor_gfx_up
         lbsr    cursor_gfx_marker
         ldd     gfirsty
-        subd    copy_delta
+        subd    blk_addr
         bpl     cursor_gfx_store_y
         lda     displaygfx
         bita    #$40
@@ -4497,12 +4505,12 @@ cursor_gfx_down
         bita    #$40
         bne     cursor_gfx_down_high
         ldd     gfirsty
-        addd    copy_delta
+        addd    blk_addr
         cmpd    #199
         bra     cursor_gfx_down_check
 cursor_gfx_down_high
         ldd     gfirsty
-        addd    copy_delta
+        addd    blk_addr
         cmpd    #399
 cursor_gfx_down_check
         bls     cursor_gfx_store_y

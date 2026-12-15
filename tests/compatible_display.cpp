@@ -696,6 +696,44 @@ int main(int argc,char** argv) {
                    bus.readPhysicalVram(0x20000+i)!=0)return 623;
         }
         call(0x22,0x47);
+        // Shifted arrows use a fixed 20-pixel step, without
+        // changing the digit-selected step of ordinary arrows.
+        m.enqueueDisplayKeyCode(0x0033); // select 3
+        m.enqueueDisplayKeyCode(0x0129); // shift-right
+        m.enqueueDisplayKeyCode(0x000d);
+        m.enqueueDisplayKeyCode(0x0127); // shift-down
+        m.enqueueDisplayKeyCode(0x000d);
+        m.enqueueDisplayKeyCode(0x0128); // shift-left
+        m.enqueueDisplayKeyCode(0x000d);
+        m.enqueueDisplayKeyCode(0x0126); // shift-up
+        m.enqueueDisplayKeyCode(0x000d);
+        m.enqueueDisplayKeyCode(0x0119); // ordinary right, still 3
+        m.enqueueDisplayKeyCode(0x0117); // ordinary down, still 3
+        m.enqueueDisplayKeyCode(0x000d);
+        graphicsCall(0x1f,{7,5,0,100,0,100});
+        if(m.displaySharedByte(0)!=0 || m.displaySharedByte(3)!=0)return 627;
+        const std::array<unsigned,10> cursorCoords{
+            120,100,120,120,100,120,100,100,103,103};
+        for(unsigned i=0;i<cursorCoords.size();++i)
+            if(m.displaySharedByte(4+2*i)!=(cursorCoords[i]>>8) ||
+               m.displaySharedByte(5+2*i)!=(cursorCoords[i]&255))return 628;
+        for(unsigned i=0;i<32000;++i)
+            if(bus.readPhysicalVram(i)!=0 ||
+               bus.readPhysicalVram(0x10000+i)!=0 ||
+               bus.readPhysicalVram(0x20000+i)!=0)return 629;
+        // Preserve the compatible Ctrl-C escape route and prove
+        // that cancellation after movement restores a nonzero image.
+        call(0x25,5);
+        m.enqueueDisplayKeyCode(0x0119);
+        m.enqueueDisplayKeyCode(0x0127);
+        m.enqueueDisplayKeyCode(0x0003);
+        graphicsCall(0x1f,{7,2,0,100,0,100});
+        if(m.displaySharedByte(0)!=0x46)return 630;
+        for(unsigned i=0;i<32000;++i)
+            if(bus.readPhysicalVram(i)!=0xff ||
+               bus.readPhysicalVram(0x10000+i)!=0 ||
+               bus.readPhysicalVram(0x20000+i)!=0xff)return 631;
+        call(0x25,0);
         graphicsCall(0x1f,{7,0,0,100,0,100});
         if(m.displaySharedByte(0)!=0x46)return 424;
         out(0x0c);
