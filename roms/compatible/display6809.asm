@@ -911,8 +911,8 @@ cmd_string_continue
 * 06/08 GET character block, 07/09 PUT character block.
 * DE D4..DF1C: two inclusive (column,row) pairs; normalize endpoints.
 * This subset accepts in-screen coordinates only. ANK pair wire
-* format is attribute then character. Stock Kanji records have an
-* additional byte and are not supported by this initial implementation.
+* format is attribute then character. Managed JIS records use two
+* attribute/code pairs, even in 40-column mode.
 text_block_setup
         lda     end_cmd
         cmpa    #8
@@ -1031,9 +1031,24 @@ text_get_ank
         lda     1,x
         bita    #$40
         beq     text_get_ank_attr
-        tst     ,x
-        lbne    block_bad
-        clra
+* A clipped managed glyph cannot be serialized as a full record.
+* Export a blank with its stored color rather than a private marker.
+        ldd     ct_pos
+        sta     kcol
+        stb     krow
+        lbsr    kanji_cell
+        anda    #3
+        beq     text_get_plain_attr
+        cmpa    #2
+        bne     text_get_clipped
+        dec     kcol
+text_get_clipped
+        lbsr    kanji_code_read
+        lda     ct_kattr
+        bra     text_get_ank_attr
+text_get_plain_attr
+        lda     1,x
+        anda    #$bf
 text_get_ank_attr
         inc     ct_half
         lbra     text_get_store

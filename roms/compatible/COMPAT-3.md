@@ -19,3 +19,15 @@ not a verified stock error-code match. Regression covers both changes.
 64h continuation; 0Bh already copies ten tab bitmap bytes. No change
 in this batch absent verified differences. Further comparison and
 continuation edge tests remain. No local assembler or CTest execution.
+
+## Block transfer boundaries
+
+08h clipped managed glyphs previously exported attribute zero. Return
+an ordinary blank with the saved glyph attribute instead, without
+leaking private ownership bits or emitting a partial JIS record.
+For a non-managed cell with bit 6 set, clear the reserved wire bit
+rather than aborting the entire transfer. This policy is a compatible
+fallback, not independently verified stock behavior. Tests cover both
+clipped halves, all three internal splits of a four-byte JIS PUT
+record across 64h, rejection of a wide glyph in a one-cell rectangle,
+and continuation invalidation after error. No local assembler/CTest.
