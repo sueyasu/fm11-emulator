@@ -139,3 +139,23 @@ Test the live raster during the blocking request in all three
 planes, then accept and verify coordinates and full cleanup.
 No local assembler or CTest run. Remaining stock key handling,
 blink/visibility and termination semantics require comparison.
+
+## 1Fh movement keys and practical closure
+
+User confirmed all CTests on ffc9ee6. Stock ROM BEBC..BED3
+maps 1E/1F/1D/1C to ordinary movement and 19/1A/02/06 to
+fixed-step movement. BE1E, BE2D, BE3C and BE4D load 0014h
+and push it before the shared movement arithmetic; the ordinary
+entries use the digit-selected displacement at DP+E1 instead.
+Use a separate effective displacement in blk_addr, preserving
+copy_delta across shifted movement. Cover all four shifted arrows,
+five returned positions and subsequent ordinary movement with a
+nondefault step. Also cover the existing compatible Ctrl-C escape
+and restoration of a nonzero background; this escape is not a
+claim of stock cancellation equivalence.
+
+For practical compatibility, close 1Fh after user regression
+checks. Do not pursue exact blink phase, unknown-key side effects,
+stock temporary state or all cancellation semantics without an
+observed guest issue. Line/rectangle and PAINT comparison remain
+in COMPAT-4. Local ROM assembly and CTest not run.
