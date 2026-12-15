@@ -14,3 +14,35 @@ Add BS/space/BS regression. Retain the CP/M direct-draw path.
 Other flag effects, 34h placeholder semantics and exact stock
 overwrite conditions remain to be analyzed. No local build,
 CTest or guest validation.
+
+## Direct comparison with display6809_std(1).bin
+
+The user supplied a 20,480-byte standard ROM mapped at B000h.
+The following additional behavior is supported by direct inspection:
+- D1D4..D1E8: flag 1 enables control interpretation. When clear,
+  bytes below 20h are output as characters. DEL 7Fh is ignored.
+  Set bit 1 at compatible reset to retain normal terminal behavior.
+- D324..D355: TAB emits spaces; flag 2 enables the ten-byte
+  stop bitmap. ESC 1/3 sets/clears the same flag (D67C..D6B5).
+- D302: 13h is count/character repeat in the native table, not
+  in the alternate table. D318 checks the current field marker
+  for BS; D9E7 crosses a row boundary within the console region.
+  D98C/D99F vertical movement wraps within the configured region.
+- D014 and D2A5: controls 15h/16h fill graphics with the saved
+  erase color, with 16h also clearing the console.
+- CF08..CF27 iterates boundary descriptors at 9062..9069 rather
+  than every row. Correct the earlier interpretation; preserve
+  private JIS ownership markers.
+- EAF4..EB42: primary selector +3 is 0 (off), 1 (native JIS
+  prefix enabled), FF (Shift-JIS and native prefix enabled).
+  Other primary selectors retain state. E725 accepts 01h followed
+  by a two-byte JIS code in enabled modes. 37h redraws PF.
+
+Still pending: full +4/+5 conversion semantics and PF converted
+records; raw code mapping, full field editing and exact marker
+persistence, complete scroll modes and unimplemented flag effects.
+15h/16h share the optimized fill; 16h uses the current compatible
+console clear rather than claiming exact CF2C region erase semantics.
+The user verified the preceding 09h MS-DOS change on stock,
+compatible and original Windows emulator, and Japanese CP/M.
+No new local build, CTest or stock differential execution.

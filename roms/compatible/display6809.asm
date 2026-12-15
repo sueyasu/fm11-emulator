@@ -374,8 +374,8 @@ reset_gfx
         cmpx    #$8000
         blo     reset_gfx
         endc
-        lda     #1
-        sta     conflags+1    * stock bit 0 permits cursor display
+        lda     #3
+        sta     conflags+1    * cursor visible, control interpretation enabled
         ldd     #$400f
         sta     curshape
         stb     curend
@@ -813,8 +813,8 @@ test_copy_loop
 
 * Stock 0Ch sets the two console flag bytes; 0Eh/0Fh clear/set
 * a bit numbered from the low byte (0..15). Low bit 0 enables cursor.
-* High bit 3 controls AFE0 bit 4. Other flags are retained, although
-* the alternate console control table and other effects are not yet implemented.
+* High bit 3 controls AFE0 bit 4. Other flag effects are applied
+* by the stream parser, keyboard and scrolling routines.
 cmd_conflags
         ldd     mail+3
         std     conflags
@@ -1250,7 +1250,7 @@ cmd_console_params
         std     mail+12
         lbra    done
 * Stock 0Bh copies exactly ten bytes to its horizontal tab bitmap.
-* The custom-tab enable flag is controlled separately by ESC 1/2/3.
+* Flag 2 enables the bitmap; ESC 1/3 sets/clears that same flag.
 cmd_tabs
         ldx     #mail+3
         ldu     #tabmap
@@ -1862,6 +1862,14 @@ output
         beq     esc_position_row
         cmpb    #9
         beq     esc_position_col
+        cmpb    #10
+        lbeq    repeat_count
+        cmpb    #11
+        lbeq    repeat_byte
+        cmpb    #12
+        lbeq    jis_prefix_high
+        cmpb    #13
+        lbeq    jis_prefix_low
         cmpa    nrows
         lbhs     output_ret
         ldb     tmpx
@@ -1976,7 +1984,7 @@ cursor_shape_visible
 * Native ESC and position argument states take precedence.
 stream_byte
         tst     sjmode
-        lbeq    normal
+        lbpl    normal
         ldb     sjlead
         lbne    sj_trail
 sj_new
@@ -2063,8 +2071,14 @@ sj_advance
         rts
 
 normal
+* D1D4..D1E8: DEL is ignored; flag 1 enables control dispatch.
+        cmpa    #$7f
+        lbeq    output_ret
         cmpa    #$20
-        lbhs     printable
+        lbhs    printable
+        ldb     conflags+1
+        bitb    #2
+        lbeq    printable
         ldb     conflags
         bitb    #1
         beq     normal_native
@@ -2077,6 +2091,8 @@ normal
         cmpa    #$1e
         lbeq    home
         cmpa    #$12
+        lbeq    output_ret
+        cmpa    #$13
         lbeq    output_ret
         cmpa    #$1c
         lbeq    output_ret
@@ -2093,8 +2109,10 @@ alternate_next
         clr     col
         lbra    down
 normal_native
+        cmpa    #$01
+        lbeq    jis_prefix
         cmpa    #$08
-        lbeq     left
+        lbeq    native_bs
         cmpa    #$09
         lbeq     tab
         cmpa    #$0a
@@ -2108,9 +2126,13 @@ normal_native
         cmpa    #$11
         lbeq     native_attr_begin
         cmpa    #$12
-        lbeq     position
+        lbeq    position
+        cmpa    #$13
+        lbeq    repeat_begin
+        cmpa    #$15
+        lbeq    erasegfx_fill
         cmpa    #$16
-        lbeq    clear_all
+        lbeq    native_clear_gfx
         cmpa    #$1b
         lbeq     begin_esc
         cmpa    #$1c
@@ -2170,6 +2192,46 @@ print_advance
 print_wrap
         clr     col
         lbra    linefeed
+* D302: 13h count, raw byte. Count zero does nothing.
+repeat_begin
+        lda     #10
+        sta     state
+        rts
+repeat_count
+        sta     tmpx
+        lda     #11
+        sta     state
+        rts
+repeat_byte
+        ldb     tmpx
+        beq     repeat_done
+repeat_loop
+        pshs    d
+        lbsr    printable
+        puls    d
+        decb
+        bne     repeat_loop
+repeat_done
+        rts
+* E725: control 01h accepts two JIS bytes in mode 1 or FF.
+jis_prefix
+        tst     sjmode
+        lbeq    output_ret
+        lda     #12
+        sta     state
+        rts
+jis_prefix_high
+        sta     tmpx
+        lda     #13
+        sta     state
+        rts
+jis_prefix_low
+        tfr     a,b
+        lda     tmpx
+        lbra    sj_draw
+native_clear_gfx
+        lbsr    clear_all
+        lbra    erasegfx_fill
 position
         lda     #3
         sta     state
@@ -2198,6 +2260,19 @@ native_lf
         lbeq    output_ret
         clr     col
         rts
+* D318: BS stops at a field boundary, otherwise goes to the
+* previous cell. Compatible JIS ownership bits are not field markers.
+native_bs
+        lbsr    cell_address
+        lda     1,x
+        anda    #$c0
+        cmpa    #$80
+        beq     move_ret
+        dec     col
+        bpl     move_ret
+        lda     lastcol
+        sta     col
+        bra     up
 left
         dec     col
         bpl     move_ret
@@ -2212,23 +2287,31 @@ right
         clr     col
         rts
 up
+        lda     row
+        cmpa    region_top
+        bls     up_wrap
         dec     row
-        bpl     move_ret
-        lda     lastrow
+        rts
+up_wrap
+        lda     region_end
+        deca
         sta     row
         rts
 down
         inc     row
         lda     row
-        cmpa    nrows
+        cmpa    region_end
         blo     move_ret
-        clr     row
+        lda     region_top
+        sta     row
 move_ret
         rts
 tab_set
-        tst     tabmode
+        lda     conflags+1
+        bita    #4
         bne     tab_set_bit
-        inc     tabmode
+        ora     #4
+        sta     conflags+1
         ldx     #tabmap
         ldb     #10
 tab_clear_all
@@ -2249,7 +2332,9 @@ tab_clear
         sta     ,x
         rts
 tab_default
-        clr     tabmode
+        lda     conflags+1
+        anda    #$fb
+        sta     conflags+1
         rts
 * A=column, returns X=bitmap byte, A=MSB-first mask.
 tab_bit
@@ -2266,32 +2351,24 @@ tab_bit
         puls    x,pc
 tab_masks
         fcb     $80,$40,$20,$10,$08,$04,$02,$01
+* D324..D355: TAB writes spaces, stopping at the next set
+* bitmap bit or at the margin; with flag 2 clear it writes one.
 tab
-        tst     tabmode
-        beq     tab_regular
         lda     col
-tab_scan
-        inca
-        cmpa    ncols
-        bhs     tab_wrap
         pshs    a
+        lda     #$20
+        lbsr    printable
+        puls    a
+        cmpa    col
+        bhs     tab_done
+        lda     conflags+1
+        bita    #4
+        beq     tab_done
+        lda     col
         bsr     tab_bit
         bita    ,x
-        puls    a
-        bne     tab_store
-        bra     tab_scan
-tab_wrap
-        clra
-        bra     tab_store
-tab_regular
-        lda     col
-        adda    #8
-        anda    #$f8
-        cmpa    ncols
-        blo     tab_store
-        clra
-tab_store
-        sta     col
+        beq     tab
+tab_done
         rts
 
 * CRTC addresses are TWO text cells per unit, not one.
@@ -2637,33 +2714,43 @@ console_region_cursor
         std     oldcur
         lbsr    update_cursor
         lbra    done
-* CF08..CF24: mark the first cell of each console row as a
-* field boundary. Do not reinterpret a compatible JIS ownership
-* marker as a field boundary. Preserve the logical cursor.
+* CF08..CF24 walks region boundary descriptors, not each row.
+* Protect the compatible JIS markers and retain the cursor.
 console_field_rows
         pshs    d,x
         ldd     col
         pshs    d
         clr     col
+        clr     row
+        bsr     console_field_mark
         lda     region_top
         sta     row
-console_field_row
-        lda     row
-        cmpa    region_end
-        bhs     console_field_done
-        lbsr    cell_address
-        lda     1,x
-        bita    #$40
-        bne     console_field_next
-        ora     #$80
-        sta     1,x
-console_field_next
-        inc     row
-        bra     console_field_row
-console_field_done
+        bsr     console_field_mark
+        lda     region_end
+        sta     row
+        bsr     console_field_mark
+        lda     nrows
+        tst     region_res
+        beq     console_field_limit
+        deca
+console_field_limit
+        sta     row
+        bsr     console_field_mark
+        lda     nrows
+        sta     row
+        bsr     console_field_mark
         puls    d
         std     col
         puls    d,x,pc
+console_field_mark
+        lbsr    cell_address
+        lda     1,x
+        bita    #$40
+        bne     console_field_return
+        ora     #$80
+        sta     1,x
+console_field_return
+        rts
 
 * CCF3..CD38: geometry is selected by columns, rows and line mode.
 * The CRTC's four horizontal and six vertical registers are independent.
@@ -2923,6 +3010,7 @@ erase2_size
         subd    ,s++
         tfr     d,y
         lda     mail+4
+        sta     erasemask
         lbsr    kanji_plane_control
         lda     #$ff
 erase2_loop
@@ -6572,6 +6660,9 @@ displaygfx_store
 cmd_erasegfx
         lda     mail+3
         sta     erasemask
+        lbsr    erasegfx_fill
+        lbra    done
+erasegfx_fill
         lda     activegfx
         anda    #7
         beq     erasegfx_done
@@ -6581,7 +6672,7 @@ cmd_erasegfx
         lsla
         lsla
         lsla
-        andb    mail+3
+        andb    erasemask
         pshs    b
         ora     ,s+
         sta     $afe1
@@ -6612,7 +6703,7 @@ erasegfx_loop
         bne     erasegfx_loop
         endc
 erasegfx_done
-        lbra    done
+        rts
 
 cmd_graphics_status
         lda     $afe6
@@ -7582,13 +7673,20 @@ kanji_reverse_right
 * Supported $37 mode values used by the stock-ROM kanjitest.
 * Auxiliary arguments are reserved for future compatibility work.
 cmd_sjis
-        clr     sjlead
+* EAF4..EB42: 0 disables, 1 enables the native JIS prefix,
+* FF selects Shift-JIS stream and JIS prefix. Other selectors
+* leave the previous primary mode intact.
         lda     mail+3
-        cmpa    #$ff
         beq     sj_mode_store
-        clra
+        cmpa    #1
+        beq     sj_mode_store
+        cmpa    #$ff
+        bne     sj_mode_done
 sj_mode_store
         sta     sjmode
+        clr     sjlead
+sj_mode_done
+        lbsr    pf_display
         lbra    done
 
 * Return selector D, carry set for unsupported JIS codes.
