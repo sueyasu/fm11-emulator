@@ -46,3 +46,16 @@ console clear rather than claiming exact CF2C region erase semantics.
 The user verified the preceding 09h MS-DOS change on stock,
 compatible and original Windows emulator, and Japanese CP/M.
 No new local build, CTest or stock differential execution.
+
+## FM-11 single-cell Shift-JIS extensions
+
+Direct inspection of the supplied 20 KiB standard ROM at EB71..EB87:
+F9C0..F9DF map to ANK 80..9F; F9E0..F9FC map to ANK E0..FC.
+Recognize F9 as a stream lead and route these 61 pairs directly to
+ordinary single-cell text storage (without interpreting them as another
+lead or as CP/M's direct-JIS 87h placeholder). Existing font generator
+provides all target glyphs. Regression covers all 61 pairs in 80-column
+mode, mixed ordinary text/JIS, explicit overwrite with 87h, and two
+endpoints in 40-column mode. Other F0..FC lead classification,
+37h auxiliary settings and converted PF display are still pending.
+No local assembler or CTest execution.

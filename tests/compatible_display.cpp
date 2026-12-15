@@ -2619,6 +2619,28 @@ int main(int argc,char** argv) {
         out(0x98);
         if(d.textByte(5*160+4)!=0x98)return 29;
         if(m.mainDisplayControl()!=0x0d)return 30;
+        // FM-11 F9C0..F9FC extension: all 61 codes are single ANK cells.
+        call(0x37,0xff);go(0,10);
+        for(unsigned trail=0xc0;trail<=0xfc;++trail) {
+            const auto before=d.kanjiStatistics().selections;
+            const unsigned pos=(10*80+trail-0xc0)*2;
+            out(0xf9);
+            if(d.textCursor().offset!=pos ||
+               d.kanjiStatistics().selections!=before)return 506;
+            out(static_cast<BYTE>(trail));
+            const auto code=static_cast<BYTE>(trail<0xe0?trail&0xbf:trail);
+            if(d.textByte(pos)!=code || d.textCursor().offset!=pos+2 ||
+               d.kanjiStatistics().selections!=before)return 507;
+        }
+        out('Q');out(0x82);out(0xa0);
+        if(d.textByte((10*80+61)*2)!='Q' ||
+           d.textCursor().offset!=(10*80+64)*2)return 508;
+        // A converted 87h is an actual block, not a direct-JIS placeholder.
+        go(0,11);call(0x34,0x24,0x22);out(0xf9);out(0xc7);
+        if(d.textByte((11*80)*2)!=0x87 ||
+           d.readPhysicalVram(11*1280)!=0 ||
+           d.readPhysicalVram(11*1280+1)!=0)return 509;
+        call(0x37,0);
         // Exercise metadata origin wrap and independent VRAM rings.
         out(0x1b);out('*');
         for(unsigned i=0;i<52;++i) {
@@ -2745,6 +2767,11 @@ int main(int argc,char** argv) {
         consoleParams();
         if(m.displaySharedByte(3)!=0 || m.displaySharedByte(4)!=3 ||
            d.readPhysicalVram(2560+78)!=0x81)return 306;
+        go(0,0);out(0xf9);out(0xc0);out(0xf9);out(0xfc);out('Z');
+        consoleParams();
+        if(d.textByte(0)!=0x80 || d.textByte(2)!=0xfc ||
+           d.textByte(4)!='Z' || m.displaySharedByte(3)!=3 ||
+           m.displaySharedByte(4)!=0)return 510;
         call(0x37,0);graphicsCall(0x01,{0,80,25,0,0,0,0});
         // Active plane 1 only: draw and erase must preserve other planes.
         call(0x21,7);go(0,0);call(0x34,0x24,0x22);
