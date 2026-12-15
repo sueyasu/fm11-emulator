@@ -1,6 +1,6 @@
 # Compatible display subsystem — implementation status
 
-Updated 2026-12-02, after RAM-6, RT-6D-9 and keyboard recognition verification. This is the current command inventory; the chronological
+Updated 2026-12-15, after COMPAT-1..5 and the FM-JWP display fixes. This is the current command inventory; the chronological
 implementation notes below describe earlier states, not current omissions.
 "Implemented" means the principal documented operation is available,
 not proof of complete stock ABI equivalence. "Partial" means supported
@@ -24,8 +24,8 @@ All 56 listed commands have explicit handlers in the common
 | 01 | CC7E | Console init | Partial; stock CRTC geometry tables, region and PF row display; partial-region scroll includes JIS |
 | 02 | CEEF | Console erase | Partial; whole/region/above/below erase; BASIC CLS verified |
 | 03 | D12E | String output | Partial; counted ANK/Shift-JIS stream and continuation; CP/M, NitrOS-9, BASIC |
-| 04 | D753 | Interactive GET | Partial; interactive single-row editor, cooked keys/PF, position prefix; BASIC input verified; multiline/JIS edit pending |
-| 05 | DC17 | GETC | Partial; physical row read; stock logical fields, JIS and continuation pending |
+| 04 | D753 | Interactive GET | Partial; bounded multiline (79 cells), ANK/JIS/SJIS editor, PF, field limits and bounded scroll; BASIC input verified; multi-block prompt unsupported |
+| 05 | DC17 | GETC | Partial; field-aware ANK/JIS/SJIS extraction, continuation, latest completed multiline edit readback; no general logical-line map |
 | 06 | DE7D | Get character block 1 | Partial; raw character rectangle, continuation; no separate JIS encoding |
 | 07 | DF23 | Put character block 1 | Partial; raw character rectangle with common attribute, continuation |
 | 08 | DE7C | Get character block 2 | Partial; ANK and complete JIS attribute/code records, 40/80 columns, continuation; exact 40-column and half-glyph ABI pending |
@@ -37,45 +37,45 @@ All 56 listed commands have explicit handlers in the common
 | 0E | CE3E | Clear flag | Partial; individual flag clear; not all flags have full semantics |
 | 0F | CE33 | Set flag | Partial; individual flag set; not all flags have full semantics |
 | 10 | DFDC | Copy console | Partial; overlap-safe ANK copy; complete JIS glyphs in mode 3, 40/80 columns; clipping and JIS component-only copy pending |
-| 11 | D026 | Command end mode | Partial; command completion and continuation SUB EVENT, shared ACK; exact timing differs |
+| 11 | D026 | Command end mode | Partial; original-command final completion, 64h intermediate SUB EVENT, shared ACK; exact timing differs |
 | 12 | D1AC | Character out | Partial; native and ESC control/character output; user verified |
 | 13 | E3B1 | Light pen | Idle only; no light-pen device or coordinate capture (intentionally deferred) |
-| 15 | EE5C | Line | Partial; solid/patterned lines, outline/filled rectangles, logical operations; BASIC drawing verified; clipping/phase details pending |
-| 16 | F211 | Chain | Partial; connected segments and logical modes; shared-vertex policy provisional |
+| 15 | EE5C | Line | Partial; solid/patterned lines, outline/filled rectangles, logical operations; BASIC drawing verified; patterned outline follows perimeter; exact raster ties and clipping not established |
+| 16 | F211 | Chain | Partial; connected segments and logical modes; shared-vertex handling, including XOR; exact raster ties not established |
 | 17 | F427 | Point | Partial; counted points and logical modes; BASIC PSET verified |
 | 18 | F9BA | Paint | Partial; optimized solid/tile PAINT (8x1..36); 576-seed bounded stack; exact boundary/overflow semantics pending |
 | 19 | F78D | Symbol | Partial; ANK SYMBOL, independent scales, rotations, double raster height; BASIC scaling verified |
 | 1A | ED91 | Change color | Partial; simultaneous rectangle color replacement; pixel implementation |
 | 1B | F258 | Get block 1 | Partial; byte-oriented selected-color bitmap, continuous bit stream and continuation; BASIC GET G verified |
-| 1C | F45B | Put block 1 | Partial; generated masked-byte kernel, logical modes, continuous stream; BASIC PUT G verified; mode 1 pending |
+| 1C | F45B | Put block 1 | Partial; generated masked-byte kernel, logical modes, continuous stream; BASIC PUT G verified; mode 1 uses saved erase color |
 | 1D | F3B2 | Get block 2 | Partial; planar packed rows, arbitrary X and continuation; exact stock packing pending |
-| 1E | F5BC | Put block 2 | Partial; planar packed rows, arbitrary X, logical modes and continuation; stock packing/mode 1 pending |
-| 1F | B003 | Graphics cursor | Partial; interactive XOR cursor, movement/step and multiple point selection; stock undo/shift/marker semantics pending |
+| 1E | F5BC | Put block 2 | Partial; planar packed rows, arbitrary X, logical modes and continuation; stock exact packing not established; mode 1 rejected as in stock dispatch |
+| 1F | B003 | Graphics cursor | Partial; interactive XOR cursor, movement/step and multiple point selection; fixed 20-dot shifted movement, edge wrapping, XOR intersection; stock undo/blink/termination not exact |
 | 20 | EE1D | Character line | Partial; text line and rectangle, attribute and Kanji erase flags; exact boundary semantics pending |
 | 21 | D0AD | Active VRAM | Partial; active page/planes and per-page access origin; BASIC page switching verified |
 | 22 | D057 | Display VRAM | Partial; display page and 200/400 mode, per-page display origin; BASIC page switching verified |
-| 23 | F255 | Get block 3 | Partial; graphics-only (zero text-color count); text/graphics composition pending |
+| 23 | F255 | Get block 3 | Partial; selected-color graphics and ANK text composition, 20/25 rows, 40/80 columns, continuation; managed JIS text-color selection not established |
 | 24 | D10B | Display status | Partial; display status, page/mode and bounds; CP/M and BASIC verified |
-| 25 | D00F | Erase graphics | Implemented active-page color fill, inactive-plane preservation; optimized native path |
+| 25 | D00F | Erase graphics | Implemented active-page color fill, inactive-plane preservation; common unrolled word-store path |
 | 26 | D0D9 | Start address | Implemented absolute/relative per-page graphics origins, access/display synchronization; exact hardware behavior not fully verified |
 | 27 | F78A | Kanji symbol | Partial; JIS SYMBOL, scaling/rotation and external glyphs; mailbox tests passed |
 | 28 | F979 | Read font | Implemented ANK/JIS/external raster read, sentinel handling; F-BASIC86 PRINT@ path exercised |
-| 29 | E228 | Inkey 1 | Partial; cooked polling/wait/status, PF expansion, special-key translation; exact queue/status rules pending |
-| 2A | E421 | Define PF | Implemented PF 1..10 definitions, up to 15 bytes; preserve interrupt selection; redraw printable PF fields |
+| 29 | E228 | Inkey 1 | Partial; cooked polling/wait/status, PF expansion, special-key translation; SJIS conversion, expanded-byte status/count and flush; exact stock raw count differs |
+| 2A | E421 | Define PF | Implemented PF 1..10 definitions, up to 15 bytes; preserve interrupt selection and unrelated pending expansion; redraw raw/converted PF fields |
 | 2B | E46B | Get PF | Implemented PF definition readback |
-| 2C | E486 | PF interrupt | Implemented PF interrupt mask and queued SUB EVENT |
+| 2C | E486 | PF interrupt | Implemented PF interrupt mask and queued SUB EVENT, preserve pending expansion |
 | 2D | E29B | Inkey 2 | Partial; raw keyboard FIFO polling; exact stock buffer semantics pending |
-| 2E | D02C | Allocate keyboard | Partial; keyboard allocation byte and cooked-input restrictions |
-| 33 | E998 | Copy graphics | Partial; byte-rectangle graphics copy, common planes, overlap-safe rows; wrap/independent plane masks pending |
-| 34 | E5D5 | Kanji out | Partial; JIS output, external glyphs, 40/80 columns, transparent text ownership markers and private JIS records; BASIC/CP/M verified |
+| 2E | D02C | Allocate keyboard | Partial; keyboard allocation excludes ordinary cooked reads/events, retains dedicated PF event delivery |
+| 33 | E998 | Copy graphics | Partial; byte-rectangle graphics copy, single-source broadcast, multi-source identity, clipping, origins and overlap-safe rows; exact ring alias behavior not established |
+| 34 | E5D5 | Kanji out | Partial; JIS output, external glyphs, 40/80 columns, transparent text ownership markers and private JIS records; BASIC/CP/M verified; geometry-aware raster stride and 2120h blank support; FM-JWP display verified |
 | 35 | E81C | Define external font | Implemented VRAM-backed external glyph definition; stock-style storage can overlap graphics use |
 | 36 | EE59 | Line 2 | Partial; solid radial segments for filled CIRCLE; exact coverage/guest edge cases pending |
-| 37 | EAF4 | Shift JIS | Partial; Shift-JIS stream selection, conversion and glyph output; auxiliary arguments pending |
+| 37 | EAF4 | Shift JIS | Partial; Shift-JIS stream selection, conversion and glyph output; auxiliary selectors, PF conversion and cooked/event wire encoding |
 | 3D | E4AC | Set timer | Implemented fixed-slot timer setting; 50 Hz NMI and alarm/countdown controls |
 | 3E | E4D4 | Read timer | Implemented timer snapshot and shared-ACK timer events; TIME$ verified |
 | 3F | FF5C | Test | Implemented TEST copy/jump/call/terminate stream; internal stock ROM/RAM addresses not compatible |
 | 40 | D032 | Display clock | Implemented clock enable/disable, attribute/position, NMI refresh; F-BASIC86 CLOCK ON/OFF verified |
-| 64 | CACB (protocol) | Continue | Partial; strings, character and graphics block transfers; saved-state model differs from stock suspended call |
+| 64 | CACB (protocol) | Continue | Partial; strings, character and graphics block transfers; original-command completion and intermediate reply flags; saved-state model differs from stock suspended call |
 | 7F | CA65 (calls 9F83) | Call machine | Implemented inline machine-code call at mailbox +3; private ROM/RAM ABI not compatible |
 
 ## Startup recognition and real-time integration (RT-6D-9)
@@ -97,44 +97,49 @@ idle suspension. See [DISPLAY.md](DISPLAY.md) for current behavior.
 
 ## Current verification and remaining compatibility work
 
-- The user reported successful builds and regression tests for RAM-1,
-  RAM-2 (after the PF10 test isolation fix), RAM-3, RAM-4 axes and
-  RAM-5 (88473be), including the RAM-4 MASK GET/PUT changes in that
-  final build. RAM-1 guest checks covered Japanese CP/M-86 and both
-  F-BASIC DEMOs; the user confirmed dramatic stacked-graph speedup
-  after the MASK GET/PUT optimization and no problems in RAM-5 guest
-  checks. No local assembler or CTest run is claimed here.
-- F-BASIC (6809) and F-BASIC86 (8088) DEMO integration has been
-  exercised by the user, including the AD2/BS feature screens.
-  This establishes practical compatibility for those exercised paths,
-  not every mailbox mode. F-BASIC86 CLOCK ON/OFF and TIME$ have been
-  verified. Earlier guest checks include CP/M and NitrOS-9.
-- Remaining console differences: multiline/JIS editor and GETC fields,
-  exact 01/02/0D flags and region rules, 08/09 stock 40-column wire
-  format and split glyphs, 10 clipping and component-only JIS copy,
-  JIS raster relocation (currently re-rendered), miscellaneous flags.
-- Remaining graphics differences: 1C/1E mode 1, exact planar packing,
-  23 text composition, 33 wrap and distinct source/destination plane
-  masks, 1F undo/shift/termination behavior, clipping, pattern and
-  boundary edge cases. 1A currently uses pixel-by-pixel replacement.
-- Remaining keyboard/event differences: exact stock FIFO capacity,
-  status/peek and allocation semantics, event arbitration and
-  command-end handshake timing. 13 active light-pen emulation is
-  intentionally deferred unless needed.
-- Kanji ownership is stored in transparent text VRAM cells, not a
-  separate 2000-byte kmap. JIS/attribute records occupy 3000 bytes
-  at A100..ACB7 in the emulator's existing backing RAM (not physical
-  FM-11 RAM). PF/console state has returned to ordinary RAM at
-  9200..92E1. Executable drawing workspace is 9300..94FF, shared
-  foreground workspace 9500..9DFF (576 PAINT seeds), S-stack guard
-  9E00..9E0F, stack 9E10..9F5F. See DISPLAY.md for the current map.
-  External glyph data (35h) still uses stock-style graphics-plane
-  storage. Both CPU variants share the source; the 20 KiB ROM limit
-  remains. No new emulator-side rendering or memory mapping.
+COMPAT-1 through COMPAT-5 are complete as practical compatibility
+milestones at 0134cdd. The user confirmed all CTests on that revision
+and confirmed the FM-JWP PF box defect is resolved. Earlier guest
+checks during the series include F-BASIC/F-BASIC86 DEMOs, Japanese
+CP/M-86 and Japanese MS-DOS display, and Fujitsu OS-9 startup PF
+display. FM-JWP's 20-row position and 2120h reverse blank fixes were
+confirmed separately. These are observations of exercised paths,
+not fresh exhaustive guest checks on every final ROM variant.
+No local assembler, CTest or guest execution is claimed for the
+final review.
 
-EXT-6E is complete as a command-handler coverage milestone, not a
-claim of complete stock compatibility. Further work should prioritize
-observed guest regressions and verified ABI differences.
+The dispatch inventory was checked against the current assembly:
+56 distinct command numbers, all with explicit handlers, including
+64h continuation and 13h idle-only light pen. No wholly absent
+listed command. Unknown commands return 46h.
+
+Remaining limitations (deferred unless a real guest issue warrants
+reopening):
+- Console: bounded 79-cell editor, no multi-block prompt or general
+  stock logical-line map; exact field markers, all flags, clipped
+  JIS wire records and partial component copies not established.
+  JIS relocation re-renders glyphs; 200-line glyph raster/page
+  behavior is not exhaustively verified.
+- Graphics: exact raster ties, malformed coordinates, ring aliases
+  across different origins, managed JIS color selection in 23h,
+  1Fh undo/blink/termination and finite PAINT seed capacity.
+- Keyboard/events: expanded-byte count instead of exact stock raw
+  count, FIFO capacities, PF redefinition policy, arbitration and
+  exact READY/ACK timing. Active light pen intentionally unsupported.
+- Internal ABI: private stock ROM/RAM entry points and arbitrary
+  machine-code callers depending on them are not compatible.
+  JIS/attribute metadata uses 3000 bytes at A100..ACB7 in emulator
+  backing RAM, not physical FM-11 RAM. Physical hardware portability
+  is not established. External glyphs use graphics VRAM.
+- Resource limits: common 20 KiB ROM layout, code before EFE0h,
+  fixed idle metadata/ANK/font/vectors, 9300..94FF drawing kernel,
+  9500..9DFF foreground workspace (576 PAINT seeds), 9E00..9E0F
+  stack guard, 9E10..9F5F stack. Actual remaining ROM bytes not
+  measured in this review.
+
+No further speculative firmware changes are proposed. Prioritize
+reproducible application incompatibilities and verified ABI defects.
+See COMPAT-1.md through COMPAT-5.md for historical evidence and scope.
 
 ---
 

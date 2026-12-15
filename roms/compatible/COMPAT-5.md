@@ -110,3 +110,18 @@ all JIS bounds or rely on unspecified ROM slot contents. Test
 16x16 reverse and normal direct glyph draw at 40x20 geometry.
 Static disk evidence and screenshot establish a strong diagnosis;
 no guest execution trace or local assembly/CTest. Confirm in JWP.
+
+## COMPAT-5D: final practical compatibility review
+
+User confirmed all CTests on 0134cdd and confirmed FM-JWP PF
+boxes are now complete. Prior 8d5fd6a verification established
+correct 20-row positioning. Compare the 56 distinct dispatch
+command numbers in display6809.asm with all 56 inventory rows:
+no missing or extra entries. 13h remains intentionally idle-only.
+Refresh the current SUBSYSTEM-STATUS.md inventory and replace
+obsolete outstanding-work descriptions with actual limitations.
+All COMPAT stages are closed for practical compatibility, not
+bit-exact stock behavior. No firmware or test source changes;
+no fresh local assembly, CTest, guest runs or size measurement.
+Reopen only for reproducible guest incompatibility or verified
+material ABI differences. Do not claim physical FM-11 support.
