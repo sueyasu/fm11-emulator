@@ -1995,7 +1995,10 @@ sj_new
         cmpa    #$e0
         lblo    normal
         cmpa    #$ef
-        lbhi    normal
+        bls     sj_save
+* F9 is also a lead for the FM-11 single-cell graphics extensions.
+        cmpa    #$f9
+        lbne    normal
 sj_save
         sta     sjlead
         rts
@@ -2007,7 +2010,23 @@ sj_trail
         lbhi    sj_new
         cmpa    #$7f
         lbeq    sj_new
-* A=trail, B=lead. Convert to JIS row and column.
+* A=trail, B=lead. F9C0..F9FC are single-cell ANK extensions.
+* Decode these before the ordinary two-byte JIS conversion.
+        cmpb    #$f9
+        bne     sj_to_jis
+        cmpa    #$c0
+        blo     sj_to_jis
+        cmpa    #$e0
+        bhs     sj_special_ank
+        anda    #$bf
+sj_special_ank
+* An explicit converted glyph is not a CP/M direct-draw placeholder,
+* even if its ANK code is 87h. Bypass parser and placeholder handling.
+        pshs    a
+        ldd     kcount
+        lbeq    print_clean
+        lbra    print_erase
+sj_to_jis
         exg     a,b
         cmpa    #$e0
         blo     sj_low_lead
