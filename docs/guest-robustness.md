@@ -97,3 +97,10 @@ Run another seed with build-sanitize/machine_guest_stress 0x12345678.
 No sanitizer suppressions. No local build or test execution in this
 review; completion depends on user results. ASan/UBSan do not establish
 absence of data races; TSan and GUI fault injection remain separate.
+
+First UBSan stress failure on 0e973cb: DeterministicDisplayScheduler
+computed INT64_MAX - credit_ with credit_=-4, overflowing the signed
+range in the guard itself. Check conversion separately, and evaluate
+remaining positive headroom only for positive credit. Preserve normal
+instruction overspend debt and timing. Existing machine_guest_stress
+seed reproduces the reported failure; rerun under UBSan. No local run.

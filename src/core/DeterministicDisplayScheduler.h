@@ -57,8 +57,13 @@ private:
             throw std::overflow_error("display CPU time interval too large");
         const auto fractional=remainder*clockHz_+nanosecondFraction_;
         const auto cycles=seconds*clockHz_+fractional/second;
-        if(cycles>static_cast<std::uint64_t>(
-                std::numeric_limits<std::int64_t>::max()-credit_))
+        // A completed instruction can overspend its budget, leaving
+        // negative credit. Subtracting that debt from INT64_MAX would
+        // itself overflow. Check the conversion and positive addition
+        // separately; adding nonnegative cycles to debt is always safe.
+        constexpr auto maxCredit=std::numeric_limits<std::int64_t>::max();
+        if(cycles>static_cast<std::uint64_t>(maxCredit) ||
+           (credit_>0 && cycles>static_cast<std::uint64_t>(maxCredit-credit_)))
             throw std::overflow_error("display CPU cycle budget too large");
         nanosecondFraction_=fractional%second;
         credit_+=static_cast<std::int64_t>(cycles);
