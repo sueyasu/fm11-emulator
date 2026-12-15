@@ -106,13 +106,16 @@ public:
     }
     void pause() {
         std::unique_lock<std::mutex> lock(mutex_);
-        if(stopping_)return;
+        if(stopping_) {
+            changed_.wait(lock,[this]{return active_==0;});
+            return;
+        }
         paused_=true;
         changed_.notify_all();
         // Wait for every worker to finish the current step. The caller can
         // now take a consistent snapshot or change configuration.
         changed_.wait(lock,[this] {
-            return stopping_ || (active_==0 && parked_==workers_.size());
+            return active_==0 && (stopping_ || parked_==workers_.size());
         });
     }
     void resume() {
@@ -145,6 +148,10 @@ public:
         wakeGeneration_=0;
     }
 
+    std::exception_ptr workerFailure() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return failure_;
+    }
     void rethrowWorkerFailure() const {
         std::lock_guard<std::mutex> lock(mutex_);
         if(failure_)std::rethrow_exception(failure_);

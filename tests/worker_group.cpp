@@ -96,6 +96,30 @@ int main() {
         workers.resume();
         workers.stop();
     }
+    // A failed worker must not make pause return while another step
+    // still owns guest objects.
+    {
+        WorkerGroup workers;
+        std::atomic<bool> entered{false},release{false},pausedDone{false};
+        workers.start([&] {
+            entered=true;
+            while(!release.load())std::this_thread::yield();
+        });
+        if(!waitUntil([&]{return entered.load();})) {release=true;return 22;}
+        workers.start([] {throw std::runtime_error("injected worker failure");});
+        if(!waitUntil([&]{return bool(workers.workerFailure());})) {
+            release=true;return 23;
+        }
+        std::thread control([&]{workers.pause();pausedDone=true;});
+        std::this_thread::sleep_for(10ms);
+        const bool early=pausedDone.load();
+        release=true;
+        control.join();
+        workers.stop();
+        if(early || !pausedDone.load())return 24;
+        workers.resetForRestart();
+        if(workers.workerFailure())return 25;
+    }
     // Stage 4-C GUI reconfiguration: a stopped CPU worker can start a
     // completely fresh execution callback after explicit rearming.
     {
