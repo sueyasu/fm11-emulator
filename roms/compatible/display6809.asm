@@ -1900,7 +1900,15 @@ pf_define_zero
 pf_define_next
         decb
         bne     pf_define_loop
+* X is the end of the modified slot. Only cancel an expansion
+* whose remaining bytes point into this slot.
+        cmpx    pf_ptr
+        bls     pf_define_done
+        leax    -15,x
+        cmpx    pf_ptr
+        bhi     pf_define_done
         clr     pf_left
+pf_define_done
         puls    cc
         lbsr    pf_display
         lbra    done
@@ -1945,7 +1953,7 @@ pf_irq_store
         leax    16,x
         leay    -1,y
         bne     pf_irq_loop
-        clr     pf_left
+* Changing IRQ attributes must not discard an expanded PF suffix.
         puls    cc
         lbsr    pf_display
         lbra    done
@@ -8922,6 +8930,10 @@ service_key_check
         lda     #8
         bra     service_event_publish
 service_cooked_event
+* Raw keyboard allocation excludes the ordinary cooked consumer.
+* Dedicated PF events above remain independent of this gate.
+        tst     keyalloc
+        bne     service_key_done
         lda     conflags
         bita    #$10
         beq     service_key_done
