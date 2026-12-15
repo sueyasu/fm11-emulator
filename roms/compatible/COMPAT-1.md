@@ -21,3 +21,23 @@ Control-character/DBCS conversion within PF definitions, exact
 stock field-marker and erase semantics (including 0Dh colors),
 and all invalid/empty region edge cases still require comparison.
 No claim of complete stock equivalence or guest validation.
+
+## Follow-up source comparison
+
+The 20,480-byte SubRom.h image was re-read directly. CF08..CF24
+walks row boundaries and sets text attribute bit 7. E216..E21C
+marks the first PF cell similarly. E1B6..E1FC distinguishes raw
+PF bytes from converted characters using DP+9C; raw definitions
+must not be filtered as console control sequences. Implement row
+markers, preserving the compatible ROM's JIS ownership bits,
+and raw PF bytes. Redraw PF after 0Dh graphics fill, rather than
+before it. Reject unsupported erase selectors before changing
+the attribute.
+
+Remaining differences: exact converted PF (including DBCS)
+depends on 37h/EB71/EBD7 and is deferred to COMPAT-2/3.
+The stock CCBA..CCD3 can produce an empty region; the compatible
+ROM retains its established zero-height/full-remainder extension
+until all callers and scrolling semantics are audited. Exact
+CF79/CF81 graphics and field erase interactions remain unverified.
+No local lwasm or CTest run.

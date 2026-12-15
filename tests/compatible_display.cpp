@@ -281,6 +281,9 @@ int main(int argc,char** argv) {
         call(0x0a);
         if(m.displaySharedByte(4)!=2 || m.displaySharedByte(9)!=2 ||
            m.displaySharedByte(10)!=3 || m.displaySharedByte(11)!=0)return 394;
+        // Each row in the initialized region starts a field.
+        for(unsigned y=2;y<5;++y)
+            if(!(d.textByte(y*160+1)&0x80))return 468;
         go(0,4);out(0x0a);
         graphicsCall(0x06,{0,1,0,5});
         const char regionExpected[]={'U','B','C',' ','L'};
@@ -314,6 +317,14 @@ int main(int argc,char** argv) {
         }
         graphicsCall(0x2a,{1,3,'A','B','C'});
         if(d.textByte(24*160)!='A' || d.textByte(24*160+4)!='C')return 462;
+        if(!(d.textByte(24*160+1)&0x80))return 469;
+        // Raw PF definitions are displayed as bytes, not executed
+        // as console control sequences.
+        graphicsCall(0x2a,{2,3,0x0d,0x1b,0xa6});
+        if(d.textByte(24*160+16)!=0x0d ||
+           d.textByte(24*160+18)!=0x1b ||
+           d.textByte(24*160+20)!=0xa6)return 470;
+        call(0x2a,2,0);
         call(0x2c,0,1);
         if((d.textByte(24*160+1)&0x3f)!=0x0b)return 463;
         call(0x02,0,7);
