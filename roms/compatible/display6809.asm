@@ -93,7 +93,7 @@ end_cmd equ $92cc
 end_pending equ $92cd     * command, result; zero command = empty
 region_top equ $92d0
 region_end equ $92d1      * exclusive bottom, excludes reserved row
-region_res equ $92d2      * raw last-row reservation flag
+region_res equ $92d2      * raw PF display setting (nonzero reserves last row)
 region_lo equ $92d3       * selected erase interval
 region_hi equ $92d4
 region_rbytes equ $92d5   * graphics bytes per text row
@@ -1524,6 +1524,7 @@ pf_define_next
         bne     pf_define_loop
         clr     pf_left
         puls    cc
+        lbsr    pf_display
         lbra    done
 cmd_pf_read
         ldb     mail+3
@@ -1568,6 +1569,7 @@ pf_irq_store
         bne     pf_irq_loop
         clr     pf_left
         puls    cc
+        lbsr    pf_display
         lbra    done
 
 * Consume one expanded character, or one ordinary FIFO entry.
@@ -2440,7 +2442,8 @@ clear_all
         ldx     #$8000
         ldy     #2048
         lbsr    blank_cells
-        lbra    update_start
+        lbsr    update_start
+        lbra    pf_display
 erase_line
         ldd     kcount
         beq     erase_line_text
@@ -2542,8 +2545,9 @@ blank_next
 * 20/25 rows from +4/+5. Preserve existing attribute and flag state.
 * A=columns, B=rows. Clear old geometry before switching.
 cmd_console_init
-* CC7E: clear requested by +9. Preserve existing screen for a
-* region-only change; geometry changes retain the legacy clear.
+* CC7E: +8 enables the PF row, not a generic reserved row.
+* +9 requests clearing. Retain existing text for same-geometry
+* region changes; initialize the new cursor and field boundary.
         lda     mail+4
         cmpa    #40
         beq     console_cols_ok
@@ -2559,21 +2563,11 @@ console_rows_ok
         bne     console_geometry_change
         cmpb    nrows
         bne     console_geometry_change
-        tst     mail+9
-        beq     console_same_geometry
+        bra     console_same_geometry
 console_geometry_change
         lbsr    clear_all
         puls    d
         lbsr    geometry_store
-        ldb     ncols
-        lsrb
-        lda     #1
-        std     crtc
-        lda     #6
-        ldb     nrows
-        std     crtc
-* R9 remains 15; 20 rows display 320 active text rasters.
-* Exact stock 20-row vertical timing still needs comparison.
         lbsr    clear_all
         bra     console_region_set
 console_same_geometry
@@ -2605,6 +2599,7 @@ console_region_max
 console_region_end
         leas    1,s
         sta     region_end
+        lbsr    console_crtc_geometry
         lda     region_top
         sta     row
         clr     col
@@ -2615,10 +2610,144 @@ console_region_end
 * Clear again with the requested attribute; clear_all homes to region.
         lbsr    clear_all
 console_region_cursor
+        lbsr    cell_address
+        lda     1,x
+        ora     #$80
+        sta     1,x
+        lbsr    pf_display
         ldd     #$ffff
         std     oldcur
         lbsr    update_cursor
         lbra    done
+* CCF3..CD38: geometry is selected by columns, rows and line mode.
+* The CRTC's four horizontal and six vertical registers are independent.
+console_crtc_geometry
+        pshs    d,x,y
+        ldx     #console_horizontal
+        lda     ncols
+        cmpa    #80
+        beq     console_crtc_columns
+        leax    8,x
+console_crtc_columns
+        ldy     #console_vertical
+        lda     nrows
+        cmpa    #20
+        bne     console_crtc_lines
+        leay    12,y
+console_crtc_lines
+        lda     displaygfx
+        bita    #$40
+        beq     console_crtc_write
+        leax    4,x
+        leay    6,y
+console_crtc_write
+        clra
+console_crtc_h
+        ldb     ,x+
+        std     crtc
+        inca
+        cmpa    #4
+        blo     console_crtc_h
+console_crtc_v
+        ldb     ,y+
+        std     crtc
+        inca
+        cmpa    #10
+        blo     console_crtc_v
+        puls    d,x,y,pc
+console_horizontal
+        fcb     $3f,$28,$32,$04,$35,$28,$2c,$04
+        fcb     $1f,$14,$19,$02,$1a,$14,$16,$02
+console_vertical
+        fcb     $1f,$06,$19,$19,0,7,$1a,$08,$19,$19,0,15
+        fcb     $19,2,$14,$14,0,9,$15,0,$14,$14,0,19
+
+* E184 PF display: ten fields, 7+1 (80 columns) or 3+1 (40).
+* Use the normal/interrupt reverse colors from the stock defaults.
+* This first implementation handles printable ANK definitions; the
+* stock control/DBCS display conversion is deferred to COMPAT-2/3.
+pf_display
+        tst     region_res
+        beq     pf_display_return
+        pshs    d,x,y,u
+        ldd     col
+        pshs    d
+        clr     col
+        lda     lastrow
+        sta     row
+        ldd     kcount
+        beq     pf_display_address
+        clr     kcol
+        lda     lastrow
+        sta     krow
+        clra
+        ldb     ncols
+        lbsr    erase_range
+pf_display_address
+        lbsr    cell_address
+        ldu     #pf_table
+        ldy     #10
+        leas    -3,s
+        lda     #7
+        ldb     ncols
+        cmpb    #80
+        beq     pf_display_width
+        lda     #3
+pf_display_width
+        sta     2,s
+pf_display_slot
+        lda     ,u
+        ldb     #$0d
+        bita    #$80
+        beq     pf_display_attr
+        ldb     #$0b
+pf_display_attr
+        stb     1,s
+        anda    #$7f
+        sta     ,s
+        ldb     2,s
+        pshs    b
+        leau    1,u
+pf_display_cell
+        clra
+        tst     1,s
+        beq     pf_display_blank
+        dec     1,s
+        lda     ,u+
+        cmpa    #$20
+        bhs     pf_display_blank
+        clra
+pf_display_blank
+        ldb     2,s
+        bsr     pf_display_store
+        dec     ,s
+        bne     pf_display_cell
+        leas    1,s
+* U advanced only for displayed definition bytes. Round up to
+* the next 16-byte PF slot using the aligned table base.
+        tfr     u,d
+        andb    #$f0
+        addd    #16
+        tfr     d,u
+        clra
+        clrb
+        bsr     pf_display_store
+        leay    -1,y
+        bne     pf_display_slot
+        leas    3,s
+        puls    d
+        std     col
+        puls    d,x,y,u
+pf_display_return
+        rts
+pf_display_store
+        std     ,x++
+        cmpx    #$9000
+        blo     pf_display_store_done
+        ldx     #$8000
+pf_display_store_done
+        rts
+
 geometry_store
         sta     ncols
         stb     nrows
@@ -2701,6 +2830,7 @@ erase_console_range
         lda     region_top
         sta     row
 erase_console_cursor
+        lbsr    pf_display
         lbsr    update_cursor
         lda     end_cmd
         cmpa    #$0d
@@ -6375,6 +6505,7 @@ displaygfx_store
         sta     displaygfx
         sta     $afe2
         lbsr    load_display_origin
+        lbsr    console_crtc_geometry
         lbra    done
 
 * 25h stock D00F: fill the active page with a color, NOT a
