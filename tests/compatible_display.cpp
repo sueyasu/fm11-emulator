@@ -2268,6 +2268,28 @@ int main(int argc,char** argv) {
         editKey(0x1d);editKey(8);editKey(0x0d);wait();
         if(m.displaySharedByte(4)!=5 || m.displaySharedByte(8)!='A' ||
            m.displaySharedByte(9)!='B')return 559;
+        // Physical-row wrapping within a bounded 04h field.
+        call(0x37,0xff);
+        graphicsCall(0x2a,{10,4,'A',0x82,0xa0,'B'});
+        go(78,14);startJapaneseEdit();editKey(0x010a);
+        if(d.textCursor().offset!=(15*80+3)*2 ||
+           d.textByte((14*80+78)*2)!='A' ||
+           d.textByte((14*80+79)*2)!=0x20)return 569;
+        editKey(0x1d);editKey(8);
+        if(d.textCursor().offset!=(14*80+79)*2 ||
+           d.textByte((14*80+79)*2)!='B' ||
+           d.textByte((15*80)*2)!=0)return 570;
+        editKey(0x0d);wait();
+        if(m.displaySharedByte(4)!=5 || m.displaySharedByte(6)!=14 ||
+           m.displaySharedByte(7)!=78 || m.displaySharedByte(8)!='A' ||
+           m.displaySharedByte(9)!='B')return 571;
+        // An explicit boundary on the next row stops the scan.
+        go(1,18);out('Z');go(1,18);out(0x11);out(7);
+        go(79,17);startJapaneseEdit();editKey('X');editKey('Y');
+        editKey('Q');editKey(0x0d);wait();
+        if(m.displaySharedByte(4)!=5 || m.displaySharedByte(8)!='X' ||
+           m.displaySharedByte(9)!='Y' ||
+           d.textByte((18*80+1)*2)!='Z')return 572;
         call(0x2a,10,0);
         call(0x37,0);
         out(0x0c);

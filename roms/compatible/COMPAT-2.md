@@ -236,3 +236,19 @@ following text/marker survives. This does not yet make explicit markers
 persistent through arbitrary writes or implement multiline editing;
 exact stock field editing behavior remains to be compared. No local
 assembler or CTest execution.
+
+## Bounded multiline 04h editing
+
+Extend the editable span across physical rows, at most 79 cells,
+without scrolling while editing. Stop at the next inline marker,
+console region boundary or no-wrap margin, reserving a cursor cell.
+Measure the tentative glyph layout before accepting changes, including
+one padding cell when a wide glyph would straddle an 80-column margin.
+Clear/redraw the prior span and compute cursor position using the same
+layout rules. Finish at the physical row containing the end of input.
+Return the logical glyph stream, excluding layout-only padding.
+Tests exercise wrapping, deletion across a row, and the next-row
+field boundary. This is a bounded compatible extension, not verified
+stock multirow semantics; 05h remains physical-row extraction and
+scrolling during edit and multi-block prompts remain unsupported.
+No local assembly or CTest execution.

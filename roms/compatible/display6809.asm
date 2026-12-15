@@ -113,7 +113,7 @@ editlead equ $92e7        * pending PF Shift-JIS lead
 editjis equ $92e8        * native JIS prefix state, 0/1/2
 erase_selector equ $92e9  * last console erase region
 field_remove equ $92ea   * descriptor walker operation, zero=set
-editlimit equ $92eb      * exclusive editable cell boundary (cursor may reach it)
+editlimit equ $92eb      * maximum editable span in physical cells
 private_end equ $92ec
 * Compatible firmware uses the emulator's existing A000..AFDF
 * backing RAM. This table is NOT physical FM-11 RAM. Keep it away
@@ -1313,30 +1313,40 @@ edit_begin
 * 00xx=ANK, otherwise JIS. Indices count glyphs; cursor counts cells.
 * Raw keyboard ANK is literal; PF definitions are encoded byte streams.
 sjedit_begin
-* Stop before the next explicit field boundary on this physical row.
-* The origin itself may be a field marker; managed JIS right halves
-* have bit 6 set and are not field boundaries.
-        lda     lastcol
-        sta     editlimit
-        lda     col
+* Scan a bounded physical span, stopping at inline markers, the
+* console bottom, or the no-wrap margin. Reserve a cursor cell.
+        clr     editlimit
 sjedit_limit_scan
+        inc     col
+        lda     col
+        cmpa    ncols
+        blo     sjedit_limit_cell
+        lda     conflags
+        bita    #$20
+        bne     sjedit_limit_done
+        lda     row
         inca
-        cmpa    editlimit
+        cmpa    region_top
+        beq     sjedit_limit_done
+        cmpa    region_end
         bhs     sjedit_limit_done
-        sta     col
+        cmpa    nrows
+        bhs     sjedit_limit_done
+        sta     row
+        clr     col
+sjedit_limit_cell
+        inc     editlimit
+        lda     editlimit
+        cmpa    #79
+        bhs     sjedit_limit_done
         lbsr    cell_address
         lda     1,x
         anda    #$c0
         cmpa    #$80
-        beq     sjedit_limit_found
-        lda     col
-        bra     sjedit_limit_scan
-sjedit_limit_found
-        lda     col
-        sta     editlimit
+        bne     sjedit_limit_scan
 sjedit_limit_done
-        lda     editorg
-        sta     col
+        ldd     editorg
+        std     col
         clr     editold
         clr     editlead
         clr     editjis
@@ -1420,43 +1430,34 @@ sjedit_validate
         puls    d
         lbcs    sjedit_wait
 sjedit_store
-* Replace one glyph (or append), rejecting a change that would wrap.
+* Tentatively replace/append a glyph, then measure the resulting
+* layout including a spare cell before a wide glyph at a margin.
         pshs    d
-        lbsr    sjedit_width
-        tfr     a,b
-        lda     editold
-        pshs    a
-        pshs    b
         lbsr    sjedit_pointer
-        puls    b
-        lda     editpos
-        cmpa    editlen
-        beq     sjedit_capacity
-        lda     ,x
-        beq     sjedit_old_one
-        lda     ncols
-        cmpa    #40
-        beq     sjedit_old_one
-        dec     ,s
-sjedit_old_one
-        dec     ,s
-sjedit_capacity
-        addb    ,s+
-        tfr     b,a
-        adda    editorg
+        ldd     ,x
+        pshs    d,x
+        ldd     4,s
+        std     ,x
+        lda     editlen
+        pshs    a
+        cmpa    editpos
+        bne     sjedit_measure
+        inc     editlen
+sjedit_measure
+        ldb     editlen
+        lbsr    sjedit_layout
         cmpa    editlimit
         bhi     sjedit_reject
-        puls    d
-        std     ,x
+        leas    7,s
         inc     editpos
-        lda     editpos
-        cmpa    editlen
-        lbls    sjedit_redraw
-        sta     editlen
         lbra    sjedit_redraw
 sjedit_reject
+        puls    a
+        sta     editlen
+        puls    d,x
+        std     ,x
         leas    2,s
-        lbra    sjedit_wait
+        lbra    sjedit_cursor
 sjedit_left
         tst     editpos
         lbeq    sjedit_wait
@@ -1504,7 +1505,7 @@ sjedit_clear
         clra
         ldb     attr
         std     ,x
-        inc     col
+        lbsr    sjedit_next_cell
         puls    b
         decb
         bne     sjedit_clear
@@ -1526,6 +1527,15 @@ sjedit_draw_loop
         bra     sjedit_draw_next
 sjedit_draw_jis
         std     kcode
+        lda     ncols
+        cmpa    #40
+        beq     sjedit_draw_wide
+        lda     col
+        cmpa    lastcol
+        bne     sjedit_draw_wide
+        lda     #$20
+        lbsr    printable
+sjedit_draw_wide
         lbsr    sj_valid
 sjedit_draw_next
         puls    x
@@ -1533,46 +1543,55 @@ sjedit_draw_next
         decb
         bra     sjedit_draw_loop
 sjedit_draw_done
-        lda     col
-        suba    editorg
+        ldb     editlen
+        bsr     sjedit_layout
         sta     editold
 sjedit_cursor
-        ldx     #editbuf
         ldb     editpos
-        lda     editorg
-sjedit_cursor_loop
-        tstb
-        beq     sjedit_cursor_done
-        tst     ,x
-        beq     sjedit_cursor_one
-        pshs    a
-        lda     ncols
-        cmpa    #40
-        puls    a
-        beq     sjedit_cursor_one
-        inca
-sjedit_cursor_one
-        inca
-        leax    2,x
-        decb
-        bra     sjedit_cursor_loop
-sjedit_cursor_done
-        sta     col
-        lda     editorg+1
-        sta     row
+        bsr     sjedit_layout
         lbsr    update_cursor
         lbra    sjedit_wait
-* Width of record D, returned in A; B is scratch-free.
-sjedit_width
-        tsta
-        beq     sjedit_width_one
+* B glyphs -> A physical span, col/row cursor. No drawing or scrolling.
+sjedit_layout
+        pshs    b
+        ldd     editorg
+        std     col
+        ldx     #editbuf
+        clr     ,-s
+sjedit_layout_loop
+        tst     1,s
+        beq     sjedit_layout_done
+        tst     ,x
+        beq     sjedit_layout_one
         lda     ncols
         cmpa    #40
-        beq     sjedit_width_one
-        lda     #2
+        beq     sjedit_layout_one
+        lda     col
+        cmpa    lastcol
+        bne     sjedit_layout_wide
+        bsr     sjedit_next_cell
+        inc     ,s
+sjedit_layout_wide
+        bsr     sjedit_next_cell
+        inc     ,s
+sjedit_layout_one
+        bsr     sjedit_next_cell
+        inc     ,s
+        leax    2,x
+        dec     1,s
+        bra     sjedit_layout_loop
+sjedit_layout_done
+        puls    a
+        leas    1,s
         rts
-sjedit_width_one
-        lda     #1
+sjedit_next_cell
+        inc     col
+        lda     col
+        cmpa    ncols
+        blo     sjedit_next_done
+        clr     col
+        inc     row
+sjedit_next_done
         rts
 sjedit_break
         lda     #1
@@ -1631,8 +1650,8 @@ sjedit_encode_done
         std     blk_ptr
         lda     #5
         sta     blk_kind
-        lda     editorg+1
-        sta     row
+        ldb     editlen
+        lbsr    sjedit_layout
         clr     col
         lbsr    linefeed
         lbsr    update_cursor
