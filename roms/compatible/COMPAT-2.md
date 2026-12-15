@@ -59,3 +59,24 @@ mode, mixed ordinary text/JIS, explicit overwrite with 87h, and two
 endpoints in 40-column mode. Other F0..FC lead classification,
 37h auxiliary settings and converted PF display are still pending.
 No local assembler or CTest execution.
+
+## Remaining forward Shift-JIS conversion rules
+
+Re-read the supplied display6809_std(2).bin (20 KiB, B000h base).
+EBD7..EBE7 classifies 80..9F and E0..FC as lead bytes; A0..DF
+and FD..FF are single bytes. EB71..EBBC maps F9C0..F9FC to ANK,
+80xx and F0xx..FCxx (other than the F9 extension) to JIS 2121,
+and otherwise applies ordinary JIS row/column arithmetic with
+2242..227F remapped to 7542..757F. For valid trails 81C0..81FC
+thus address external glyphs 7542..757E. A reusable pair decoder
+returns carry clear for ANK and set for JIS. Preserve the existing
+malformed-trail recovery (40..FC excluding 7F); do not claim exact
+stock handling of malformed input. Both display widths tested by
+new assertions; no local assembly or CTest execution.
+
+Reverse conversion EB42..EB70 maps JIS 2121 to two ASCII spaces and
+7542..757F back to 2242..227F before ordinary JIS-to-SJIS arithmetic.
+EBBD..EBD6 converts ANK lead-range codes to pairs using 81 or F9
+as selected by DP+9C bit 6; E2E5..E2F9 gates this on bit 0 in SJIS
+mode for cooked key output. These reverse/input paths, auxiliary
+37h parameters and converted PF display are separate pending work.

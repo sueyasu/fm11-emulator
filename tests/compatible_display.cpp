@@ -2640,6 +2640,44 @@ int main(int argc,char** argv) {
         if(d.textByte((11*80)*2)!=0x87 ||
            d.readPhysicalVram(11*1280)!=0 ||
            d.readPhysicalVram(11*1280+1)!=0)return 509;
+        // Stock EB71: reserved row-22 codes alias FM-11 external glyphs.
+        defineExternal(0x75,0x42,0x51);
+        defineExternal(0x75,0x7e,0x61);
+        const BYTE aliasTrails[]={0xc0,0xfc};
+        go(0,12);
+        for(unsigned i=0;i<2;++i) {
+            out(0x81);out(aliasTrails[i]);
+            if(d.textCursor().offset!=(12*80+(i+1)*2)*2)return 511;
+            const unsigned p=12*1280+i*2;
+            const BYTE seed=i?0x61:0x51;
+            for(unsigned y=0;y<16;++y)
+                if(d.readPhysicalVram(p+y*80)!=static_cast<BYTE>(seed+y*2) ||
+                   d.readPhysicalVram(p+y*80+1)!=static_cast<BYTE>(seed+y*2+1))return 512;
+        }
+        graphicsCall(0x08,{0,12,3,12});
+        if(m.displaySharedByte(3)!=8 ||
+           m.displaySharedByte(5)!=0x75 || m.displaySharedByte(7)!=0x42 ||
+           m.displaySharedByte(9)!=0x75 || m.displaySharedByte(11)!=0x7e)return 513;
+        // All stock leads outside standard JIS map to a full-width blank,
+        // except the explicitly converted F9 single-cell extension.
+        go(0,13);
+        unsigned blankCol=0;
+        for(unsigned lead=0x80;lead<=0xfc;lead=lead==0x80?0xf0:lead+1) {
+            const unsigned pos=(13*80+blankCol)*2;
+            out(static_cast<BYTE>(lead));
+            if(d.textCursor().offset!=pos)return 514;
+            out(0x40);
+            if(d.textCursor().offset!=pos+4)return 515;
+            graphicsCall(0x08,{static_cast<BYTE>(blankCol),13,
+                               static_cast<BYTE>(blankCol+1),13});
+            if(m.displaySharedByte(3)!=4 || m.displaySharedByte(5)!=0x21 ||
+               m.displaySharedByte(7)!=0x21)return 516;
+            blankCol+=2;
+        }
+        // A0..DF and FD..FF remain one-byte codes, never pending leads.
+        out(0xa0);out(0xdf);out(0xfd);out(0xfe);out(0xff);out('Q');
+        if(d.textCursor().offset!=(13*80+blankCol+6)*2 ||
+           d.textByte((13*80+blankCol+5)*2)!='Q')return 517;
         call(0x37,0);
         // Exercise metadata origin wrap and independent VRAM rings.
         out(0x1b);out('*');
@@ -2772,6 +2810,9 @@ int main(int argc,char** argv) {
         if(d.textByte(0)!=0x80 || d.textByte(2)!=0xfc ||
            d.textByte(4)!='Z' || m.displaySharedByte(3)!=3 ||
            m.displaySharedByte(4)!=0)return 510;
+        go(4,0);out(0x80);out(0x40);out(0xfc);out(0x40);
+        consoleParams();
+        if(m.displaySharedByte(3)!=6 || m.displaySharedByte(4)!=0)return 518;
         call(0x37,0);graphicsCall(0x01,{0,80,25,0,0,0,0});
         // Active plane 1 only: draw and erase must preserve other planes.
         call(0x21,7);go(0,0);call(0x34,0x24,0x22);

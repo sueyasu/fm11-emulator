@@ -1988,46 +1988,68 @@ stream_byte
         ldb     sjlead
         lbne    sj_trail
 sj_new
-        cmpa    #$81
-        lblo    normal
-        cmpa    #$9f
-        lbls    sj_save
-        cmpa    #$e0
-        lblo    normal
-        cmpa    #$ef
-        bls     sj_save
-* F9 is also a lead for the FM-11 single-cell graphics extensions.
-        cmpa    #$f9
-        lbne    normal
+        lbsr    sj_is_lead
+        lbcc    normal
 sj_save
         sta     sjlead
         rts
 sj_trail
         clr     sjlead
+* Keep the established recovery for malformed trails/control bytes.
         cmpa    #$40
-        lblo    sj_new
+        blo     sj_new
         cmpa    #$fc
-        lbhi    sj_new
+        bhi     sj_new
         cmpa    #$7f
-        lbeq    sj_new
-* A=trail, B=lead. F9C0..F9FC are single-cell ANK extensions.
-* Decode these before the ordinary two-byte JIS conversion.
-        cmpb    #$f9
-        bne     sj_to_jis
-        cmpa    #$c0
-        blo     sj_to_jis
-        cmpa    #$e0
-        bhs     sj_special_ank
-        anda    #$bf
-sj_special_ank
+        beq     sj_new
+        exg     a,b
+        lbsr    sj_decode_pair
+        lbcs    sj_draw
 * An explicit converted glyph is not a CP/M direct-draw placeholder,
 * even if its ANK code is 87h. Bypass parser and placeholder handling.
         pshs    a
         ldd     kcount
         lbeq    print_clean
         lbra    print_erase
+
+* Stock EBD7: 80..9F and E0..FC start a two-byte record.
+* Return carry set for a lead; leave the input byte unchanged.
+sj_is_lead
+        cmpa    #$80
+        blo     sj_not_lead
+        cmpa    #$a0
+        blo     sj_lead
+        cmpa    #$e0
+        blo     sj_not_lead
+        cmpa    #$fd
+        blo     sj_lead
+sj_not_lead
+        andcc   #$fe
+        rts
+sj_lead
+        orcc    #1
+        rts
+
+* Stock EB71..EBBC output conversion for a well-formed pair.
+* A=lead, B=trail. Return C=0 with ANK in A, or C=1 with JIS in D.
+* Independent arithmetic; no parser, cursor or font side effects.
+sj_decode_pair
+        cmpd    #$f9c0
+        blo     sj_to_jis
+        cmpd    #$f9fd
+        bhs     sj_to_jis
+        cmpb    #$e0
+        bhs     sj_special_ank
+        andb    #$bf
+sj_special_ank
+        tfr     b,a
+        andcc   #$fe
+        rts
 sj_to_jis
-        exg     a,b
+        cmpa    #$80
+        beq     sj_blank_pair
+        cmpa    #$f0
+        bhs     sj_blank_pair
         cmpa    #$e0
         blo     sj_low_lead
         suba    #$c1
@@ -2041,13 +2063,26 @@ sj_row
         blo     sj_odd_row
         inca
         subb    #$7e
-        lbra    sj_draw
+        bra     sj_remap
 sj_odd_row
         cmpb    #$7f
         blo     sj_odd_low
         decb
 sj_odd_low
         subb    #$1f
+sj_remap
+* FM-11 external glyph alias: JIS 2242..227F -> 7542..757F.
+        cmpd    #$2242
+        blo     sj_jis_result
+        cmpd    #$2280
+        bhs     sj_jis_result
+        lda     #$75
+        bra     sj_jis_result
+sj_blank_pair
+        ldd     #$2121
+sj_jis_result
+        orcc    #1
+        rts
 sj_draw
         std     kcode
 * Validate before wrapping, then select the source after any scroll.
