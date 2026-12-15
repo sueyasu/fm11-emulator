@@ -4061,34 +4061,28 @@ change_next_row
 
 * E998: source page/planes +3, byte offset +4, width in bytes +6,
 * height in rasters +8, destination page/planes +10, byte offset +11.
-* Initial subset: in-range non-wrapping rectangles; copy common
-* planes through an 80-byte scratch row. Reverse row traversal for
-* overlapping same-page destinations above the source address.
+* Clip width and height to both screen edges. A single selected
+* source plane can be broadcast to the requested destination planes.
 cmd_copy_graphics
         ldd     mail+6
         lbeq    done
         cmpd    #80
-        lbhi    gfx_bad
+        bls     copy_gfx_width
+        ldb     #80
+copy_gfx_width
         stb     blk_width
         ldd     mail+8
         lbeq    done
         std     blk_rows
-        lda     displaygfx
-        bita    #$40
-        beq     copy_gfx_200
-        ldd     #32000
-        bra     copy_gfx_limit
-copy_gfx_200
-        ldd     #16000
-copy_gfx_limit
-        std     gxend
-        ldd     mail+8
-        cmpd    #400
-        lbhi    gfx_bad
+        ldd     mail+4
+        lbsr    copy_gfx_clip
+        ldd     mail+11
+        lbsr    copy_gfx_clip
+        ldd     blk_rows
         subd    #1
-        std     gy
+        tfr     d,x
         ldd     #0
-        ldx     gy
+        cmpx    #0
         beq     copy_gfx_span
 copy_gfx_span_loop
         addd    #80
@@ -4096,31 +4090,26 @@ copy_gfx_span_loop
         bne     copy_gfx_span_loop
 copy_gfx_span
         std     gyend
-        addb    blk_width
-        adca    #0
-        std     gx
-        addd    mail+4
-        lbcs    gfx_bad
-        cmpd    gxend
-        lbhi    gfx_bad
-        ldd     gx
-        addd    mail+11
-        lbcs    gfx_bad
-        cmpd    gxend
-        lbhi    gfx_bad
         lda     mail+3
-        anda    mail+10
         anda    #7
         lbeq    done
         sta     blk_mask
+        clr     blk_op
+        tfr     a,b
+        decb
+        bitb    blk_mask
+        bne     copy_gfx_controls
+        lda     mail+10
+        anda    #7
+        lbeq    done
+        sta     blk_op
+copy_gfx_controls
         lda     $afe1
         sta     extsave
         lda     $afe3
         sta     extsave+1
         ldd     $afe8
         std     extsave+2
-        ldd     #0
-        std     $afe8
         ldd     mail+4
         std     blk_base
         ldd     mail+11
@@ -4153,6 +4142,9 @@ copy_gfx_plane
         lda     mail+3
         anda    #$18
         sta     $afe3
+        lbsr    gfx_origin_index
+        ldd     ,x
+        std     $afe8
         lda     blk_select
         sta     $afe1
         ldx     blk_base
@@ -4166,8 +4158,14 @@ copy_gfx_read
         lda     mail+10
         anda    #$18
         sta     $afe3
-        lda     blk_select
-        ora     blk_plane
+        lbsr    gfx_origin_index
+        ldd     ,x
+        std     $afe8
+        lda     blk_op
+        bne     copy_gfx_write_control
+        lda     blk_plane
+copy_gfx_write_control
+        ora     blk_select
         sta     $afe1
         ldx     blk_addr
         ldy     #copy_row_buf
@@ -4199,6 +4197,37 @@ copy_gfx_next_plane
 copy_gfx_done
         lbsr    ext_unmap
         lbra    done
+* D=screen-relative offset. Reduce shared width/height to fit.
+copy_gfx_clip
+        pshs    d
+        ldx     #200
+        lda     displaygfx
+        bita    #$40
+        beq     copy_clip_low
+        ldx     #400
+copy_clip_low
+        puls    d
+copy_clip_row
+        cmpd    #80
+        blo     copy_clip_column
+        subd    #80
+        leax    -1,x
+        bne     copy_clip_row
+        leas    2,s
+        lbra    gfx_bad
+copy_clip_column
+        cmpx    blk_rows
+        bhs     copy_clip_width
+        stx     blk_rows
+copy_clip_width
+        negb
+        addb    #80
+        cmpb    blk_width
+        bhs     copy_clip_done
+        stb     blk_width
+copy_clip_done
+        rts
+
 
 * EE1D: low bytes of coordinate words +5..12 are text cells.
 * +3 attribute, +4 character, +13 low two bits shape (0 line,
