@@ -314,6 +314,18 @@ int main(int argc,char** argv) {
            m.displaySharedByte(8)!='L')return 560;
         call(0x0a);
         if(m.displaySharedByte(3)!=0 || m.displaySharedByte(4)!=2)return 561;
+        // Changing only region descriptors must remove obsolete
+        // boundary bits, not arbitrary inline markers or text.
+        go(7,6);out(0x11);out(5);
+        graphicsCall(0x01,{7,80,25,1,5,0,0});
+        if((d.textByte(2*160+1)&0x80) ||
+           (d.textByte(5*160+1)&0x80) ||
+           !(d.textByte(160+1)&0x80) ||
+           !(d.textByte(6*160+1)&0x80) ||
+           !(d.textByte(6*160+15)&0x80))return 565;
+        go(0,2);out(8);call(0x0a);
+        if(m.displaySharedByte(3)!=79 || m.displaySharedByte(4)!=1)return 566;
+        graphicsCall(0x01,{7,80,25,2,3,0,0});
         // Erase above in 400-line mode, leaving lower graphics intact.
         call(0x21,7);call(0x22,0x47);call(0x25,0);
         graphicsCall(0x0d,{2,1,6});

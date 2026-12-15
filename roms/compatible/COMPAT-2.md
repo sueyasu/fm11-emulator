@@ -210,3 +210,15 @@ multiline editing and exact stock scroll semantics remain pending.
 Regression checks overwritten region start, crossing an interior
 row, and restored markers after partial scroll. No local build or
 CTest execution.
+
+## Retire obsolete descriptor markers
+
+Use the existing CF08-style descriptor walker in clear/set modes.
+Before a same-geometry region change or either scroll path, clear
+old descriptor bits, skipping managed JIS attributes. Reinstall
+current logical boundaries afterwards. Inline markers outside the
+old descriptor positions are untouched; coincident explicit and
+descriptor markers still share a physical bit and cannot yet be
+distinguished. No change to character/attribute write semantics.
+Tests cover region change, inline marker retention and BS across
+an obsolete boundary. No local assembly or CTest execution.

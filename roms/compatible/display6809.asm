@@ -112,7 +112,8 @@ editpf equ $92e6          * last cooked byte came from a PF definition
 editlead equ $92e7        * pending PF Shift-JIS lead
 editjis equ $92e8        * native JIS prefix state, 0/1/2
 erase_selector equ $92e9  * last console erase region
-private_end equ $92ea
+field_remove equ $92ea   * descriptor walker operation, zero=set
+private_end equ $92eb
 * Compatible firmware uses the emulator's existing A000..AFDF
 * backing RAM. This table is NOT physical FM-11 RAM. Keep it away
 * from graphics VRAM (both pages may be displayed), external fonts,
@@ -2969,6 +2970,7 @@ scroll
         lda     region_end
         cmpa    nrows
         bne     scroll_region
+        lbsr    console_field_clear
         lbsr    scroll_kanji
         ldd     start
         addd    rowbytes
@@ -2991,6 +2993,7 @@ scroll
 * raster copy is not implemented. Outside glyphs remain intact.
 scroll_region
         pshs    d,x,y,u
+        lbsr    console_field_clear
         ldd     ct_pos
         pshs    d
         ldd     copy_delta
@@ -3174,6 +3177,7 @@ console_geometry_change
         bra     console_region_set
 console_same_geometry
         leas    2,s
+        lbsr    console_field_clear
 console_region_set
         lda     mail+8
         sta     region_res
@@ -3220,7 +3224,12 @@ console_region_cursor
         lbra    done
 * CF08..CF24 walks region boundary descriptors, not each row.
 * Protect the compatible JIS markers and retain the cursor.
+console_field_clear
+        inc     field_remove
+        bra     console_field_walk
 console_field_rows
+        clr     field_remove
+console_field_walk
         pshs    d,x
         ldd     col
         pshs    d
@@ -3245,13 +3254,20 @@ console_field_limit
         bsr     console_field_mark
         puls    d
         std     col
+        clr     field_remove
         puls    d,x,pc
 console_field_mark
         lbsr    cell_address
         lda     1,x
         bita    #$40
         bne     console_field_return
+        tst     field_remove
+        beq     console_field_set
+        anda    #$7f
+        bra     console_field_store
+console_field_set
         ora     #$80
+console_field_store
         sta     1,x
 console_field_return
         rts
