@@ -280,3 +280,26 @@ Invalidate the span on a new edit, scroll, region change or region/full
 erase. This is deliberately limited to the most recent multiline edit;
 not a general stock logical-line map. Tests check readback from both
 rows and cursor preservation. No local assembly or CTest execution.
+
+## Scroll during bounded 04h editing
+
+If the scan reaches the console bottom rather than an inline marker,
+allow one-row upward scroll before accepting an overflowing glyph.
+Require the edit origin to remain inside the region; adjust the origin
+and span limit before redraw. Keep the 79-cell cap, no-wrap behavior,
+and inline marker protection. Use the existing console scroll policy
+(including its flag 6/14 handling) rather than inventing a different
+policy for 04h. Regression exercises a partial region, preserved
+outside text, deletion after scroll, and the updated reply origin.
+No local assembly or CTest execution.
+
+## COMPAT-2 completion scope
+
+The implemented command/encoding, PF, region erase, bounded editing
+and console scroll paths constitute the practical COMPAT-2 scope.
+Exact stock behavior of all flag combinations, arbitrary logical-line
+tracking, marker overlap, and unbounded editing are not verified;
+record these as compatibility limitations rather than open-ended
+incremental feature work. Close the stage after regression and guest
+validation, unless an actual incompatibility is found. No claim of
+full stock ROM equivalence.

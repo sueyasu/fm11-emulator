@@ -116,7 +116,8 @@ field_remove equ $92ea   * descriptor walker operation, zero=set
 editlimit equ $92eb      * maximum editable span in physical cells
 readspan equ $92ec       * last completed multiline edit cell count
 readorg equ $92ed        * column,row of that span
-private_end equ $92ef
+editscroll equ $92ef    * bottom reached without an inline boundary
+private_end equ $92f0
 * Compatible firmware uses the emulator's existing A000..AFDF
 * backing RAM. This table is NOT physical FM-11 RAM. Keep it away
 * from graphics VRAM (both pages may be displayed), external fonts,
@@ -1319,6 +1320,7 @@ sjedit_begin
 * Scan a bounded physical span, stopping at inline markers, the
 * console bottom, or the no-wrap margin. Reserve a cursor cell.
         clr     editlimit
+        clr     editscroll
 sjedit_limit_scan
         inc     col
         lda     col
@@ -1330,9 +1332,10 @@ sjedit_limit_scan
         lda     row
         inca
         cmpa    region_top
-        beq     sjedit_limit_done
+        lbeq    sjedit_limit_done
         cmpa    region_end
-        bhs     sjedit_limit_done
+        beq     sjedit_limit_bottom
+        bhi     sjedit_limit_done
         cmpa    nrows
         bhs     sjedit_limit_done
         sta     row
@@ -1347,6 +1350,13 @@ sjedit_limit_cell
         anda    #$c0
         cmpa    #$80
         bne     sjedit_limit_scan
+        bra     sjedit_limit_done
+sjedit_limit_bottom
+* Permit a scroll only if the entire edited span can remain visible.
+        lda     editorg+1
+        cmpa    region_top
+        bls     sjedit_limit_done
+        inc     editscroll
 sjedit_limit_done
         ldd     editorg
         std     col
@@ -1450,7 +1460,29 @@ sjedit_measure
         ldb     editlen
         lbsr    sjedit_layout
         cmpa    editlimit
+        bls     sjedit_accept
+        cmpa    #79
         bhi     sjedit_reject
+        tst     editscroll
+        beq     sjedit_reject
+        lda     editorg+1
+        cmpa    region_top
+        bls     sjedit_reject
+* Scroll before redrawing, so no drawing operation itself scrolls.
+        lda     region_end
+        deca
+        sta     row
+        clr     col
+        lbsr    scroll
+        dec     editorg+1
+        lda     editlimit
+        adda    ncols
+        cmpa    #79
+        bls     sjedit_scroll_limit
+        lda     #79
+sjedit_scroll_limit
+        sta     editlimit
+sjedit_accept
         leas    7,s
         inc     editpos
         lbra    sjedit_redraw
