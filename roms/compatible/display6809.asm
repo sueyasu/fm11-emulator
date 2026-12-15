@@ -471,7 +471,6 @@ idle_wait
 * Legacy host idle hint is needed only while polling for FD04 ACK.
         bra     wait_cmd
 dispatch_cmd
-        sta     end_cmd
         ldb     shadow
         andb    #$fe
         stb     shadow
@@ -483,6 +482,8 @@ dispatch_cmd
 * Any non-continuation request abandons a pending block transfer.
         cmpa    #$64
         beq     dispatch_continue
+* Keep the original command across valid 64h continuations.
+        sta     end_cmd
         clr     blk_kind
         clr     strmore
 dispatch_continue
@@ -885,9 +886,11 @@ cmd_string_continue
         lbeq    sj_read_chunk
         tst     strmore
         lbne    cmd_string
-        lda     #$46
-        sta     mail
-        lbra    done
+* An orphan continuation is a new failed request, not a
+* completion of the previous command.
+        lda     #$64
+        sta     end_cmd
+        lbra    cooked_denied
 * 06/08 GET character block, 07/09 PUT character block.
 * DE D4..DF1C: two inclusive (column,row) pairs; normalize endpoints.
 * This subset accepts in-screen coordinates only. ANK pair wire
@@ -1238,6 +1241,8 @@ string_loop
         bne     string_loop
 string_done
         lbsr    update_cursor
+        lda     strmore
+        sta     mail+1
         lbra    done
 * 0Ah stock DE58: query console parameters. F-BASIC LOCATE at D621
 * calls E80C, which requests 0Ah and reads the returned column,row;
