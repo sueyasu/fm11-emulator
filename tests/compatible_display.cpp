@@ -406,6 +406,28 @@ int main(int argc,char** argv) {
            m.displaySharedByte(9)!=0xfc || m.displaySharedByte(11)!='Z' ||
            d.textByte(19*80+6)!=0 ||
            (d.textByte(19*80+7)&0x3f)!=0)return 544;
+        // 20-row JIS raster must use 20*80 bytes per row, not
+        // the 25-row 16*80 stride. PF1 is reverse magenta (IRQ).
+        // JIS 2422 has first raster 81/42 in the test font.
+        for(unsigned p:{0u,1u}) {
+            const unsigned base=p*0x10000+19*1600;
+            if(bus.readPhysicalVram(base)!=0x7e ||
+               bus.readPhysicalVram(base+1)!=0xbd) {
+                std::cerr<<"20-row PF JIS raster at "<<std::hex<<base
+                         <<": "<<unsigned(bus.readPhysicalVram(base))<<' '
+                         <<unsigned(bus.readPhysicalVram(base+1))<<'\n';
+                return 666;
+            }
+        }
+        // An ordinary JIS glyph at the lower edge shares that grid;
+        // erasing its text cell must also erase the correct raster.
+        go(5,17);out(0x82);out(0xa0);
+        const unsigned jwpAddr=17*1600+10;
+        if(bus.readPhysicalVram(jwpAddr)!=0x81 ||
+           bus.readPhysicalVram(jwpAddr+1)!=0x42)return 667;
+        go(5,17);out(' ');
+        if(bus.readPhysicalVram(jwpAddr)!=0 ||
+           bus.readPhysicalVram(jwpAddr+1)!=0)return 668;
         // Incomplete final lead is blank; a following field is isolated.
         graphicsCall(0x2a,{2,3,'X','Y',0x82});
         if(d.textByte(19*80+8)!='X' || d.textByte(19*80+10)!='Y' ||

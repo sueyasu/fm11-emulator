@@ -76,3 +76,20 @@ string events, delayed ACK, continued character GET, orphan and
 abandoned requests. Internal suspension model, precise READY
 ordering, and malformed command timings remain independent.
 No local assembler or CTest run; native ROM budget unverified.
+
+## FM-JWP 20-row display regression (before COMPAT-5D)
+
+User confirmed all CTests on cd87384, then supplied stock/compatible
+FM-JWP screenshots. The compatible glyph raster and body marks are
+vertically compressed relative to the 20-row text grid. Confirmed
+stock E853..E866 computes 8/10 raster rows, doubled for 400-line
+mode, times 80 bytes, used by E6ED..E70D. Compatible graphics_address
+and scroll_kanji used fixed 1280 bytes regardless of geometry. Share
+the existing regional erase stride calculation with JIS draw/erase
+and coupled scroll, including 1600 bytes in 400-line/20-row mode.
+Test actual reverse PF raster at row 19 and ordinary JIS draw/erase
+at row 17. Preserve 16-raster glyph content, text ownership and PF
+layout; no emulator rendering changes. 200-line glyph raster/page
+semantics and FM-JWP's missing block backgrounds/lines not fully
+verified; user guest comparison required after fixing the confirmed
+stride defect. Local assembler and CTest not run.

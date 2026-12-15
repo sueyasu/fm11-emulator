@@ -3636,28 +3636,7 @@ erase_console_graphics
         lda     activegfx
         anda    #7
         lbeq    erase_console_finish
-* 80 graphics bytes per raster, 8/10 or 16/20 rasters per row.
-        ldd     #640
-        lda     nrows
-        cmpa    #20
-        bne     erase2_25
-        ldd     #800
-        bra     erase2_mode
-erase2_25
-        ldd     #640
-erase2_mode
-        pshs    d
-        lda     displaygfx
-        bita    #$40
-        beq     erase2_200
-        puls    d
-        lslb
-        rola
-        bra     erase2_size
-erase2_200
-        puls    d
-erase2_size
-        std     region_rbytes
+        bsr     graphics_row_stride
         lda     region_lo
         bsr     region_graphics_offset
         tfr     d,x
@@ -3677,6 +3656,24 @@ erase2_loop
 erase_console_finish
         lbsr    pf_display
         lbra    done
+* Stock E853: 8/10 rasters per text row, doubled in 400-line
+* mode. Keep every console graphics operation on the same grid.
+graphics_row_stride
+        ldb     #8
+        lda     nrows
+        cmpa    #20
+        bne     graphics_stride_mode
+        ldb     #10
+graphics_stride_mode
+        lda     displaygfx
+        bita    #$40
+        beq     graphics_stride_mul
+        lslb
+graphics_stride_mul
+        lda     #80
+        mul
+        std     region_rbytes
+        rts
 * A row number -> D byte offset, preserves X.
 region_graphics_offset
         pshs    a
@@ -8712,11 +8709,9 @@ kanji_plane_control
         sta     $afe1
         rts
 graphics_address
+        lbsr    graphics_row_stride
         lda     krow
-        ldb     #5
-        mul
-        tfr     b,a
-        clrb
+        lbsr    region_graphics_offset
 * Hardware AFE8/9 already applies the active page origin.
         addb    kcol
         adca    #0
@@ -8835,10 +8830,11 @@ scroll_map_origin
         blo     scroll_gstart
         clr     maprow
 scroll_gstart
+        lbsr    graphics_row_stride
         lda     activegfx
         lbsr    gfx_origin_index
         ldd     ,x
-        addd    #1280
+        addd    region_rbytes
         std     ,x
         lbra    sync_active_origin
 clear_kanji
