@@ -690,6 +690,9 @@ int main(int argc,char** argv) {
         // Seed two bytes of each plane directly instead of clearing
         // the full screen for every combination.
         call(0x22,0x47);
+        // Mode 1 substitutes the saved erase color; deliberately
+        // use a nonzero value independent of the requested color.
+        call(0x21,7);call(0x25,3);
         for(unsigned mask=0;mask<8;++mask)
             for(unsigned color=0;color<8;++color)
                 for(unsigned mode=0;mode<5;++mode) {
@@ -710,7 +713,7 @@ int main(int argc,char** argv) {
                             const unsigned bits=j?0x21:0x96;
                             unsigned expected=old;
                             if(mask&(1u<<plane)) {
-                                if(color&(1u<<plane)) {
+                                if((mode==1?3u:color)&(1u<<plane)) {
                                     if(mode<3)expected=old|bits;
                                     else if(mode==4)expected=old^bits;
                                 } else if(mode<2||mode==3)expected=old&~bits;
@@ -1237,7 +1240,8 @@ int main(int argc,char** argv) {
                         for(unsigned xx=0;xx<64;++xx) {
                             unsigned expected=5;
                             if(hit[yy][xx]) {
-                                if(mode<2)expected=6;
+                                if(mode==0)expected=6;
+                                else if(mode==1)expected=4; // erase color 0, plane 2 retained
                                 else if(mode==3)expected=4;
                                 else expected=7;
                             }
@@ -1304,7 +1308,8 @@ int main(int argc,char** argv) {
                             unsigned expected=5;
                             if(covered) {
                                 switch(mode) {
-                                case 0:case 1:expected=6;break;
+                                case 0:expected=6;break;
+                                case 1:expected=5;break; // erase color 5
                                 case 2:expected=7;break;
                                 case 3:expected=4;break;
                                 case 4:expected=7;break;
@@ -1942,6 +1947,7 @@ int main(int argc,char** argv) {
                     return 159;
         // Raster acceleration: all X alignments, partial right/bottom
         // clipping, logical modes, inactive planes, scaled runs.
+        call(0x21,7);call(0x25,0);
         for(BYTE mode:{BYTE{0},BYTE{1},BYTE{2},BYTE{3},BYTE{4}}) {
             for(unsigned shift=0;shift<8;++shift) {
                 for(bool jis:{false,true}) {
@@ -1970,7 +1976,7 @@ int main(int argc,char** argv) {
                                             bool(0x82u&(0x80u>>bit));
                                 }
                                 unsigned expected=5;
-                                if(hit)expected=mode<2?6:mode==3?4:7;
+                                if(hit)expected=mode==0?6:(mode==1||mode==3)?4:7;
                                 for(unsigned p=0;p<3;++p)
                                     if(bool(bus.readPhysicalVram(p*0x10000+
                                       yy*80+xx/8)&(0x80u>>(xx&7)))!=
