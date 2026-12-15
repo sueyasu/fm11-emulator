@@ -926,6 +926,55 @@ int main(int argc,char** argv) {
         call(0x0a);
         if(!checkEnd(0x0a,0))return 385;
         (void)main->readCpu(0xfd04);main->writeCpu(0xfd04,0);
+        // Stock CACB reports 64/00 for intermediate chunks;
+        // CA88 reports the original command on final completion.
+        auto ackEnd=[&] {
+            (void)main->readCpu(0xfd04);
+            main->writeCpu(0xfd04,0);
+        };
+        auto endString=[&](BYTE cmd,BYTE flags) {
+            wait();
+            main->writeCpu(0xfd05,0x80);
+            main->writeCpu(0xfc80,0);
+            main->writeCpu(0xfc81,flags);
+            main->writeCpu(0xfc82,cmd);
+            main->writeCpu(0xfc83,0); // empty counted string
+            main->writeCpu(0xfd05,0);
+            wait();
+        };
+        endString(3,0x80);
+        if(m.displaySharedByte(0)!=0 || m.displaySharedByte(1)!=0x80 ||
+           !checkEnd(0x64,0))return 657;
+        // Final request before the intermediate ACK must queue
+        // behind it without replacing the in-flight event.
+        endString(0x64,0);
+        if(m.displaySharedByte(0)!=0 || m.displaySharedByte(1)!=0 ||
+           !checkEnd(0x64,0))return 658;
+        ackEnd();
+        if(!checkEnd(3,0))return 659;
+        ackEnd();
+        // 06h GET crosses a mailbox boundary (160 characters).
+        graphicsCall(0x06,{0,0,79,1});
+        if(m.displaySharedByte(0)!=0 || m.displaySharedByte(1)!=0x80 ||
+           !checkEnd(0x64,0))return 660;
+        ackEnd();
+        call(0x64);
+        if(m.displaySharedByte(0)!=0 || m.displaySharedByte(1)!=0 ||
+           !checkEnd(0x06,0))return 661;
+        ackEnd();
+        call(0x64);
+        if(m.displaySharedByte(0)!=0x46 || !checkEnd(0x64,0x46))return 662;
+        ackEnd();
+        // A different command abandons a pending transfer.
+        endString(3,0x80);
+        if(!checkEnd(0x64,0))return 663;
+        ackEnd();
+        call(0x0a);
+        if(!checkEnd(0x0a,0))return 664;
+        ackEnd();
+        call(0x64);
+        if(!checkEnd(0x64,0x46))return 665;
+        ackEnd();
         call(0x11,0);
         for(unsigned i=0;i<1000;++i)m.executeOne();
         if(m.systemBoard().eventStatus()&1)return 386;

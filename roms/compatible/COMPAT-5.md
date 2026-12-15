@@ -60,3 +60,19 @@ some native erase throughput for space. Existing erase, PF and
 keyboard regressions retained. Fixed metadata/font/vector positions
 unchanged. Local assembly and CTest unavailable; actual headroom
 not measured.
+
+## COMPAT-5C: command-end and continuation protocol
+
+User confirmed all CTests on 43c70de. Stock CA5D stores original
+command in DP+15; CA88..CA9E sends that command and result in X
+with event 01. CACB..CAF0 sets reply bit 7, sends 64/00 and waits
+for continuation without replacing DP+15. Compatible dispatch
+previously replaced end_cmd on every 64h. Preserve the original
+command through valid continuation and set 64h explicitly only
+on orphan rejection. String output now mirrors strmore into
+reply +1, as the other continued handlers do. Existing pending
+completion/ACK mechanism retained. Test intermediate and final
+string events, delayed ACK, continued character GET, orphan and
+abandoned requests. Internal suspension model, precise READY
+ordering, and malformed command timings remain independent.
+No local assembler or CTest run; native ROM budget unverified.
