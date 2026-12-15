@@ -108,7 +108,9 @@ kbd_init_ticks equ $92e2   * startup timeout, 50 Hz NMI countdown
 sjaux equ $92e3           * 37h auxiliary flags: bit6 F9 lead, bit0 raw input
 sjkey_pending equ $92e4   * second byte of a converted ordinary key
 sjkey_trail equ $92e5
-private_end equ $92e6
+editpf equ $92e6          * last cooked byte came from a PF definition
+editlead equ $92e7        * pending PF Shift-JIS lead
+private_end equ $92e8
 * Compatible firmware uses the emulator's existing A000..AFDF
 * backing RAM. This table is NOT physical FM-11 RAM. Keep it away
 * from graphics VRAM (both pages may be displayed), external fonts,
@@ -282,6 +284,7 @@ work_area equ   $9500
 work_end equ    $9e00
 editbuf equ     work_area   * 80 bytes, single-row editor
 editbuf_end equ editbuf+128
+sjedit_reply equ work_area+160   * disjoint from 80 two-byte glyph records
 span_masks equ  work_area   * 80 bytes, styled horizontal line
 span_masks_end equ span_masks+80
 blk_pred equ    work_area   * up to 8 triples, MASK GET/CONTINUE
@@ -1302,6 +1305,8 @@ edit_begin
         clr     editlen
         clr     editpos
         lbsr    update_cursor
+        tst     sjmode
+        lbmi    sjedit_begin
 edit_wait
         lbsr    service_blocked_events
         lbsr    cooked_dequeue
@@ -1405,6 +1410,277 @@ edit_reply
         sta     mail+3
         lbsr    edit_encode
         lbra    edit_reply_done
+* Shift-JIS single-row editor. Store glyph records, not encoded bytes:
+* 00xx=ANK, otherwise JIS. Indices count glyphs; cursor counts cells.
+* Raw keyboard ANK is literal; PF definitions are encoded byte streams.
+sjedit_begin
+        clr     editold
+        clr     editlead
+sjedit_wait
+        lbsr    service_blocked_events
+        lbsr    cooked_dequeue
+        tsta
+        lbne    sjedit_wait
+        tst     editlead
+        lbeq    sjedit_key
+        lda     editlead
+        clr     editlead
+        tst     editpf
+        lbeq    sjedit_key
+        cmpb    #$40
+        lblo    sjedit_key
+        cmpb    #$fc
+        lbhi    sjedit_key
+        cmpb    #$7f
+        lbeq    sjedit_key
+        lbsr    sj_decode_pair
+        lbcs    sjedit_validate
+        tfr     a,b
+        clra
+        lbra    sjedit_store
+sjedit_key
+        cmpb    #$0d
+        lbeq    sjedit_finish
+        cmpb    #3
+        lbeq    sjedit_break
+        cmpb    #8
+        lbeq    sjedit_bs
+        cmpb    #$7f
+        lbeq    sjedit_bs
+        cmpb    #$1d
+        lbeq    sjedit_left
+        cmpb    #$1c
+        lbeq    sjedit_right
+        cmpb    #$20
+        lblo    sjedit_wait
+        tst     editpf
+        lbeq    sjedit_ank
+        tfr     b,a
+        lbsr    sj_is_lead
+        lbcc    sjedit_ank
+        sta     editlead
+        lbra    sjedit_wait
+sjedit_ank
+        clra
+        lbra    sjedit_store
+sjedit_validate
+        pshs    d
+        lbsr    ext_offset
+        puls    d
+        lbcc    sjedit_store
+        pshs    d
+        lbsr    jis_selector
+        puls    d
+        lbcs    sjedit_wait
+sjedit_store
+* Replace one glyph (or append), rejecting a change that would wrap.
+        pshs    d
+        lbsr    sjedit_width
+        tfr     a,b
+        lda     editold
+        pshs    a
+        ldx     #editbuf
+        pshs    b
+        ldb     editpos
+        lslb
+        clra
+        leax    d,x
+        puls    b
+        lda     editpos
+        cmpa    editlen
+        lbeq    sjedit_capacity
+        lda     ,x
+        lbeq    sjedit_old_one
+        lda     ncols
+        cmpa    #40
+        lbeq    sjedit_old_one
+        dec     ,s
+sjedit_old_one
+        dec     ,s
+sjedit_capacity
+        addb    ,s+
+        tfr     b,a
+        adda    editorg
+        cmpa    lastcol
+        lbhi    sjedit_reject
+        puls    d
+        std     ,x
+        inc     editpos
+        lda     editpos
+        cmpa    editlen
+        lbls    sjedit_redraw
+        sta     editlen
+        lbra    sjedit_redraw
+sjedit_reject
+        leas    2,s
+        lbra    sjedit_wait
+sjedit_left
+        tst     editpos
+        lbeq    sjedit_wait
+        dec     editpos
+        lbra    sjedit_cursor
+sjedit_right
+        lda     editpos
+        cmpa    editlen
+        lbhs    sjedit_wait
+        inc     editpos
+        lbra    sjedit_cursor
+sjedit_bs
+        tst     editpos
+        lbeq    sjedit_wait
+        dec     editpos
+        dec     editlen
+        ldx     #editbuf
+        ldb     editpos
+        lslb
+        clra
+        leax    d,x
+        ldb     editlen
+        subb    editpos
+        lbeq    sjedit_redraw
+        clra
+        tfr     d,y
+sjedit_shift
+        ldd     2,x
+        std     ,x++
+        leay    -1,y
+        lbne    sjedit_shift
+sjedit_redraw
+* Clear only the previous editable span, retaining prompt and other rows.
+        ldd     editorg
+        std     col
+        ldb     editold
+        lbeq    sjedit_draw_begin
+sjedit_clear
+        pshs    b
+        lbsr    erase_at_cursor
+        lbsr    cell_address
+        clra
+        ldb     attr
+        std     ,x
+        inc     col
+        puls    b
+        decb
+        lbne    sjedit_clear
+sjedit_draw_begin
+        ldd     editorg
+        std     col
+        ldx     #editbuf
+        ldb     editlen
+sjedit_draw_loop
+        tstb
+        lbeq    sjedit_draw_done
+        pshs    b
+        ldd     ,x++
+        pshs    x
+        tsta
+        lbne    sjedit_draw_jis
+        tfr     b,a
+        lbsr    printable
+        lbra    sjedit_draw_next
+sjedit_draw_jis
+        std     kcode
+        lbsr    sj_valid
+sjedit_draw_next
+        puls    x
+        puls    b
+        decb
+        lbra    sjedit_draw_loop
+sjedit_draw_done
+        lda     col
+        suba    editorg
+        sta     editold
+sjedit_cursor
+        ldx     #editbuf
+        ldb     editpos
+        lda     editorg
+sjedit_cursor_loop
+        tstb
+        lbeq    sjedit_cursor_done
+        tst     ,x
+        lbeq    sjedit_cursor_one
+        pshs    a
+        lda     ncols
+        cmpa    #40
+        puls    a
+        lbeq    sjedit_cursor_one
+        inca
+sjedit_cursor_one
+        inca
+        leax    2,x
+        decb
+        lbra    sjedit_cursor_loop
+sjedit_cursor_done
+        sta     col
+        lda     editorg+1
+        sta     row
+        lbsr    update_cursor
+        lbra    sjedit_wait
+* Width of record D, returned in A; B is scratch-free.
+sjedit_width
+        tsta
+        lbeq    sjedit_width_one
+        lda     ncols
+        cmpa    #40
+        lbeq    sjedit_width_one
+        lda     #2
+        rts
+sjedit_width_one
+        lda     #1
+        rts
+sjedit_break
+        lda     #1
+        lbra    sjedit_reply_build
+sjedit_finish
+        clra
+sjedit_reply_build
+        sta     editstatus
+        ldu     #sjedit_reply
+        lda     #$12
+        sta     ,u+
+        lda     editorg+1
+        sta     ,u+
+        lda     editorg
+        sta     ,u+
+        ldx     #editbuf
+        ldb     editlen
+sjedit_encode_loop
+        tstb
+        lbeq    sjedit_encode_done
+        pshs    b
+        ldd     ,x++
+        tsta
+        lbeq    sjedit_encode_ank
+        lbsr    sj_encode_jis
+        lbra    sjedit_encode_pair
+sjedit_encode_ank
+        tfr     b,a
+        ldb     #$f9
+        lbsr    sj_encode_ank
+        lbcs    sjedit_encode_pair
+        sta     ,u+
+        lbra    sjedit_encode_next
+sjedit_encode_pair
+        std     ,u++
+sjedit_encode_next
+        puls    b
+        decb
+        lbra    sjedit_encode_loop
+sjedit_encode_done
+        tfr     u,d
+        subd    #sjedit_reply
+        stb     blk_count
+        ldd     #sjedit_reply
+        std     blk_ptr
+        lda     #5
+        sta     blk_kind
+        lda     editorg+1
+        sta     row
+        clr     col
+        lbsr    linefeed
+        lbsr    update_cursor
+        lbra    sj_read_chunk
+
 * Shared 04h/05h reply encoder; origin and buffer supplied by caller.
 edit_encode
 * Stock DC6F initializes the reply with a three-byte position
@@ -1676,6 +1952,7 @@ pf_irq_store
 * Consume one expanded character, or one ordinary FIFO entry.
 * Raw 2Dh continues to use dequeue_key without translating PF.
 cooked_dequeue
+        clr     editpf
         lda     end_cmd
         cmpa    #$29
         bne     cooked_dequeue_pf
@@ -1731,6 +2008,7 @@ cooked_dequeue_special
         bcs     cooked_dequeue_raw
         rts
 pf_expand_next
+        inc     editpf
         ldx     pf_ptr
         ldb     ,x+
         stx     pf_ptr

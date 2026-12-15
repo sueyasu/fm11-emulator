@@ -134,3 +134,18 @@ Tests cover mixed records, edge clipping, raw-mode restoration,
 parser isolation, 40-column and incomplete pairs. 04h Japanese
 editing and remaining console flags are still pending. No local
 assembler or CTest execution.
+
+## 04h Shift-JIS physical-row editor
+
+Extend the existing single-row 04h subset without changing the native
+ANK editor. Store one two-byte record per glyph (00xx ANK or JIS),
+count cursor positions in glyphs and redraw the occupied cell span.
+Ordinary keyboard bytes remain ANK, PF definition bytes use the shared
+Shift-JIS decoder. Left/right and BS operate on complete glyphs;
+replacement may change occupied width and is rejected at the row edge.
+Return encoded glyphs using the existing 05h/64h reply chunk path.
+Test mixed PF input, deletion, movement, replacement, and both widths.
+This is an extension of the compatible single-row editor, not a claim
+of exact stock DCxx multi-row/field editing semantics. Native JIS-prefix
+editing, multiline prompt/input, and remaining console flags are pending.
+No local assembler or CTest execution.

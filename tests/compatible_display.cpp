@@ -2158,6 +2158,54 @@ int main(int argc,char** argv) {
            m.displaySharedByte(4)!=5 || m.displaySharedByte(5)!=0x12 ||
            m.displaySharedByte(6)!=0 || m.displaySharedByte(7)!=0 ||
            m.displaySharedByte(8)!='1' || m.displaySharedByte(9)!='3')return 100;
+        // Shift-JIS 04h: PF strings carry encoded pairs, ordinary
+        // keys carry raw ANK. Cursor/BS must operate on whole glyphs.
+        auto startJapaneseEdit=[&]() {
+            wait();
+            main->writeCpu(0xfd05,0x80);
+            main->writeCpu(0xfc80,0);
+            main->writeCpu(0xfc81,0);
+            main->writeCpu(0xfc82,4);
+            main->writeCpu(0xfc83,0);
+            main->writeCpu(0xfd05,0);
+        };
+        auto editKey=[&](unsigned key) {
+            m.enqueueDisplayKeyCode(key);
+            for(int i=0;i<100000;++i)m.executeOne();
+        };
+        call(0x37,0xff);
+        graphicsCall(0x2a,{10,5,'A',0x82,0xa0,0xf9,0xc0});
+        go(0,10);startJapaneseEdit();editKey(0x010a);
+        if(d.textCursor().offset!=(10*80+4)*2 ||
+           d.textByte((10*80)*2)!='A' ||
+           d.textByte((10*80+3)*2)!=0x80)return 546;
+        editKey(0x1d);
+        if(d.textCursor().offset!=(10*80+3)*2)return 547;
+        editKey(8);
+        if(d.textCursor().offset!=(10*80+1)*2 ||
+           d.textByte((10*80+1)*2)!=0x80 ||
+           d.readPhysicalVram(10*1280+1)!=0 ||
+           d.readPhysicalVram(10*1280+2)!=0)return 548;
+        editKey(0x1c);editKey(0x010a);editKey(0x0d);wait();
+        const BYTE editReply[]={0x12,10,0,'A',0xf9,0xc0,
+                               'A',0x82,0xa0,0xf9,0xc0};
+        if(m.displaySharedByte(0)!=0 || m.displaySharedByte(3)!=0 ||
+           m.displaySharedByte(4)!=sizeof(editReply))return 549;
+        for(unsigned i=0;i<sizeof(editReply);++i)
+            if(m.displaySharedByte(5+i)!=editReply[i])return 550;
+        // 40 columns: one physical cell for each glyph; replacing
+        // a JIS record with a raw ANK byte retires its raster.
+        graphicsCall(0x01,{7,40,25,0,0,0,1});
+        go(0,2);startJapaneseEdit();editKey(0x010a);
+        editKey(0x1d);editKey(0x1d);
+        editKey(0x9f);editKey(0x0d);wait();
+        const BYTE edit40[]={0x12,2,0,'A',0xf9,0xdf,0xf9,0xc0};
+        if(m.displaySharedByte(4)!=sizeof(edit40))return 551;
+        for(unsigned i=0;i<sizeof(edit40);++i)
+            if(m.displaySharedByte(5+i)!=edit40[i])return 552;
+        graphicsCall(0x01,{7,80,25,0,0,0,1});
+        call(0x2a,10,0);
+        call(0x37,0);
         out(0x0c);
         // 05h reads the displayed row without consuming a key or
         // moving the cursor. Interior spaces remain; trailing blanks
