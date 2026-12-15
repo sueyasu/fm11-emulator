@@ -84,6 +84,7 @@ bool checkOne(std::istream& in,Main8088Board& board,U32 testcase,
         const U32 start=cpu.pc();
         do {
             cpu.executeOne();
+            if(cpu.faultReason())throw std::runtime_error(cpu.faultReason());
             ++executed;
             if(executed>1000)throw std::runtime_error("REP exceeded 1000 iterations");
         } while(isRepeat && cpu.pc()==start && !cpu.halted());

@@ -3,7 +3,7 @@
 #include "X86Bus.h"
 #include <array>
 #include <cstdint>
-#include <vector>
+#include <cstddef>
 
 // Instruction-level Intel 8088 / NEC V20 core, including V20 8080 mode.
 // The core owns CPU state only; all external transactions go through X86Bus.
@@ -33,7 +33,8 @@ public:
         flags_=flags;
         halted_=false;
         emulation8080_=false;
-        interruptModeStack_.clear();
+        interruptModeDepth_=0;
+        fault_=nullptr;
         irqInhibit_=0;
         segmentOverride_=-1;
         timingRepeatActive_=false;
@@ -43,15 +44,16 @@ public:
     bool takeIdleHint() {
         const bool hint=idleHint_;
         idleHint_=false;
-        return hint && !halted_ && !emulation8080_ && !irqInhibit_ &&
+        return hint && !fault_ && !halted_ && !emulation8080_ && !irqInhibit_ &&
                (flags_&0x0300)==0x0200 && !bus_.interruptPending();
     }
-    bool halted() const {return halted_;}
+    bool halted() const {return halted_ || fault_;}
+    const char* faultReason() const {return fault_;}
     // Match executeOne(): an inhibited boundary must still execute once
     // to retire the interrupt shadow.
     bool waitingForInterrupt() const {
-        return halted_ && !irqInhibit_ &&
-            (!(flags_&0x0200) || !bus_.interruptPending());
+        return fault_ || (halted_ && !irqInhibit_ &&
+            (!(flags_&0x0200) || !bus_.interruptPending()));
     }
     bool emulation8080() const {return emulation8080_;}
 private:
@@ -64,6 +66,7 @@ private:
     BYTE fetch8();
     WORD fetch16();
     void interrupt(BYTE vector);
+    void guestFault(const char* reason) noexcept;
     void push16(WORD value);
     WORD pop16();
     struct Operand {
@@ -111,7 +114,11 @@ private:
     bool halted_=false;
     bool emulation8080_=false;
     enum class ModeFrame : BYTE { NativeInterrupt, EmulationInterrupt, Brkem };
-    std::vector<ModeFrame> interruptModeStack_{};
+    // Native 8088 needs no mode frames. V20 bookkeeping is bounded
+    // by the maximum number of disjoint six-byte frames in a 64KiB stack.
+    std::array<ModeFrame,65536/6> interruptModeStack_{};
+    std::size_t interruptModeDepth_=0;
+    const char* fault_=nullptr;
     unsigned irqInhibit_=0;
     int segmentOverride_=-1; // -1: default, otherwise ES/CS/SS/DS
 };
