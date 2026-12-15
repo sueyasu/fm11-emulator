@@ -104,3 +104,10 @@ range in the guard itself. Check conversion separately, and evaluate
 remaining positive headroom only for positive credit. Preserve normal
 instruction overspend debt and timing. Existing machine_guest_stress
 seed reproduces the reported failure; rerun under UBSan. No local run.
+
+ASan full-suite failure in display_cpu6809 at main entry: the test
+kept many large MainBoard/DisplaySubsystem fixtures alive in one stack
+frame, in addition to pixel arrays and snapshots. Move those fixtures
+to unique_ptr ownership, retaining local references and all assertions.
+No emulator production changes or stack-limit workaround. No local
+ASan rerun; verify the failing test and then the full suite.

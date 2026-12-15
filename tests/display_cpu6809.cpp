@@ -6,13 +6,15 @@
 #include <vector>
 
 // The optional level-2 Kanji ROM must not add 128 KiB to each
-// stack-allocated DisplaySubsystem. This test creates many of them.
+// DisplaySubsystem. Keep the size guard even though this large test
+// now owns its fixtures on the heap (ASan expands stack frames).
 static_assert(sizeof(DisplaySubsystem)<500*1024,
               "DisplaySubsystem became too large for stack-based tests");
 
 int main()
 {
-    MainBoard board;
+    auto boardOwner=std::make_unique<MainBoard>();
+    auto& board=*boardOwner;
     DisplaySubsystem::RomImage rom{};
     // C000: LDA #55; STA $8000; NOP
     rom[0x1000]=0x86; rom[0x1001]=0x55;
@@ -194,7 +196,8 @@ int main()
     board.reset();
     if(board.displaySubsystem().videoFlags()!=0)return 41;
     // Video clients can detect changes without interpreting AFE6 bits.
-    DisplaySubsystem changes;
+    auto changesOwner=std::make_unique<DisplaySubsystem>();
+    auto& changes=*changesOwner;
     const auto initial=changes.videoRevision();
     changes.writeMemory(0x0000,0x80);
     if(changes.videoRevision()!=initial+1)return 42;
@@ -235,7 +238,8 @@ int main()
        updated.revision!=changes.videoRevision())return 53;
     // Diagnostic 1-bpp output: first/last pixel, MSB-first bit order,
     // scanline stride and nonzero source plane offset.
-    DisplaySubsystem pixels;
+    auto pixelsOwner=std::make_unique<DisplaySubsystem>();
+    auto& pixels=*pixelsOwner;
     pixels.writeMemory(0x0000,0x81); // x=0 and x=7
     pixels.writeMemory(0x0050,0x40); // second line, x=1
     pixels.writeMemory(0x3e7f,0x01); // final pixel (row 199, x=639)
@@ -254,7 +258,8 @@ int main()
         pixels.captureVideo(),0x4200);
     if(invalid[0]!=0 || invalid[7]!=0)return 57;
     // Diagnostic two-plane bit indices; no physical palette is assumed.
-    DisplaySubsystem planes;
+    auto planesOwner=std::make_unique<DisplaySubsystem>();
+    auto& planes=*planesOwner;
     planes.writeMemory(0x0000,0x50); // bit 0 at x=1 and x=3
     planes.writeMemory(0x4000,0x30); // bit 1 at x=2 and x=3
     planes.writeMemory(0x3e7f,0x01);
@@ -271,7 +276,8 @@ int main()
     // Physical FM-11 VRAM is 192 KiB behind a 32 KiB CPU aperture.
     // Window selection here is an internal diagnostic mechanism; no
     // unverified hardware bank-select port is exposed yet.
-    DisplaySubsystem banked;
+    auto bankedOwner=std::make_unique<DisplaySubsystem>();
+    auto& banked=*bankedOwner;
     if(DisplaySubsystem::kPhysicalVramSize!=0x30000 ||
        DisplaySubsystem::kVramWindows!=6)return 61;
     banked.writeMemory(0,0x11);
@@ -305,7 +311,8 @@ int main()
     // Four candidate 48KiB color pages, three 16KiB planes each.
     // Set the first pixel of each page to a unique RGB index and
     // verify no data leaks between the physical VRAM pages.
-    DisplaySubsystem colorRam;
+    auto colorRamOwner=std::make_unique<DisplaySubsystem>();
+    auto& colorRam=*colorRamOwner;
     if(DisplayBitmap::kColorPages!=4)return 69;
     for(std::size_t page=0;page<DisplayBitmap::kColorPages;++page) {
         const unsigned index=static_cast<unsigned>(page)+1;
@@ -327,7 +334,8 @@ int main()
     catch(const std::out_of_range&) {invalidPage=true;}
     if(!invalidPage)return 71;
     // 640x400 diagnostics: two independent 96KiB pages with three planes.
-    DisplaySubsystem highRam;
+    auto highRamOwner=std::make_unique<DisplaySubsystem>();
+    auto& highRam=*highRamOwner;
     if(DisplayBitmap::kHighPages!=2 ||
        DisplayBitmap::kHighPageBytes!=0x18000)return 72;
     for(std::size_t page=0;page<2;++page) {
@@ -355,7 +363,8 @@ int main()
     if(!invalidHigh)return 74;
     // Trace sub-CPU I/O writes executed from ROM, including an unknown
     // location. The observer must not accidentally implement the port.
-    MainBoard traced;
+    auto tracedOwner=std::make_unique<MainBoard>();
+    auto& traced=*tracedOwner;
     DisplaySubsystem::RomImage traceRom{};
     // LDA #$12; STA $AFE6; STA $AFE4; STA $AFF0
     traceRom[0x1000]=0x86;traceRom[0x1001]=0x12;
@@ -392,7 +401,8 @@ int main()
     if(log.size()!=4 || log.back().fromCpu)return 80;
     // Reference SubCpu.cpp graphics access: three 64KiB planes and
     // AFE1 plane write / preserve controls, AFE3 page, AFE8/9 offset.
-    DisplaySubsystem gvu;
+    auto gvuOwner=std::make_unique<DisplaySubsystem>();
+    auto& gvu=*gvuOwner;
     gvu.writeMemory(0xafe1,0x07); // broadcast same byte to all planes
     gvu.writeMemory(0x0000,0xa5);
     if(gvu.readPhysicalVram(0)!=0xa5 ||
@@ -419,7 +429,8 @@ int main()
        gvu.graphicsOffset()!=0)return 86;
     // Actual physical layout: R/G/B bits are in distinct 64KiB planes.
     // Select access page 1, then choose display page 1 independently.
-    DisplaySubsystem realLayout;
+    auto realLayoutOwner=std::make_unique<DisplaySubsystem>();
+    auto& realLayout=*realLayoutOwner;
     realLayout.writeMemory(0xafe3,0x08);
     for(unsigned plane=0;plane<3;++plane) {
         realLayout.writeMemory(0xafe1,static_cast<BYTE>(0x38|(1u<<plane)));
@@ -456,7 +467,8 @@ int main()
     catch(const std::out_of_range&) {rejected=true;}
     if(!rejected)return 91;
     // Display origin and indexed MC6845 register file.
-    DisplaySubsystem crtc;
+    auto crtcOwner=std::make_unique<DisplaySubsystem>();
+    auto& crtc=*crtcOwner;
     crtc.writeMemory(0xafee,12);
     crtc.writeMemory(0xafef,0x34);
     crtc.writeMemory(0xafee,13);
@@ -485,7 +497,8 @@ int main()
         return 100;
     // External character ROM and renderer primitives do not require
     // guessing the hardware text-mode register mapping.
-    DisplaySubsystem fonts;
+    auto fontsOwner=std::make_unique<DisplaySubsystem>();
+    auto& fonts=*fontsOwner;
     DisplaySubsystem::AnkRomImage ank{};
     ank[0x41*16]=0x81;
     ank[0x41*16+15]=0x42;
@@ -516,7 +529,8 @@ int main()
     auto& framebuffer=framed.board(0);
     (void)framebuffer;
     // The CPU-board-independent renderer is also usable standalone.
-    DisplaySubsystem frameSource;
+    auto frameSourceOwner=std::make_unique<DisplaySubsystem>();
+    auto& frameSource=*frameSourceOwner;
     frameSource.writeMemory(0xafe1,0x07);
     frameSource.writeMemory(0x0000,0x80);
     const auto capturedFrame=DisplayBitmap::captureFrame(frameSource,false);
