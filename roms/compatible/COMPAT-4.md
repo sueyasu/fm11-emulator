@@ -204,3 +204,14 @@ colors. Preserve the existing optimized implementation. Exact
 stock traversal/overflow and malformed-input behavior remain out
 of scope unless a guest application exhibits a problem. Local
 CTest not run. After user checks, practical COMPAT-4 is complete.
+
+## Post-PAINT regression diagnosis
+
+User reported 6809-only exit 14 after b9f68a6; native passed.
+Return 14 itself prints a cursor diagnostic, absent in the report;
+526 (modulo 256 = 14) is the likely failing SJIS count assertion.
+Synchronize that test with actual firmware FIFO arrival instead of
+a fixed instruction delay, and report status, count, queue state,
+mode and raw byte on failure. No firmware change, no weakening of
+the expected two-byte count. Root cause not confirmed without
+rerun. Local CTest not run.
