@@ -3085,9 +3085,32 @@ int main(int argc,char** argv) {
                    m.displaySharedByte(3)==ch && m.displaySharedByte(4)==1;
         };
         call(0x37,0xff,0,0);
-        queueAnk(0x80);
+        // Synchronize with the firmware FIFO, not an assumed number
+        // of scheduler iterations. PAINT coverage changes timer phase.
+        const BYTE sjHead=bus.readMemory(0x9009);
+        m.enqueueDisplayKeyCode(0x80);
+        for(unsigned i=0;i<500000 &&
+            bus.readMemory(0x900a)==sjHead;++i)m.executeOne();
+        if(bus.readMemory(0x900a)==sjHead) {
+            std::cerr<<"29h SJIS: raw key delivery timeout\n";
+            return 526;
+        }
         call(0x29,5);
-        if(m.displaySharedByte(3)!=0 || m.displaySharedByte(4)!=2)return 526;
+        if(m.displaySharedByte(0)!=0 || m.displaySharedByte(3)!=0 ||
+           m.displaySharedByte(4)!=2) {
+            std::cerr<<"29h SJIS count: status="
+                     <<unsigned(m.displaySharedByte(0))
+                     <<" count="<<((unsigned(m.displaySharedByte(3))<<8) |
+                                    unsigned(m.displaySharedByte(4)))
+                     <<" head="<<unsigned(bus.readMemory(0x9009))
+                     <<" tail="<<unsigned(bus.readMemory(0x900a))
+                     <<" sjmode="<<unsigned(bus.readMemory(0x901a))
+                     <<" sjaux="<<unsigned(bus.readMemory(0x92e3))
+                     <<" pending="<<unsigned(bus.readMemory(0x92e4))
+                     <<" raw="<<unsigned(bus.readMemory(0x9100+2*sjHead))
+                     <<':'<<unsigned(bus.readMemory(0x9101+2*sjHead))<<'\n';
+            return 526;
+        }
         if(!expectCooked(4,0x81) || !expectCooked(6,0x81) ||
            !expectCooked(0,0x81))return 527;
         call(0x29,5);
