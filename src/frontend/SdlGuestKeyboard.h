@@ -2,6 +2,13 @@
 #include <SDL.h>
 #include <cstdint>
 
+// Require Ctrl+Shift, with no Alt/GUI modifier (lock bits ignored).
+inline bool sdlHostShortcutModifiers(Uint16 mod)
+{
+    return (mod&KMOD_CTRL) && (mod&KMOD_SHIFT) &&
+           !(mod&(KMOD_ALT|KMOD_GUI));
+}
+
 // Host shortcuts are handled by the frontend, never by the guest.
 // SDL's OS-generated repeat events use the same guest mapping as the
 // initial press. Printable characters remain exclusively SDL_TEXTINPUT.
@@ -12,9 +19,9 @@ inline bool sdlGuestKeyDownAllowed(const SDL_KeyboardEvent& key,
     if(!key.repeat)return true;
     const auto sym=key.keysym.sym;
     const auto mod=key.keysym.mod;
-    if(testKanji || sym==SDLK_F1 || sym==SDLK_F2 ||
-       (sym==SDLK_F12 && (mod&KMOD_CTRL)) ||
-       (settingsShortcuts && sym==SDLK_F10 && (mod&KMOD_CTRL)))return false;
+    if(testKanji || (sdlHostShortcutModifiers(mod) &&
+       (sym==SDLK_F1 || sym==SDLK_F2 || sym==SDLK_F12 ||
+        (settingsShortcuts && sym==SDLK_F10))))return false;
     return true;
 }
 
@@ -34,10 +41,11 @@ inline std::uint16_t sdlGuestKeyCode(SDL_Keycode sym, Uint16 mod)
     else if(sym==SDLK_RIGHT)code=0x0119;
     else if(sym==SDLK_PAGEUP)code=0x0136;
     else if(sym==SDLK_PAGEDOWN)code=0x0137;
-    else if(sym>=SDLK_F3 && sym<=SDLK_F10)
-        code=static_cast<std::uint16_t>(0x0100+sym-SDLK_F1);
-    else if(sym==SDLK_F11)code=0x0121;
-    else if(sym==SDLK_F12)code=0x0122;
+    else if(sym>=SDLK_F1 && sym<=SDLK_F10) {
+        if(!(mod&(KMOD_CTRL|KMOD_ALT|KMOD_GUI)))
+            code=static_cast<std::uint16_t>(0x0101+sym-SDLK_F1+
+                                          ((mod&KMOD_SHIFT)?0x20:0));
+    }
     else if((mod&KMOD_CTRL) && sym>=SDLK_a && sym<=SDLK_z)
         code=static_cast<std::uint16_t>(sym-SDLK_a+1);
     else if((mod&KMOD_CTRL) && sym==SDLK_LEFTBRACKET)code=0x001b;

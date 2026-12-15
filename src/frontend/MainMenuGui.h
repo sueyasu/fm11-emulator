@@ -185,7 +185,7 @@ public:
                     ImGui::EndMenu();
                 }
                 ImGui::Separator();
-                if(ImGui::MenuItem(fm11::i18n::translate("Exit"),"Ctrl+F12"))running=false;
+                if(ImGui::MenuItem(fm11::i18n::translate("Exit"),"Ctrl+Shift+F12"))running=false;
                 ImGui::EndMenu();
             }
             if(ImGui::BeginMenu(fm11::i18n::translate("View"))) {
@@ -201,7 +201,7 @@ public:
                 ImGui::EndMenu();
             }
             if(ImGui::BeginMenu(fm11::i18n::translate("Settings"))) {
-                if(ImGui::MenuItem(fm11::i18n::translate("Configuration..."),"Ctrl+F10"))
+                if(ImGui::MenuItem(fm11::i18n::translate("Configuration..."),"Ctrl+Shift+F10"))
                     pendingSettingsToggle_=true;
                 if(ImGui::MenuItem(fm11::i18n::translate("Font"))) {
                     fontFaces_=fm11::listGuiFonts(false);
@@ -213,7 +213,7 @@ public:
                     fontStatus_.clear();
                     openFont_=true;
                 }
-                if(ImGui::MenuItem(paused?fm11::i18n::translate("Resume"):fm11::i18n::translate("Pause"),"F2"))
+                if(ImGui::MenuItem(paused?fm11::i18n::translate("Resume"):fm11::i18n::translate("Pause"),"Ctrl+Shift+F2"))
                     paused=!paused;
                 ImGui::Separator();
                 if(ImGui::MenuItem(fm11::i18n::translate("Reset machine")))
@@ -321,8 +321,8 @@ public:
         if(showKeys_)ImGui::OpenPopup(fm11::i18n::translate("Keyboard shortcuts"));
         if(ImGui::BeginPopupModal(fm11::i18n::translate("Keyboard shortcuts"),&showKeys_,
                                   ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::TextUnformatted(fm11::i18n::translate("Ctrl+F10: settings   F2: pause/resume"));
-            ImGui::TextUnformatted(fm11::i18n::translate("F1: 200/400-line view   Ctrl+F12: exit"));
+            ImGui::TextUnformatted(fm11::i18n::translate("Ctrl+Shift+F10: settings   Ctrl+Shift+F2: pause/resume"));
+            ImGui::TextUnformatted(fm11::i18n::translate("Ctrl+Shift+F1: 200/400-line view   Ctrl+Shift+F12: exit"));
             if(ImGui::Button(fm11::i18n::translate("Close")))showKeys_=false;
             ImGui::EndPopup();
         }

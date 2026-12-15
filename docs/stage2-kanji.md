@@ -103,7 +103,7 @@ host-side Unicode/font conversion, alternate text renderer or GLSL
 Kanji path is added. The gallery forces the 400-line display mode and
 does not start CPU workers or require the boot ROM. It never modifies
 the ROM file. PageUp/PageDown cycle through 5 ROM pages; the window
-title shows the current glyph-number range. Ctrl+F12 closes the viewer.
+title shows the current glyph-number range. Ctrl+Shift+F12 closes the viewer.
 
 ```sh
 ./build/fm11-sdl --test-kanji --kanji-rom external/roms/kanji.bin --renderer software
