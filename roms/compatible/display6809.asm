@@ -105,7 +105,10 @@ copy_step equ $92de      * cells traversed by current operation
 copy_meta equ $92df      * source pending flag
 copy_saved equ $92e0     * saved source text word
 kbd_init_ticks equ $92e2   * startup timeout, 50 Hz NMI countdown
-private_end equ $92e3
+sjaux equ $92e3           * 37h auxiliary flags: bit6 F9 lead, bit0 raw input
+sjkey_pending equ $92e4   * second byte of a converted ordinary key
+sjkey_trail equ $92e5
+private_end equ $92e6
 * Compatible firmware uses the emulator's existing A000..AFDF
 * backing RAM. This table is NOT physical FM-11 RAM. Keep it away
 * from graphics VRAM (both pages may be displayed), external fonts,
@@ -1673,6 +1676,16 @@ pf_irq_store
 * Consume one expanded character, or one ordinary FIFO entry.
 * Raw 2Dh continues to use dequeue_key without translating PF.
 cooked_dequeue
+        lda     end_cmd
+        cmpa    #$29
+        bne     cooked_dequeue_pf
+        tst     sjkey_pending
+        beq     cooked_dequeue_pf
+        clr     sjkey_pending
+        ldb     sjkey_trail
+        clra
+        rts
+cooked_dequeue_pf
         tst     pf_left
         bne     pf_expand_next
 cooked_dequeue_raw
@@ -1680,7 +1693,7 @@ cooked_dequeue_raw
         cmpa    #$80
         beq     cooked_dequeue_done
         tsta
-        beq     cooked_dequeue_done
+        beq     cooked_dequeue_ordinary
         cmpa    #1
         bne     cooked_dequeue_raw
         bitb    #$10
@@ -1699,6 +1712,20 @@ cooked_dequeue_raw
         sta     pf_left
         stx     pf_ptr
         bra     pf_expand_next
+cooked_dequeue_ordinary
+        lda     end_cmd
+        cmpa    #$29
+        bne     cooked_dequeue_single
+        tfr     b,a
+        lbsr    sj_key_encode
+        bcc     cooked_dequeue_key_first
+        stb     sjkey_trail
+        inc     sjkey_pending
+cooked_dequeue_key_first
+        tfr     a,b
+cooked_dequeue_single
+        clra
+        rts
 cooked_dequeue_special
         lbsr    cooked_special
         bcs     cooked_dequeue_raw
@@ -1805,7 +1832,17 @@ cooked_status
         clra
         ldb     pf_left
         tfr     d,u
-        tstb
+        tst     sjkey_pending
+        beq     cooked_status_pf
+        leau    1,u
+        lda     1,s
+        bita    #1
+        bne     cooked_status_pf
+        lda     sjkey_trail
+        ldb     #1
+        lbra    cooked_status_store
+cooked_status_pf
+        tst     pf_left
         lbeq     cooked_status_start
         lda     1,s
         bita    #1
@@ -1825,7 +1862,7 @@ cooked_status_loop
         leax    a,x
         ldd     ,x
         tsta
-        lbeq     cooked_status_char
+        lbeq     cooked_status_ordinary
         cmpa    #1
         lbne     cooked_status_next
         bitb    #$10
@@ -1852,6 +1889,24 @@ cooked_status_pf_peek
 cooked_status_special
         lbsr    cooked_special
         lbcs     cooked_status_next
+        bra     cooked_status_char
+cooked_status_ordinary
+        tfr     b,a
+        lbsr    sj_key_encode
+        bcc     cooked_status_first
+        lda     2,s
+        bita    #1
+        bne     cooked_status_double
+* Recompute the first byte without modifying the queue or pending state.
+        ldd     ,x
+        tfr     b,a
+        lbsr    sj_key_encode
+        bra     cooked_status_first
+cooked_status_double
+        leau    1,u
+        bra     cooked_status_count
+cooked_status_first
+        tfr     a,b
 cooked_status_char
         lda     2,s
         bita    #1
@@ -2225,6 +2280,26 @@ sj_encode_ank_pair
         exg     a,b
         orcc    #1
 sj_encode_ank_done
+        rts
+
+* E2E5..E2F9: convert ordinary keyboard bytes only in Shift-JIS
+* mode with auxiliary bit0 clear. Preserve PF and raw-key protocols.
+* A=input; carry clear single A, carry set pair D. No state changes.
+sj_key_encode
+        tst     sjmode
+        bpl     sj_key_single
+        ldb     sjaux
+        bitb    #1
+        bne     sj_key_single
+        bitb    #$40
+        beq     sj_key_81
+        ldb     #$f9
+        lbra    sj_encode_ank
+sj_key_81
+        ldb     #$81
+        lbra    sj_encode_ank
+sj_key_single
+        andcc   #$fe
         rts
 
 sj_draw
@@ -7868,21 +7943,49 @@ kanji_reverse_right
         bne     kanji_reverse
         rts
 
-* Supported $37 mode values used by the stock-ROM kanjitest.
-* Auxiliary arguments are reserved for future compatibility work.
+* 37h primary and auxiliary selectors, stock EAF9..EB41.
 cmd_sjis
 * EAF4..EB42: 0 disables, 1 enables the native JIS prefix,
 * FF selects Shift-JIS stream and JIS prefix. Other selectors
 * leave the previous primary mode intact.
-        lda     mail+3
-        beq     sj_mode_store
+        lda     mail+5
+        beq     sj_aux_input_clear
         cmpa    #1
-        beq     sj_mode_store
+        bne     sj_mode_primary
+        lda     sjaux
+        ora     #1
+        bra     sj_aux_input_store
+sj_aux_input_clear
+        lda     sjaux
+        anda    #$fe
+sj_aux_input_store
+        sta     sjaux
+sj_mode_primary
+        lda     mail+3
+        beq     sj_mode_native
+        cmpa    #1
+        beq     sj_mode_native
         cmpa    #$ff
         bne     sj_mode_done
-sj_mode_store
         sta     sjmode
         clr     sjlead
+        lda     mail+4
+        beq     sj_aux_lead_clear
+        cmpa    #$ff
+        bne     sj_mode_done
+        lda     sjaux
+        ora     #$40
+        bra     sj_aux_lead_store
+sj_aux_lead_clear
+        lda     sjaux
+        anda    #$bf
+sj_aux_lead_store
+        sta     sjaux
+        bra     sj_mode_done
+sj_mode_native
+        sta     sjmode
+        clr     sjlead
+        clr     sjkey_pending
 sj_mode_done
         lbsr    pf_display
         lbra    done
