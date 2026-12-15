@@ -325,6 +325,37 @@ int main(int argc,char** argv) {
         if(d.textByte(24*160+16)!=0x0d ||
            d.textByte(24*160+18)!=0x1b ||
            d.textByte(24*160+20)!=0xa6)return 470;
+        // Converted PF fields: JIS, special ANK, literal control bytes.
+        // 80 columns: seven cells plus a separator. A wide glyph in
+        // the final cell must not overwrite the separator/next field.
+        call(0x37,0xff);
+        graphicsCall(0x2a,{1,8,0x82,0xa0,0xf9,0xc0,'A','B','C','D'});
+        graphicsCall(0x2a,{2,8,'1','2','3','4','5','6',0x82,0xa0});
+        graphicsCall(0x08,{0,24,6,24});
+        if(m.displaySharedByte(3)!=14 ||
+           m.displaySharedByte(5)!=0x24 || m.displaySharedByte(7)!=0x22 ||
+           m.displaySharedByte(9)!=0x80 ||
+           m.displaySharedByte(11)!='A' ||
+           m.displaySharedByte(17)!='D')return 539;
+        if(d.textByte(24*160+14)!=0 ||
+           d.textByte(24*160+28)!=0 ||
+           (d.textByte(24*160+31)&0x3f)!=0)return 540;
+        // PF1 starts with managed JIS, not a false right-half marker.
+        if((d.textByte(24*160+1)&0xc0)!=0x40 ||
+           (d.textByte(24*160+3)&0xc0)!=0xc0)return 541;
+        go(4,23);out(0x82);
+        graphicsCall(0x2a,{3,3,0x0d,0x1b,0xa6});
+        out(0xa0);
+        graphicsCall(0x08,{4,23,5,23});
+        if(m.displaySharedByte(5)!=0x24 || m.displaySharedByte(7)!=0x22 ||
+           d.textByte(24*160+32)!=0x0d ||
+           d.textByte(24*160+34)!=0x1b)return 542;
+        // Revert to raw mode: erase managed glyphs and retain definition.
+        call(0x37,0);
+        if(d.textByte(24*160)!=0x82 || d.textByte(24*160+2)!=0xa0 ||
+           d.textByte(24*160+4)!=0xf9)return 543;
+        call(0x2a,3,0);
+        graphicsCall(0x2a,{1,3,'A','B','C'});
         call(0x2a,2,0);
         call(0x2c,0,1);
         if((d.textByte(24*160+1)&0x3f)!=0x0b)return 463;
@@ -334,6 +365,21 @@ int main(int argc,char** argv) {
         if(d.crtcRegister(0)!=0x1a || d.crtcRegister(1)!=20 ||
            d.crtcRegister(6)!=20 || d.crtcRegister(9)!=19 ||
            d.textByte(19*80)!='A' || (d.textByte(19*80+7)&0x3f)!=0)return 465;
+        // 40 columns: one JIS glyph consumes one 16-pixel cell.
+        call(0x37,0xff);
+        graphicsCall(0x2a,{1,5,0x82,0xa0,0xf9,0xfc,'Z'});
+        graphicsCall(0x08,{0,19,2,19});
+        if(m.displaySharedByte(3)!=8 ||
+           m.displaySharedByte(5)!=0x24 || m.displaySharedByte(7)!=0x22 ||
+           m.displaySharedByte(9)!=0xfc || m.displaySharedByte(11)!='Z' ||
+           d.textByte(19*80+6)!=0 ||
+           (d.textByte(19*80+7)&0x3f)!=0)return 544;
+        // Incomplete final lead is blank; a following field is isolated.
+        graphicsCall(0x2a,{2,3,'X','Y',0x82});
+        if(d.textByte(19*80+8)!='X' || d.textByte(19*80+10)!='Y' ||
+           d.textByte(19*80+12)!=0 || d.textByte(19*80+14)!=0)return 545;
+        call(0x37,0);
+        call(0x2a,2,0);
         call(0x2c,0,0);
         graphicsCall(0x2a,{1,0});
         graphicsCall(0x01,{7,80,25,0,24,0,1});
