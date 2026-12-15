@@ -60,3 +60,19 @@ still propagate). MDC timed transfer validates its pending range again
 before iterator arithmetic. Add device boundary and MDC command sweep
 regression. No local build/CTest or sanitizer run; DMA/thread lifetime
 and concurrency audit continues in ROBUST-4/5.
+
+## ROBUST-4: worker lifecycle and exception containment
+
+User confirmed all tests on 67120ef. WorkerGroup::pause previously
+returned as soon as stopping became true, even with another active
+step. Wait for active count zero before allowing state inspection.
+Expose captured exception_ptr without consuming it. GUI checks main,
+display and realtime worker failures, stops all guest workers and
+requires a cold reset; reports the original exception. Headless
+execution still fails with nonzero status. Scope guard stops workers
+on every exit before captured monitor/serial/machine objects expire.
+MonitorInput previously started its thread before mutex/queue member
+construction; reorder members. Regression injects a failure alongside
+an active step and verifies pause waits and restart clears failure.
+No local build, CTest, GUI fault injection or sanitizer run. No claim
+of recovery from arbitrary native memory corruption or all host faults.

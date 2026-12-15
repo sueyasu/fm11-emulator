@@ -55,6 +55,12 @@ public:
         if(displayCpuThreadEnabled())throw std::logic_error("display worker is running");
         displayIdleMode_=mode;
     }
+    // Control-thread inspection; worker ownership is stable until stop.
+    std::exception_ptr workerFailure() const {
+        if(displayWorker_)if(auto e=displayWorker_->workerFailure())return e;
+        if(realtimeWorker_)return realtimeWorker_->workerFailure();
+        return {};
+    }
     void startDisplayCpu(bool paused=false);
     void stopDisplayCpu() noexcept;
     void pauseDisplayCpu();

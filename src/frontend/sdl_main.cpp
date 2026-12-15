@@ -57,6 +57,11 @@
 #include <deque>
 
 namespace {
+template<class F> struct OnScopeExit {
+    F action;
+    ~OnScopeExit() noexcept {action();}
+};
+template<class F> OnScopeExit(F)->OnScopeExit<F>;
 volatile std::sig_atomic_t headlessStopRequested=0;
 void requestHeadlessStop(int) {headlessStopRequested=1;}
 // Poll stdin without blocking SDL shutdown while no line is entered.
@@ -94,9 +99,9 @@ private:
         }
     }
     std::atomic<bool> stop_{false};
-    std::thread thread_;
     std::mutex mutex_;
     std::deque<std::string> queue_;
+    std::thread thread_; // start only after every accessed member exists
 };
 struct Sdl {
     Sdl() {
@@ -698,6 +703,7 @@ int main(int argc,char** argv) {
         std::atomic<unsigned> cpuResumeGeneration{0};
         auto lastSpeedReport=std::chrono::steady_clock::now();
         bool wasPaused=false;
+        bool workerFaultReported=false;
 
         // Independent hardware clocks: the PTM and sub-CPU workers are
         // unrelated to SDL rendering and the main CPU instruction pacing.
@@ -828,6 +834,7 @@ int main(int argc,char** argv) {
         };
         // Command execution is serialized on the SDL/UI thread.
         auto applyPauseState=[&]() {
+            if(workerFaultReported) {paused=true;wasPaused=true;return;}
             if(paused==wasPaused)return;
             if(paused) {
                 cpuWorker.pause();
@@ -853,6 +860,20 @@ int main(int argc,char** argv) {
         };
         std::unique_ptr<DebugMonitor> monitor;
         std::unique_ptr<MonitorInput> monitorInput;
+        // Declared after all worker captures and before starting any worker.
+        // Also runs during exception unwinding, before monitor/serial/machine
+        // or captured stack locals can be destroyed.
+        auto stopWorkers=[&]() noexcept {
+            cpuWorker.stop();
+            if(machine) {
+                machine->stopRealtimeDisks();
+                machine->stopDisplayCpu();
+                machine->stopRealtimePtm();
+                machine->stopRealtimeSerial();
+            }
+            monitorProbe.store(nullptr,std::memory_order_release);
+        };
+        OnScopeExit workerCleanup{stopWorkers};
         if(monitorEnabled) {
             // Install hooks and initial breakpoints before starting any worker.
             monitor=std::make_unique<DebugMonitor>(*machine,[&](bool stop) {
@@ -924,6 +945,7 @@ int main(int argc,char** argv) {
                         cpuResumeGeneration.fetch_add(1,std::memory_order_release);
                         cpuWorker.resetForRestart();
                         startWorkers(true);
+                        workerFaultReported=false;
                         // Workers are born parked; no guest instruction or
                         // timer event can run before observer installation.
                         wasPaused=true;
@@ -1213,7 +1235,7 @@ int main(int argc,char** argv) {
                 }
             }
 #endif
-            if(monitorInput) {
+            if(monitorInput && monitor && !workerFaultReported) {
                 std::string line;
                 while(monitorInput->pop(line)) {
                     monitor->recordInput(line);
@@ -1226,7 +1248,32 @@ int main(int argc,char** argv) {
             if(!paused && !testKanji && !machine->boardCount()) {
                 if(noGui)std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
-            cpuWorker.rethrowWorkerFailure();
+            // A worker failure is not a normal guest halt. Preserve the
+            // GUI for inspection/reset, but stop further guest execution.
+            // Headless runs retain a nonzero exit status for automation.
+            if(!workerFaultReported) {
+                auto failure=cpuWorker.workerFailure();
+                if(!failure)failure=machine->workerFailure();
+                if(failure) {
+                    if(noGui)std::rethrow_exception(failure);
+                    workerFaultReported=true;
+                    paused=true;
+                    // Quiesce all workers before exposing state to the UI.
+                    // Avoid pauseRealtimeDisks(), which performs guest I/O
+                    // catch-up and could repeat the very same failure.
+                    stopWorkers();
+                    wasPaused=true;
+                    std::string message="Emulation worker failed; reset required";
+                    try {std::rethrow_exception(failure);}
+                    catch(const std::exception& e) {message+=": ";message+=e.what();}
+                    catch(...) {message+=": unknown exception";}
+                    std::cerr<<message<<"\n";
+                    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
+                        "FM-11",message.c_str(),nullptr);
+                    redrawRequested=true;
+                }
+            }
+            if(workerFaultReported) {paused=true;wasPaused=true;}
             if(cpuSpeed && !paused && machine->boardCount()) {
                 const auto reportNow=std::chrono::steady_clock::now();
                 const auto reportElapsed=reportNow-lastSpeedReport;
@@ -1503,12 +1550,7 @@ int main(int argc,char** argv) {
         }
         // The worker probes retain a non-owning monitor pointer. Stop
         // every worker before destroying the monitor to avoid use-after-free.
-        cpuWorker.stop();
-        machine->stopDisplayCpu();
-        machine->stopRealtimePtm();
-        machine->stopRealtimeSerial();
-        machine->stopRealtimeDisks();
-        monitorProbe.store(nullptr,std::memory_order_release);
+        stopWorkers();
         monitorInput.reset();
         monitor.reset();
         // No whole-image rewrite on exit. Ensure all immediately pwrite'd
