@@ -7704,6 +7704,11 @@ ext_fetch_loop
 font_select_builtin
         puls    d
         anda    #$7f
+* FM-JWP uses 2120h as an empty full-width label cell.
+* Stock E8D4 accepts column zero in the symbol group.
+* Render this slot as a blank raster, including reverse video.
+        cmpd    #$2120
+        beq     font_select_blank
         lbsr    jis_selector
         bcs     font_select_fail
         std     $aff4
