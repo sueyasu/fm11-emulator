@@ -1606,14 +1606,21 @@ int main(int argc,char** argv) {
         if(bus.readPhysicalVram(0x10000+75*80+1)!=0x28)
             return 140;
         call(0x25,0);
-        // 23h: graphics-only composite GET equals 1Bh when
-        // text-color count (+20) is zero. Nonzero is unsupported.
+        // 23h ORs selected text pixels into the graphics selection.
         graphicsCall(0x17,{2,0,9,0,76,1,0,0,11,0,76,4,0});
         graphicsCall(0x23,{0,9,0,76,0,13,0,76,2,1,4,0,0,0,0,0,0,0});
         if(m.displaySharedByte(0)!=0 || m.displaySharedByte(3)!=1 ||
            m.displaySharedByte(4)!=0xa0)return 141;
-        graphicsCall(0x23,{0,9,0,76,0,13,0,76,2,1,4,0,0,0,0,0,0,1,7});
-        if(m.displaySharedByte(0)!=0x41)return 142;
+        // A known ANK raster, selected by text color independently
+        // of the graphics predicate. Read the actual embedded font.
+        graphicsCall(0x09,{1,4,1,4,0,2,7,'A'});
+        graphicsCall(0x28,{0,'A'});
+        const BYTE ankRow=m.displaySharedByte(3);
+        graphicsCall(0x23,{0,8,0,32,0,15,0,32,0,0,0,0,0,0,0,0,0,1,7});
+        if(m.displaySharedByte(0)!=0 || m.displaySharedByte(3)!=1 ||
+           m.displaySharedByte(4)!=ankRow)return 142;
+        graphicsCall(0x23,{0,8,0,32,0,15,0,32,0,0,0,0,0,0,0,0,0,1,8});
+        if(m.displaySharedByte(0)!=0x41)return 605;
         // Explicit multi-chunk PUT: initial block 114 bytes, then
         // continuation 46 bytes. One active plane, two 80-byte rows.
         call(0x21,1);
