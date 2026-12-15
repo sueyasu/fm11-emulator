@@ -362,6 +362,13 @@ int main(int argc,char** argv) {
            m.displaySharedByte(7)!=0x22)return 403;
         if(bus.readPhysicalVram(2*1280+12)!=0x81 ||
            bus.readPhysicalVram(2*1280+13)!=0x42)return 404;
+        // 09h registers a JIS pair. DOS BS/space/BS must erase it.
+        go(14,2);out(8);out(' ');out(8);out(8);out(' ');out(8);
+        for(unsigned y=0;y<16;++y)for(unsigned p=0;p<3;++p)
+            if(bus.readPhysicalVram(p*0x10000+(32+y)*80+12) ||
+               bus.readPhysicalVram(p*0x10000+(32+y)*80+13))return 477;
+        call(0x0a);
+        if(m.displaySharedByte(3)!=12 || m.displaySharedByte(4)!=2)return 478;
         out(0x0c);
         // Copy full JIS glyphs (including a horizontal overlap).
         go(10,2);out(0x11);out(7);call(0x34,0x24,0x22);
@@ -816,6 +823,19 @@ int main(int argc,char** argv) {
         out(0x1e);call(0x0a);
         if(m.displaySharedByte(3)!=0 || m.displaySharedByte(4)!=0)return 326;
         call(0x0e,8);out(0x1b);out('*');
+        call(0x0f,5);go(7,3);out(0x0d);call(0x0a);
+        if(m.displaySharedByte(3)!=0 || m.displaySharedByte(4)!=4)return 471;
+        go(7,3);out(0x0a);call(0x0a);
+        if(m.displaySharedByte(3)!=0 || m.displaySharedByte(4)!=4)return 472;
+        call(0x0e,5);go(7,3);out(0x0d);call(0x0a);
+        if(m.displaySharedByte(3)!=0 || m.displaySharedByte(4)!=3)return 473;
+        go(7,3);out(0x0a);call(0x0a);
+        if(m.displaySharedByte(3)!=7 || m.displaySharedByte(4)!=4)return 474;
+        call(0x0f,13);go(79,4);out('A');out('B');call(0x0a);
+        if(m.displaySharedByte(3)!=79 || m.displaySharedByte(4)!=4)return 475;
+        call(0x0e,13);out('C');call(0x0a);
+        if(m.displaySharedByte(3)!=0 || m.displaySharedByte(4)!=5)return 476;
+        out(0x1b);out('*');
         call(0x21,7);
         call(0x22,0x47);
         graphicsCall(0x17,{1,0,9,0,2,1,0});

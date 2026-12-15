@@ -2098,13 +2098,13 @@ normal_native
         cmpa    #$09
         lbeq     tab
         cmpa    #$0a
-        lbeq    linefeed
+        lbeq    native_lf
         cmpa    #$0b
         lbeq     home
         cmpa    #$0c
         lbeq    clear_all
         cmpa    #$0d
-        lbeq     carriage
+        lbeq    native_cr
         cmpa    #$11
         lbeq     native_attr_begin
         cmpa    #$12
@@ -2161,6 +2161,13 @@ print_advance
         lda     col
         cmpa    ncols
         lblo     output_ret
+* D25E: flag 13 suppresses automatic wrap for ANK output.
+        lda     conflags
+        bita    #$20
+        beq     print_wrap
+        dec     col
+        rts
+print_wrap
         clr     col
         lbra    linefeed
 position
@@ -2175,6 +2182,20 @@ home
         lda     region_top
         sta     row
 carriage
+        clr     col
+        rts
+* D2B0/D2B8: flag 5 couples CR and LF.
+native_cr
+        clr     col
+        lda     conflags+1
+        bita    #$20
+        lbeq    output_ret
+        lbra    linefeed
+native_lf
+        lbsr    linefeed
+        lda     conflags+1
+        bita    #$20
+        lbeq    output_ret
         clr     col
         rts
 left
