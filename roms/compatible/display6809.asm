@@ -2750,6 +2750,21 @@ native_lf
 * D318: BS stops at a field boundary, otherwise goes to the
 * previous cell. Compatible JIS ownership bits are not field markers.
 native_bs
+* The descriptor boundaries survive text writes and managed JIS
+* ownership. Test their logical positions before consulting bit 7.
+        tst     col
+        bne     native_bs_marker
+        lda     row
+        beq     move_ret
+        cmpa    region_top
+        beq     move_ret
+        cmpa    region_end
+        beq     move_ret
+        tst     region_res
+        beq     native_bs_marker
+        cmpa    lastrow
+        beq     move_ret
+native_bs_marker
         lbsr    cell_address
         lda     1,x
         anda    #$c0
@@ -2967,6 +2982,7 @@ scroll
         puls    a
         sta     col
         puls    a
+        lbsr    console_field_rows
         lbra    update_start
 
 * Partial-region scroll: preserve the text ring origin. Move
@@ -3015,6 +3031,7 @@ scroll_region_blank
         std     copy_delta
         puls    d
         std     ct_pos
+        lbsr    console_field_rows
         puls    d,x,y,u,pc
 
 clear_all
