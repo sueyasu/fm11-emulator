@@ -2131,9 +2131,11 @@ int main(int argc,char** argv) {
         call(0x05);
         if(m.displaySharedByte(0)!=0 || m.displaySharedByte(4)!=0)return 102;
         out(0x0c);
-        // Stock 6809 ROM's Loading suffix: ESC G 07 ESC . 40 13 13.
+        // Stock 6809 ROM's Loading suffix begins ESC G 07 ESC . 40 13.
         // Both shape arguments must be consumed, not printed as ASCII.
-        for(BYTE c:{0x1b,0x47,0x07,0x1b,0x2e,0x40,0x13,0x13})out(c);
+        // A following 13h starts native repeat and needs two more bytes;
+        // do not leave that unrelated command pending for the next test.
+        for(BYTE c:{0x1b,0x47,0x07,0x1b,0x2e,0x40,0x13})out(c);
         if(d.textCursor().offset!=0 || d.textByte(0)!=0 ||
            d.crtcRegister(10)!=0x40 || d.crtcRegister(11)!=0x13)return 39;
         // Exact CP/M-80 banner suffix: ESC . 67 07 (single raster).
