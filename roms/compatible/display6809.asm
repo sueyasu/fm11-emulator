@@ -111,7 +111,8 @@ sjkey_trail equ $92e5
 editpf equ $92e6          * last cooked byte came from a PF definition
 editlead equ $92e7        * pending PF Shift-JIS lead
 editjis equ $92e8        * native JIS prefix state, 0/1/2
-private_end equ $92e9
+erase_selector equ $92e9  * last console erase region
+private_end equ $92ea
 * Compatible firmware uses the emulator's existing A000..AFDF
 * backing RAM. This table is NOT physical FM-11 RAM. Keep it away
 * from graphics VRAM (both pages may be displayed), external fonts,
@@ -2714,8 +2715,10 @@ jis_prefix_low
         lda     tmpx
         lbra    sj_draw
 native_clear_gfx
-        lbsr    clear_all
-        lbra    erasegfx_fill
+        lda     erase_selector
+        lbsr    erase_text_region
+        lbsr    erasegfx_fill
+        lbra    pf_display
 position
         lda     #3
         sta     state
@@ -3468,6 +3471,17 @@ erase_console_valid
         puls    a
         lbsr    set_attr
         lda     mail+3
+        sta     erase_selector
+        lbsr    erase_text_region
+        lda     end_cmd
+        cmpa    #$0d
+        lbne    erase_console_finish
+        lda     region_hi
+        cmpa    region_lo
+        lbeq    erase_console_finish
+        lbra    erase_console_graphics
+* Shared text erase; A=region selector, does not access mailbox.
+erase_text_region
         clr     region_lo
         ldb     nrows
         stb     region_hi
@@ -3494,7 +3508,7 @@ erase_console_all
 erase_console_range
         lda     region_hi
         suba    region_lo
-        lbeq    done
+        lbeq    erase_text_return
         ldb     ncols
         mul
         pshs    d
@@ -3516,7 +3530,7 @@ erase_console_range
         puls    d
         std     col
         leas    2,s
-        lda     mail+3
+        lda     erase_selector
         cmpa    #1
         bne     erase_console_cursor
         clr     col
@@ -3525,9 +3539,9 @@ erase_console_range
 erase_console_cursor
         lbsr    console_field_rows
         lbsr    update_cursor
-        lda     end_cmd
-        cmpa    #$0d
-        lbne    erase_console_finish
+erase_text_return
+        rts
+erase_console_graphics
         lda     activegfx
         anda    #7
         lbeq    erase_console_finish

@@ -294,6 +294,17 @@ int main(int argc,char** argv) {
         graphicsCall(0x06,{0,1,0,5});
         if(m.displaySharedByte(4)!='U' || m.displaySharedByte(5)!=0x20 ||
            m.displaySharedByte(8)!='L')return 396;
+        // Native 16h reuses the most recent console erase selector.
+        // Keep the outside text and ring origin; graphics fill remains
+        // full-aperture, unlike the region-specific 0Dh command.
+        graphicsCall(0x07,{0,1,0,5,7,5,'U','A','B','C','L'});
+        go(3,3);out(0x16);
+        graphicsCall(0x06,{0,1,0,5});
+        if(m.displaySharedByte(4)!='U' || m.displaySharedByte(5)!=0x20 ||
+           m.displaySharedByte(6)!=0x20 || m.displaySharedByte(7)!=0x20 ||
+           m.displaySharedByte(8)!='L')return 560;
+        consoleParams();
+        if(m.displaySharedByte(3)!=0 || m.displaySharedByte(4)!=2)return 561;
         // Erase above in 400-line mode, leaving lower graphics intact.
         call(0x21,7);call(0x22,0x47);call(0x25,0);
         graphicsCall(0x0d,{2,1,6});
