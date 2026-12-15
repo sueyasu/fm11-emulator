@@ -116,7 +116,8 @@ void Six09Engine::setRegisters(const Six09Registers& r) {
 // are defined in Six09Internal.h so neither path needs extra calls.
 Six09Step Six09Engine::step(unsigned budget) {
     if(!beginStep(budget))return {0,false,wait_};
-    execute_one();
+    try {execute_one();}
+    catch(const Six09DecodeFault&) {containDecodeFault();}
     return finishStep(budget);
 }
 Six09Core::Six09Core(Six09Bus& bus,Six09Model model) {
