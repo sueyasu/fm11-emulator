@@ -149,3 +149,18 @@ This is an extension of the compatible single-row editor, not a claim
 of exact stock DCxx multi-row/field editing semantics. Native JIS-prefix
 editing, multiline prompt/input, and remaining console flags are pending.
 No local assembler or CTest execution.
+
+## ROM budget recovery after 04h editor
+
+The native6309 build reported a negative fill at EFE0h. Keep the
+fixed ANK signature/font and vectors unchanged. Share the ANK and
+Shift-JIS glyph editor and reply chunk path; native mode retains
+literal ANK input/replies. Remove redundant native-only editor code.
+Shorten 314 local long branches/calls where at most 20 instructions
+and no data, origin or conditional assembly directives intervene
+(conservative six-byte instruction bound); excludes the drawing
+kernel template area. This saves 524 instruction bytes in the
+unconditional source in addition to editor deduplication. No local
+assembler available; actual assembled size and regression results
+must be confirmed on both builds. Branch cycle counts can change
+slightly; fixed ROM layout and copied drawing templates are retained.
