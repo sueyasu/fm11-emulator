@@ -16,3 +16,13 @@ fast drawing kernels. Allow 1Ch mode 1 through that path. Test
 horizontal/vertical/diagonal, point, mask PUT and planar rejection.
 No local assembler or CTest run. 23h text composite and remaining
 transfer behavior still require stock ROM analysis.
+
+## Existing regression oracle correction
+
+The RAM-3 failure (return 441, shell status 185) used requested
+color for mode 1. Update the independent expected pixel model to
+use explicitly saved erase color 3. Also update mode 1 expectations
+in the incremental line, solid rectangle and symbol raster tests.
+The latter tests use saved erase color 0, 5 and 0 respectively.
+Keep all existing mode coverage; no ROM changes in this correction.
+Local CTest not run.
