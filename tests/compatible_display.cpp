@@ -1542,6 +1542,29 @@ int main(int argc,char** argv) {
         graphicsCall(0x1d,{2,127,0,66,2,127,0,66});
         if(m.displaySharedByte(3)!=1 || m.displaySharedByte(4)!=0x80)
             return 136;
+        // Mode 1 uses saved erase color, not requested color.
+        // Select B/R/G; erase color 2, overwrite with 7 before drawing.
+        call(0x21,7);call(0x25,2);
+        graphicsCall(0x15,{7,0,0,8,0,60,0,31,0,63,2});
+        graphicsCall(0x15,{4,1,0,8,0,60,0,31,0,60,0});
+        graphicsCall(0x15,{4,1,0,8,0,61,0,8,0,63,0});
+        graphicsCall(0x15,{4,1,0,9,0,61,0,11,0,63,0});
+        graphicsCall(0x17,{1,0,12,0,63,4,1});
+        graphicsCall(0x1c,{0,16,0,61,0,23,0,61,4,1,1,0xa5});
+        if(m.displaySharedByte(0)!=0)return 602;
+        const unsigned addr=60*80+1;
+        if(bus.readPhysicalVram(addr)!=0 ||
+           bus.readPhysicalVram(0x10000+addr)!=0xff ||
+           bus.readPhysicalVram(0x20000+addr)!=0 ||
+           bus.readPhysicalVram(61*80+2)!=0x5a ||
+           bus.readPhysicalVram(0x10000+61*80+2)!=0xff ||
+           bus.readPhysicalVram(0x20000+61*80+2)!=0x5a ||
+           (bus.readPhysicalVram(63*80+1)&0x98)!=0 ||
+           (bus.readPhysicalVram(0x20000+63*80+1)&0x98)!=0)
+            return 603;
+        graphicsCall(0x1e,{0,8,0,60,0,15,0,60,0,1,1,0xff});
+        if(m.displaySharedByte(0)!=0x41)return 604;
+        call(0x25,0);
         // 160 bytes of one plane: 124 + 36, with a 64h continuation.
         call(0x21,1);
         bus.writeMemory(0xafe1,1);

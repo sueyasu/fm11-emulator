@@ -4717,6 +4717,13 @@ gfx_bad
         sta     mail
         lbra    done
 gfx_set_mode
+* Stock ECF1: mode 1 selects saved erase color (DP+7C), not
+* the requested color. Normalize to replace before all kernels.
+        cmpb    #1
+        bne     gfx_mode_color
+        lda     erasemask
+        clrb
+gfx_mode_color
         anda    #7
         sta     gcolor
         stb     gmode
@@ -6696,7 +6703,12 @@ block_put_mode
         cmpa    #5
         lbhi    gfx_bad
         cmpa    #1
+        bne     block_put_mode_valid
+* F6AA planar mode 1 is invalid; mask PUT uses ECF1 color mode.
+        tst     blk_format
         lbeq    gfx_bad
+        lda     #1
+block_put_mode_valid
         sta     blk_mode
         sta     blk_op
         tst     blk_format
