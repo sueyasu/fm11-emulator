@@ -76,3 +76,24 @@ construction; reorder members. Regression injects a failure alongside
 an active step and verifies pause waits and restart clears failure.
 No local build, CTest, GUI fault injection or sanitizer run. No claim
 of recovery from arbitrary native memory corruption or all host faults.
+
+## ROBUST-5: sanitizer and integrated stress verification
+
+User confirmed all tests on 52dd953. Add opt-in FM11_ENABLE_SANITIZERS
+for GCC/Clang ASan and UBSan across all C++ targets. Use separate
+RelWithDebInfo build, no LTO. UBSan errors are fatal. Add deterministic
+machine_guest_stress with four main CPU variants, optional Z80,
+both display models, fast/timed disks, 128/1024 KiB RAM, random ROM/RAM,
+I/O and display register writes, frame capture, resets and parked worker
+restart. Uses synthetic media only; prints seed and round before work.
+
+```sh
+cmake -S . -B build-sanitize -DCMAKE_BUILD_TYPE=RelWithDebInfo -DFM11_BUILD_TESTS=ON -DFM11_ENABLE_SANITIZERS=ON -DFM11_ENABLE_LTO=OFF
+cmake --build build-sanitize -j2
+ctest --test-dir build-sanitize --output-on-failure -j1
+```
+
+Run another seed with build-sanitize/machine_guest_stress 0x12345678.
+No sanitizer suppressions. No local build or test execution in this
+review; completion depends on user results. ASan/UBSan do not establish
+absence of data races; TSan and GUI fault injection remain separate.
