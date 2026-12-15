@@ -638,6 +638,30 @@ int main(int argc,char** argv) {
             if(bus.readPhysicalVram(i)!=0 ||
                bus.readPhysicalVram(0x10000+i)!=0 ||
                bus.readPhysicalVram(0x20000+i)!=0)return 423;
+        // Stock 1Fh wraps to the opposite endpoint, discarding overshoot.
+        for(const unsigned mode : {0x47u,0x07u}) {
+            call(0x22,mode);call(0x25,0);
+            const unsigned bottom=(mode&0x40)?399:199;
+            m.enqueueDisplayKeyCode(0x0030); // step 10
+            m.enqueueDisplayKeyCode(0x0118); // left
+            m.enqueueDisplayKeyCode(0x0116); // up
+            m.enqueueDisplayKeyCode(0x000d);
+            m.enqueueDisplayKeyCode(0x0119); // right
+            m.enqueueDisplayKeyCode(0x0117); // down
+            m.enqueueDisplayKeyCode(0x000d);
+            graphicsCall(0x1f,{7,2,0,3,0,3});
+            if(m.displaySharedByte(0)!=0 ||
+               m.displaySharedByte(4)!=2 || m.displaySharedByte(5)!=127 ||
+               m.displaySharedByte(6)!=(bottom>>8) ||
+               m.displaySharedByte(7)!=(bottom&255) ||
+               m.displaySharedByte(8)!=0 || m.displaySharedByte(9)!=0 ||
+               m.displaySharedByte(10)!=0 || m.displaySharedByte(11)!=0)return 622;
+            for(unsigned i=0;i<32000;++i)
+                if(bus.readPhysicalVram(i)!=0 ||
+                   bus.readPhysicalVram(0x10000+i)!=0 ||
+                   bus.readPhysicalVram(0x20000+i)!=0)return 623;
+        }
+        call(0x22,0x47);
         graphicsCall(0x1f,{7,0,0,100,0,100});
         if(m.displaySharedByte(0)!=0x46)return 424;
         out(0x0c);

@@ -4395,7 +4395,8 @@ char_line_return
 * initial X/Y +5/+7. Return +3=0 and BE coordinate pairs +4.
 * Initial compatible subset: arrow/shift-arrow movement, digits
 * select step 1..10, CR accepts; Ctrl-C cancels. XOR marker removed
-* before each movement or exit. Keep coordinates separate from
+* before each movement or exit. Movement wraps at screen edges.
+* Keep coordinates separate from
 * gfx_line/pixel scratch. 200-line clipping follows active mode.
 cmd_graphics_cursor
         tst     keyalloc
@@ -4464,32 +4465,55 @@ cursor_gfx_right
         lbsr    cursor_gfx_marker
         ldd     gfirstx
         addd    copy_delta
-        std     gfirstx
-        bra     cursor_gfx_move
+        cmpd    #639
+        bls     cursor_gfx_store_x
+        ldd     #0
+        bra     cursor_gfx_store_x
 cursor_gfx_left
         lbsr    cursor_gfx_marker
         ldd     gfirstx
         subd    copy_delta
+        bpl     cursor_gfx_store_x
+        ldd     #639
+cursor_gfx_store_x
         std     gfirstx
         bra     cursor_gfx_move
 cursor_gfx_up
         lbsr    cursor_gfx_marker
         ldd     gfirsty
         subd    copy_delta
-        std     gfirsty
-        bra     cursor_gfx_move
+        bpl     cursor_gfx_store_y
+        lda     displaygfx
+        bita    #$40
+        beq     cursor_gfx_up_low
+        ldd     #399
+        bra     cursor_gfx_store_y
+cursor_gfx_up_low
+        ldd     #199
+        bra     cursor_gfx_store_y
 cursor_gfx_down
         lbsr    cursor_gfx_marker
+        lda     displaygfx
+        bita    #$40
+        bne     cursor_gfx_down_high
         ldd     gfirsty
         addd    copy_delta
+        cmpd    #199
+        bra     cursor_gfx_down_check
+cursor_gfx_down_high
+        ldd     gfirsty
+        addd    copy_delta
+        cmpd    #399
+cursor_gfx_down_check
+        bls     cursor_gfx_store_y
+        ldd     #0
+cursor_gfx_store_y
         std     gfirsty
 cursor_gfx_move
-        ldx     #gfirstx
-        lbsr    gfx_clamp
-        bsr     cursor_gfx_marker
+        lbsr    cursor_gfx_marker
         lbra    cursor_gfx_wait
 cursor_gfx_accept
-        bsr     cursor_gfx_marker
+        lbsr    cursor_gfx_marker
         ldx     blk_ptr
         ldd     gfirstx
         std     ,x++
@@ -4498,10 +4522,10 @@ cursor_gfx_accept
         stx     blk_ptr
         dec     blk_count
         beq     cursor_gfx_finish
-        bsr     cursor_gfx_marker
+        lbsr    cursor_gfx_marker
         lbra    cursor_gfx_wait
 cursor_gfx_cancel
-        bsr     cursor_gfx_marker
+        lbsr    cursor_gfx_marker
 cursor_gfx_bad
         lbra    cooked_denied
 cursor_gfx_finish
