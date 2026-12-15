@@ -5217,24 +5217,6 @@ styled_h_set_repeat
         sta     fastn
         lbeq    styled_h_set_last
         ldb     gpattern
-        ifdef   NATIVE6309
-        tfr     b,e
-        tfr     b,f
-styled_h_set_words
-        lda     fastn
-        cmpa    #2
-        blo     styled_h_set_tail
-        ldd     ,x
-        orr    w,d
-        std     ,x++
-        leay    2,y
-        dec     fastn
-        dec     fastn
-        bne     styled_h_set_words
-        lbra     styled_h_set_last
-styled_h_set_tail
-        tfr     e,b
-        endc
 styled_h_set_middle
         tfr     b,a
         ora     ,x
@@ -5260,24 +5242,6 @@ styled_h_clear_repeat
         lbeq    styled_h_clear_last
         ldb     gpattern
         comb
-        ifdef   NATIVE6309
-        tfr     b,e
-        tfr     b,f
-styled_h_clear_words
-        lda     fastn
-        cmpa    #2
-        blo     styled_h_clear_tail
-        ldd     ,x
-        andr    w,d
-        std     ,x++
-        leay    2,y
-        dec     fastn
-        dec     fastn
-        bne     styled_h_clear_words
-        lbra     styled_h_clear_last
-styled_h_clear_tail
-        tfr     e,b
-        endc
 styled_h_clear_middle
         tfr     b,a
         anda     ,x
@@ -5302,24 +5266,6 @@ styled_h_xor_repeat
         sta     fastn
         lbeq    styled_h_xor_last
         ldb     gpattern
-        ifdef   NATIVE6309
-        tfr     b,e
-        tfr     b,f
-styled_h_xor_words
-        lda     fastn
-        cmpa    #2
-        blo     styled_h_xor_tail
-        ldd     ,x
-        eorr    w,d
-        std     ,x++
-        leay    2,y
-        dec     fastn
-        dec     fastn
-        bne     styled_h_xor_words
-        lbra     styled_h_xor_last
-styled_h_xor_tail
-        tfr     e,b
-        endc
 styled_h_xor_middle
         tfr     b,a
         eora     ,x
@@ -5723,24 +5669,6 @@ fast_rect_left
         lda     fastctl
         sta     $afe1
         lda     #$ff
-        ifdef   NATIVE6309
-* The last byte has its own edge mask. Write only complete
-* four-byte groups strictly before it, then the 0..3 byte tail.
-        ldq     #$ffffffff
-fast_rect_q
-        ldb     fastn
-        cmpb    #5
-        blo     fast_rect_q_tail
-        ldb     #$ff
-        stq     ,x
-        leax    4,x
-        ldb     fastn
-        subb    #4
-        stb     fastn
-        bra     fast_rect_q
-fast_rect_q_tail
-        lda     #$ff
-        endc
 fast_rect_bulk
         ldb     fastn
         cmpb    #1
@@ -8448,21 +8376,6 @@ kanji_wrapped
 * Separate loops avoid an attribute test and stack traffic per raster.
 kanji_raster
         lbsr    font_next_jis
-        ifdef   NATIVE6309
-        cmpx    #$7fff
-        beq     kanji_raster_split
-        std     ,x
-        bra     kanji_raster_step
-kanji_raster_split
-        sta     ,x
-        stb     >0
-kanji_raster_step
-        leax    80,x
-        cmpx    #$8000
-        blo     kanji_raster_next
-        leax    -32768,x
-kanji_raster_next
-        else
         sta     ,x+
         cmpx    #$8000
         blo     kanji_raster_right
@@ -8473,7 +8386,6 @@ kanji_raster_right
         tfr     x,d
         anda    #$7f
         tfr     d,x
-        endc
         leay    -1,y
         bne     kanji_raster
         rts
@@ -8485,21 +8397,6 @@ kanji_reverse
         coma
         comb
         endc
-        ifdef   NATIVE6309
-        cmpx    #$7fff
-        beq     kanji_reverse_split
-        std     ,x
-        bra     kanji_reverse_step
-kanji_reverse_split
-        sta     ,x
-        stb     >0
-kanji_reverse_step
-        leax    80,x
-        cmpx    #$8000
-        blo     kanji_reverse_next
-        leax    -32768,x
-kanji_reverse_next
-        else
         sta     ,x+
         cmpx    #$8000
         blo     kanji_reverse_right
@@ -8510,7 +8407,6 @@ kanji_reverse_right
         tfr     x,d
         anda    #$7f
         tfr     d,x
-        endc
         leay    -1,y
         bne     kanji_reverse
         rts
@@ -8801,25 +8697,6 @@ erase_metadata_done
         clra
         lbsr    kanji_plane_control
         ldy     #16
-        ifdef   NATIVE6309
-        clrd
-erase_raster
-        cmpx    #$7fff
-        beq     erase_split
-        std     ,x
-        bra     erase_step
-erase_split
-        sta     ,x
-        stb     >0
-erase_step
-        leax    80,x
-        cmpx    #$8000
-        blo     erase_next
-        leax    -32768,x
-erase_next
-        leay    -1,y
-        bne     erase_raster
-        else
 erase_raster
         clra
         clrb
@@ -8835,7 +8712,6 @@ erase_right
         tfr     d,x
         leay    -1,y
         bne     erase_raster
-        endc
 * Both text cells were transparent blank cells; no stale glyph remains.
 erase_one_done
         puls    d,x,y,u,pc

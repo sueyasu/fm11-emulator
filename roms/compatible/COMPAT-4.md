@@ -52,3 +52,11 @@ fill and TFM paths. The fixed EFE0 metadata and ANK area remain
 unchanged. Composite dispatch returns directly for graphics-only
 requests. Local assembler unavailable; exact remaining bytes not
 measured. User build must confirm both variants fit.
+
+The first reduction still overflowed the native build. Remove the
+optional 6309 word-at-a-time patterned horizontal loops and Q bulk
+rectangle loop; use the already tested fast byte kernels in both
+builds. Share the compact glyph raster wrap loops as well. Native
+mode, native address arithmetic, RAM-generated drawing kernel and
+TFM remain. This trades some 6309 throughput for ROM space; no local
+assembly or measured headroom is available.
