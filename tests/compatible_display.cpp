@@ -1611,16 +1611,30 @@ int main(int argc,char** argv) {
         graphicsCall(0x23,{0,9,0,76,0,13,0,76,2,1,4,0,0,0,0,0,0,0});
         if(m.displaySharedByte(0)!=0 || m.displaySharedByte(3)!=1 ||
            m.displaySharedByte(4)!=0xa0)return 141;
-        // A known ANK raster, selected by text color independently
-        // of the graphics predicate. Read the actual embedded font.
+        // The fixture has alternating raw 8x16 rows 01h/40h.
+        // In 400-line mode text row 4 starts at raster 64, and
+        // individual MSB-left rows are 80h/02h (not READ FONT's
+        // merged 8-row representation 82h).
+        call(0x22,0x47);
         graphicsCall(0x09,{1,4,1,4,0,2,7,'A'});
-        graphicsCall(0x28,{0,'A'});
-        const BYTE ankRow=m.displaySharedByte(3);
-        graphicsCall(0x23,{0,8,0,32,0,15,0,32,0,0,0,0,0,0,0,0,0,1,7});
-        if(m.displaySharedByte(0)!=0 || m.displaySharedByte(3)!=1 ||
-           m.displaySharedByte(4)!=ankRow)return 142;
-        graphicsCall(0x23,{0,8,0,32,0,15,0,32,0,0,0,0,0,0,0,0,0,1,8});
+        if(m.displaySharedByte(0)!=0)return 142;
+        for(unsigned y=64;y<=65;++y) {
+            graphicsCall(0x23,{0,8,0,BYTE(y),0,15,0,BYTE(y),
+                                0,0,0,0,0,0,0,0,0,1,7});
+            const BYTE expected=y==64?0x80:0x02;
+            if(m.displaySharedByte(0)!=0 || m.displaySharedByte(3)!=1 ||
+               m.displaySharedByte(4)!=expected) {
+                std::cerr<<"23h text raster: y="<<y
+                         <<" result="<<unsigned(m.displaySharedByte(0))
+                         <<" count="<<unsigned(m.displaySharedByte(3))
+                         <<" data="<<unsigned(m.displaySharedByte(4))
+                         <<" expected="<<unsigned(expected)<<'\n';
+                return 142;
+            }
+        }
+        graphicsCall(0x23,{0,8,0,64,0,15,0,64,0,0,0,0,0,0,0,0,0,1,8});
         if(m.displaySharedByte(0)!=0x41)return 605;
+        graphicsCall(0x09,{1,4,1,4,0,2,7,' '});
         // Explicit multi-chunk PUT: initial block 114 bytes, then
         // continuation 46 bytes. One active plane, two 80-byte rows.
         call(0x21,1);
