@@ -1,7 +1,6 @@
 #include "Main8088Board.h"
 #include <array>
 #include <iostream>
-#include <stdexcept>
 
 // Intel 8088 undocumented opcode D6h (SALC).
 // AL is set from the carry flag, AH/FLAGS are unchanged,
@@ -45,11 +44,10 @@ int main() {
     const std::array<WORD,4> seg{0,0x1000,0,0};
     auto& cpu=static_cast<Main8088Board::Core&>(v20.cpu());
     cpu.setConformanceState(regs,seg,0,2);
-    try {
-        cpu.executeOne();
-    } catch(const std::runtime_error&) {
-        return 0; // V20 behavior intentionally not changed.
-    }
+    cpu.executeOne();
+    // Unsupported V20 decoding must stop only the guest CPU.
+    if(cpu.faultReason() && cpu.halted() && cpu.waitingForInterrupt())
+        return 0;
     std::cerr<<"unexpected V20 SALC acceptance\n";
     return 6;
 }
