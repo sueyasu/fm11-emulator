@@ -164,3 +164,17 @@ unconditional source in addition to editor deduplication. No local
 assembler available; actual assembled size and regression results
 must be confirmed on both builds. Branch cycle counts can change
 slightly; fixed ROM layout and copied drawing templates are retained.
+
+## Native JIS-prefix editing and extraction
+
+Extend 04h to accept the already-supported console 01h + JIS pair
+protocol whenever primary mode is 1 or FF. The shared glyph editor
+handles the record atomically. In mode 1 return 01h + JIS in 04h/05h
+and literal ANK; mode FF retains Shift-JIS output. This is a symmetric
+extension of the compatible console protocol; exact stock native
+line-reply encoding has not been independently confirmed in this
+batch. Test native input, movement, deletion and 05h readback.
+The 80-cell upper bound fits the existing workspace and byte count
+(maximum 243 bytes in native mode, smaller for the actual 40/80
+geometry). No local assembly or CTest execution. Multiline field
+editing and remaining flags are still pending.

@@ -110,7 +110,8 @@ sjkey_pending equ $92e4   * second byte of a converted ordinary key
 sjkey_trail equ $92e5
 editpf equ $92e6          * last cooked byte came from a PF definition
 editlead equ $92e7        * pending PF Shift-JIS lead
-private_end equ $92e8
+editjis equ $92e8        * native JIS prefix state, 0/1/2
+private_end equ $92e9
 * Compatible firmware uses the emulator's existing A000..AFDF
 * backing RAM. This table is NOT physical FM-11 RAM. Keep it away
 * from graphics VRAM (both pages may be displayed), external fonts,
@@ -1311,11 +1312,14 @@ edit_begin
 sjedit_begin
         clr     editold
         clr     editlead
+        clr     editjis
 sjedit_wait
         lbsr    service_blocked_events
         lbsr    cooked_dequeue
         tsta
         bne     sjedit_wait
+        tst     editjis
+        lbne    sjedit_jis_arg
         tst     editlead
         beq     sjedit_key
         lda     editlead
@@ -1333,7 +1337,26 @@ sjedit_wait
         tfr     a,b
         clra
         lbra    sjedit_store
+sjedit_jis_arg
+        lda     editjis
+        cmpa    #1
+        bne     sjedit_jis_low
+        stb     editlead
+        inc     editjis
+        lbra    sjedit_wait
+sjedit_jis_low
+        clr     editjis
+        lda     editlead
+        clr     editlead
+        lbra    sjedit_validate
 sjedit_key
+        cmpb    #1
+        bne     sjedit_control
+        tst     sjmode
+        beq     sjedit_control
+        inc     editjis
+        lbra    sjedit_wait
+sjedit_control
         cmpb    #$0d
         lbeq    sjedit_finish
         cmpb    #3
@@ -1547,6 +1570,14 @@ sjedit_encode_loop
         ldd     ,x++
         tsta
         beq     sjedit_encode_ank
+        tst     sjmode
+        bmi     sjedit_encode_jis
+        pshs    d
+        lda     #1
+        sta     ,u+
+        puls    d
+        bra     sjedit_encode_pair
+sjedit_encode_jis
         lbsr    sj_encode_jis
         bra     sjedit_encode_pair
 sjedit_encode_ank
@@ -1612,7 +1643,7 @@ edit_encode_done
 * The shared 04h encoder emits the coordinate prefix for nonempty rows.
 cmd_read_line
         tst     sjmode
-        lbmi    sj_read_line
+        lbne    sj_read_line
         lda     editstatus
         sta     mail+3
         ldd     col
@@ -1678,7 +1709,16 @@ sj_read_cell
         cmpa    #1
         bne     sj_read_ank
         lbsr    kanji_code_read
+        tst     sjmode
+        bmi     sj_read_jis_sjis
+        pshs    d
+        lda     #1
+        sta     ,u+
+        puls    d
+        bra     sj_read_jis_store
+sj_read_jis_sjis
         lbsr    sj_encode_jis
+sj_read_jis_store
         std     ,u++
         tfr     u,y
         bra     sj_read_next
@@ -1689,6 +1729,8 @@ sj_read_ank
 sj_read_nonzero
         cmpa    #$20
         beq     sj_read_space
+        tst     sjmode
+        bpl     sj_read_single
         ldb     #$f9
         lbsr    sj_encode_ank
         bcc     sj_read_single

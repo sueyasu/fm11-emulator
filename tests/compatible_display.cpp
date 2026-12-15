@@ -2204,6 +2204,26 @@ int main(int argc,char** argv) {
         for(unsigned i=0;i<sizeof(edit40);++i)
             if(m.displaySharedByte(5+i)!=edit40[i])return 552;
         graphicsCall(0x01,{7,80,25,0,0,0,1});
+        // Native JIS mode: 01h + row + column is a single glyph.
+        call(0x37,1);
+        graphicsCall(0x2a,{10,5,'A',1,0x24,0x22,'B'});
+        go(0,10);startJapaneseEdit();editKey(0x010a);
+        if(d.textCursor().offset!=(10*80+4)*2)return 553;
+        editKey(0x1d);
+        if(d.textCursor().offset!=(10*80+3)*2)return 554;
+        editKey(0x0d);wait();
+        const BYTE nativeEdit[]={0x12,10,0,'A',1,0x24,0x22,'B'};
+        if(m.displaySharedByte(4)!=sizeof(nativeEdit))return 555;
+        for(unsigned i=0;i<sizeof(nativeEdit);++i)
+            if(m.displaySharedByte(5+i)!=nativeEdit[i])return 556;
+        go(0,10);call(0x05);
+        if(m.displaySharedByte(4)!=sizeof(nativeEdit))return 557;
+        for(unsigned i=0;i<sizeof(nativeEdit);++i)
+            if(m.displaySharedByte(5+i)!=nativeEdit[i])return 558;
+        go(0,11);startJapaneseEdit();editKey(0x010a);
+        editKey(0x1d);editKey(8);editKey(0x0d);wait();
+        if(m.displaySharedByte(4)!=5 || m.displaySharedByte(8)!='A' ||
+           m.displaySharedByte(9)!='B')return 559;
         call(0x2a,10,0);
         call(0x37,0);
         out(0x0c);
