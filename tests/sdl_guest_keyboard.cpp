@@ -21,6 +21,14 @@ int main()
     }
     if(sdlGuestKeyCode(SDLK_LEFT,0)!=0x0118 ||
        sdlGuestKeyCode(SDLK_BACKSPACE,0)!=8)return 2;
+    // Shifted arrows are group 30h, not the shifted PF group 20h.
+    if(sdlGuestKeyCode(SDLK_UP,KMOD_SHIFT)!=0x0136 ||
+       sdlGuestKeyCode(SDLK_DOWN,KMOD_SHIFT)!=0x0137 ||
+       sdlGuestKeyCode(SDLK_LEFT,KMOD_SHIFT)!=0x0138 ||
+       sdlGuestKeyCode(SDLK_RIGHT,KMOD_SHIFT)!=0x0139 ||
+       sdlGuestKeyCode(SDLK_UP,0)!=0x0116 ||
+       sdlGuestKeyCode(SDLK_DOWN,0)!=0x0117 ||
+       sdlGuestKeyCode(SDLK_RIGHT,0)!=0x0119)return 12;
     if(!allowed(SDLK_a,KMOD_CTRL,true) ||
        sdlGuestKeyCode(SDLK_a,KMOD_CTRL)!=1)return 3;
     // Printable text is delivered only via SDL_TEXTINPUT; no duplicate.
