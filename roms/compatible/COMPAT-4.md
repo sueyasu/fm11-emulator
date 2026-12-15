@@ -115,3 +115,15 @@ complete stock alias/wrap behavior across different origins.
 Tests cover broadcast, multi-source identity, clipping and invalid
 start. ROM size and CTest not measured locally. 1Fh, line and PAINT
 comparison remain in COMPAT-4.
+
+## 1Fh graphics cursor movement
+
+Stock BD1F dispatches the graphics cursor; BE1F..BE68 applies
+step movement and wraps to the opposite endpoint rather than
+clamping or preserving overshoot. The digit zero selects ten.
+Use cursor-specific wrapping without altering general graphics
+coordinate clipping. Test all four edges with step ten in both
+200/400-line modes and check XOR marker cleanup. Initial position,
+marker intersection, key/event handling and stock cancellation
+behavior are not established by this change. Local ROM assembly
+and CTest not run; line and PAINT comparison remain.
