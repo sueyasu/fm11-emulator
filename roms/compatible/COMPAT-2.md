@@ -222,3 +222,17 @@ descriptor markers still share a physical bit and cannot yet be
 distinguished. No change to character/attribute write semantics.
 Tests cover region change, inline marker retention and BS across
 an obsolete boundary. No local assembly or CTest execution.
+
+## Inline boundary limit for 04h
+
+Determine the exclusive edit limit by scanning from the editable origin
+through the current physical row for the next ordinary bit-7 field
+marker (exclude bit-6 managed JIS ownership). Use that limit for
+append and replacement, including changes in glyph width. Preserve
+existing single-row capacity and permit the cursor at the boundary
+without writing there. Test a mixed PF definition rejected at an inline
+marker, followed by ANK input filling the field, and verify that the
+following text/marker survives. This does not yet make explicit markers
+persistent through arbitrary writes or implement multiline editing;
+exact stock field editing behavior remains to be compared. No local
+assembler or CTest execution.

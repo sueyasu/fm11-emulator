@@ -113,7 +113,8 @@ editlead equ $92e7        * pending PF Shift-JIS lead
 editjis equ $92e8        * native JIS prefix state, 0/1/2
 erase_selector equ $92e9  * last console erase region
 field_remove equ $92ea   * descriptor walker operation, zero=set
-private_end equ $92eb
+editlimit equ $92eb      * exclusive editable cell boundary (cursor may reach it)
+private_end equ $92ec
 * Compatible firmware uses the emulator's existing A000..AFDF
 * backing RAM. This table is NOT physical FM-11 RAM. Keep it away
 * from graphics VRAM (both pages may be displayed), external fonts,
@@ -1312,6 +1313,30 @@ edit_begin
 * 00xx=ANK, otherwise JIS. Indices count glyphs; cursor counts cells.
 * Raw keyboard ANK is literal; PF definitions are encoded byte streams.
 sjedit_begin
+* Stop before the next explicit field boundary on this physical row.
+* The origin itself may be a field marker; managed JIS right halves
+* have bit 6 set and are not field boundaries.
+        lda     lastcol
+        sta     editlimit
+        lda     col
+sjedit_limit_scan
+        inca
+        cmpa    editlimit
+        bhs     sjedit_limit_done
+        sta     col
+        lbsr    cell_address
+        lda     1,x
+        anda    #$c0
+        cmpa    #$80
+        beq     sjedit_limit_found
+        lda     col
+        bra     sjedit_limit_scan
+sjedit_limit_found
+        lda     col
+        sta     editlimit
+sjedit_limit_done
+        lda     editorg
+        sta     col
         clr     editold
         clr     editlead
         clr     editjis
@@ -1419,7 +1444,7 @@ sjedit_capacity
         addb    ,s+
         tfr     b,a
         adda    editorg
-        cmpa    lastcol
+        cmpa    editlimit
         bhi     sjedit_reject
         puls    d
         std     ,x

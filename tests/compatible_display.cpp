@@ -2236,6 +2236,18 @@ int main(int argc,char** argv) {
         for(unsigned i=0;i<sizeof(edit40);++i)
             if(m.displaySharedByte(5+i)!=edit40[i])return 552;
         graphicsCall(0x01,{7,80,25,0,0,0,1});
+        // An explicit inline field boundary limits the editable span.
+        // A wide PF glyph must not overwrite the following field.
+        call(0x37,0xff);
+        go(4,12);out('Z');go(4,12);out(0x11);out(7);
+        graphicsCall(0x2a,{10,3,'A',0x82,0xa0});
+        go(2,12);startJapaneseEdit();editKey(0x010a);
+        if(d.textCursor().offset!=(12*80+3)*2)return 567;
+        editKey('B');editKey('C');editKey(0x0d);wait();
+        if(m.displaySharedByte(4)!=5 ||
+           m.displaySharedByte(8)!='A' || m.displaySharedByte(9)!='B' ||
+           d.textByte((12*80+4)*2)!='Z' ||
+           !(d.textByte((12*80+4)*2+1)&0x80))return 568;
         // Native JIS mode: 01h + row + column is a single glyph.
         call(0x37,1);
         graphicsCall(0x2a,{10,5,'A',1,0x24,0x22,'B'});
