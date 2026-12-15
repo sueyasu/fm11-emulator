@@ -1902,11 +1902,11 @@ pf_define_next
         bne     pf_define_loop
 * X is the end of the modified slot. Only cancel an expansion
 * whose remaining bytes point into this slot.
-        cmpx    pf_ptr
-        bls     pf_define_done
-        leax    -15,x
-        cmpx    pf_ptr
-        bhi     pf_define_done
+        leax    -16,x
+        tfr     x,d
+        eorb    pf_ptr+1
+        andb    #$f0
+        bne     pf_define_done
         clr     pf_left
 pf_define_done
         puls    cc
@@ -1961,14 +1961,12 @@ pf_irq_store
 * Consume one expanded character, or one ordinary FIFO entry.
 * Raw 2Dh continues to use dequeue_key without translating PF.
 cooked_dequeue
-        clr     cook_sjis
-        lda     end_cmd
-        cmpa    #$29
-        bne     cooked_dequeue_begin
+        clra
+        bra     cooked_dequeue_mode
 cooked_dequeue_wire
         lda     #1
+cooked_dequeue_mode
         sta     cook_sjis
-cooked_dequeue_begin
         clr     editpf
         tst     cook_sjis
         beq     cooked_dequeue_pf
@@ -2096,7 +2094,7 @@ cmd_cooked
         andcc   #$bf
 cooked_poll
         lbsr    service_blocked_events
-        lbsr    cooked_dequeue
+        lbsr    cooked_dequeue_wire
         cmpa    #$80
         bne     cooked_ready
         lda     ,s
@@ -7545,25 +7543,14 @@ erasegfx_fill
         beq     erasegfx_loop_start
         ldy     #$8000
 erasegfx_loop_start
-        ifdef   NATIVE6309
-* 16-byte blocks, Y is the exclusive end of the selected aperture.
-* No read from graphics VRAM, no writes across the page boundary.
-        ldq     #$ffffffff
+* Both builds use a compact four-byte unrolled word store.
+* Y is the aperture length (4000h or 8000h), divisible by four.
+        ldd     #$ffff
 erasegfx_loop
-        stq     ,x
-        stq     4,x
-        stq     8,x
-        stq     12,x
-        leax    16,x
-        cmpr    y,x
+        std     ,x++
+        std     ,x++
+        leay    -4,y
         bne     erasegfx_loop
-        else
-        lda     #$ff
-erasegfx_loop
-        sta     ,x+
-        leay    -1,y
-        bne     erasegfx_loop
-        endc
 erasegfx_done
         rts
 

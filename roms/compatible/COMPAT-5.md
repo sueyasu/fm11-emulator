@@ -47,3 +47,16 @@ mask changes, raw allocation with flag 12, independent PF IRQ,
 raw order and return to cooked delivery on release. No changes to
 FIFO capacities or interrupt routing hardware. Local assembler and
 CTest not run; verify ROM size. Completion/continuation review remains.
+
+## ROM budget correction
+
+User reported native 6309 payload exceeding EFE0 after 4665f90.
+Compact PF slot identity comparison using aligned 16-byte slots at
+9200..929F. Select cooked wire decoding explicitly at the 29h and
+event call sites rather than testing end_cmd. Share a compact
+four-byte unrolled word-store erase loop across CPU variants;
+retains write-only VRAM access and exact page extent, but trades
+some native erase throughput for space. Existing erase, PF and
+keyboard regressions retained. Fixed metadata/font/vector positions
+unchanged. Local assembly and CTest unavailable; actual headroom
+not measured.
