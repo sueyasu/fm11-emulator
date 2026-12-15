@@ -194,3 +194,19 @@ order and descriptor semantics are not yet claimed. Tests cover
 region-only 16h, outside text preservation and cursor home. No local
 assembler or CTest execution. Multiline editing and remaining flags
 are pending.
+
+## Logical descriptor boundaries during BS and scroll
+
+The existing D318-compatible BS check used the physical attribute
+marker only, which ordinary writes and managed JIS ownership can
+replace. Recognize the already-established CF08 descriptor positions
+from logical row/column before the existing explicit marker test.
+Refresh descriptor markers after full and partial scroll using the
+existing helper (never set bit 7 on managed JIS cells). Do not preserve
+bit 7 on every ordinary character write: existing console attribute
+ABI and F-BASIC/FM Calc tests expect the written attribute. Explicit
+inline 11h marker lifetime, stale markers after region changes,
+multiline editing and exact stock scroll semantics remain pending.
+Regression checks overwritten region start, crossing an interior
+row, and restored markers after partial scroll. No local build or
+CTest execution.

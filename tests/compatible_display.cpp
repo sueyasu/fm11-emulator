@@ -285,7 +285,16 @@ int main(int argc,char** argv) {
         if(!(d.textByte(2*160+1)&0x80) ||
            !(d.textByte(5*160+1)&0x80) ||
            (d.textByte(3*160+1)&0x80))return 468;
+        // A normal write replaces the attribute byte at a boundary.
+        // BS still must stop at the logical start of the region.
+        go(0,2);out('A');go(0,2);out(8);call(0x0a);
+        if(m.displaySharedByte(3)!=0 || m.displaySharedByte(4)!=2)return 562;
+        // An interior row is not a descriptor boundary.
+        go(0,3);out(8);call(0x0a);
+        if(m.displaySharedByte(3)!=79 || m.displaySharedByte(4)!=2)return 563;
         go(0,4);out(0x0a);
+        if(!(d.textByte(2*160+1)&0x80) ||
+           !(d.textByte(5*160+1)&0x80))return 564;
         graphicsCall(0x06,{0,1,0,5});
         const char regionExpected[]={'U','B','C',' ','L'};
         for(unsigned i=0;i<5;++i)
