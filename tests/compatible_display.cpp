@@ -303,7 +303,7 @@ int main(int argc,char** argv) {
         if(m.displaySharedByte(4)!='U' || m.displaySharedByte(5)!=0x20 ||
            m.displaySharedByte(6)!=0x20 || m.displaySharedByte(7)!=0x20 ||
            m.displaySharedByte(8)!='L')return 560;
-        consoleParams();
+        call(0x0a);
         if(m.displaySharedByte(3)!=0 || m.displaySharedByte(4)!=2)return 561;
         // Erase above in 400-line mode, leaving lower graphics intact.
         call(0x21,7);call(0x22,0x47);call(0x25,0);
