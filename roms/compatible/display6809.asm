@@ -3069,15 +3069,19 @@ console_vertical
         fcb     $19,2,$14,$14,0,9,$15,0,$14,$14,0,19
 
 * E184 PF display: ten fields, 7+1 (80 columns) or 3+1 (40).
-* Use the normal/interrupt reverse colors from the stock defaults.
-* E1B6..E1FC copies raw PF bytes when the conversion mode is off.
-* Converted DBCS fields still require the stock 37h mode semantics.
+* Raw mode copies bytes literally. SJIS mode uses the shared decoder,
+* never the console control parser; a wide glyph may not cross a field.
 pf_display
         tst     region_res
-        beq     pf_display_return
+        lbeq    pf_display_return
         pshs    d,x,y,u
         ldd     col
         pshs    d
+        lda     attr
+        ldb     $afe1
+        pshs    d
+        lda     kdrawmode
+        pshs    a
         clr     col
         lda     lastrow
         sta     row
@@ -3090,10 +3094,10 @@ pf_display
         ldb     ncols
         lbsr    erase_range
 pf_display_address
-        lbsr    cell_address
         ldu     #pf_table
-        ldy     #10
-        leas    -3,s
+        leas    -4,s       * cells left, bytes left, width, slots left
+        lda     #10
+        sta     3,s
         lda     #7
         ldb     ncols
         cmpb    #80
@@ -3102,58 +3106,122 @@ pf_display_address
 pf_display_width
         sta     2,s
 pf_display_slot
-        lda     ,u
+        lda     ,u+
         ldb     #$0d
         bita    #$80
         beq     pf_display_attr
         ldb     #$0b
 pf_display_attr
-        stb     1,s
+        stb     attr
         anda    #$7f
+        sta     1,s
+        lda     2,s
         sta     ,s
-        ldb     2,s
-        pshs    b
-        leau    1,u
 pf_display_cell
-        clra
         tst     1,s
-        beq     pf_display_blank
+        lbeq    pf_display_blank
         dec     1,s
         lda     ,u+
-pf_display_blank
-        ldb     2,s
-        bsr     pf_display_store
+        tst     sjmode
+        lbpl    pf_display_ank
+        lbsr    sj_is_lead
+        lbcc    pf_display_ank
+        tst     1,s
+        lbeq    pf_display_blank
+        dec     1,s
+        ldb     ,u+
+        cmpb    #$40
+        lblo    pf_display_blank
+        cmpb    #$fc
+        lbhi    pf_display_blank
+        cmpb    #$7f
+        lbeq    pf_display_blank
+        lbsr    sj_decode_pair
+        bcc     pf_display_ank
+* In 40-column mode a JIS glyph occupies one logical cell.
+* At the last 80-column cell, blank instead of wrapping or drawing
+* into the separator. Keep the PF pointer across font/raster calls.
+        pshs    d
+        lda     ncols
+        cmpa    #40
+        beq     pf_display_jis_fit
+        lda     2,s
+        cmpa    #2
+        blo     pf_display_jis_clip
+pf_display_jis_fit
+        puls    d
+        std     kanji_jis
+        pshs    u
+        lbsr    font_select_jis
+        bcs     pf_display_jis_bad
+        clr     kdrawmode
+        lbsr    draw_kanji
+        puls    u
+        lda     ncols
+        cmpa    #40
+        beq     pf_display_advance
+        inc     col
         dec     ,s
-        bne     pf_display_cell
-        leas    1,s
-* U advanced only for displayed definition bytes. Round up to
-* the next 16-byte PF slot using the aligned table base.
+        bra     pf_display_advance
+pf_display_jis_bad
+        puls    u
+        lda     ncols
+        cmpa    #40
+        lbeq    pf_display_blank
+        clra
+        lbsr    pf_display_store
+        inc     col
+        dec     ,s
+        bra     pf_display_blank
+pf_display_jis_clip
+        leas    2,s
+pf_display_blank
+        clra
+pf_display_ank
+        bsr     pf_display_store
+pf_display_advance
+        inc     col
+        dec     ,s
+        lbne    pf_display_cell
+* U cannot advance more than 14 bytes in a field (7 cells).
+* Round up to the next aligned 16-byte definition slot.
         tfr     u,d
         andb    #$f0
         addd    #16
         tfr     d,u
+        clr     attr
         clra
-        clrb
         bsr     pf_display_store
-        leay    -1,y
-        bne     pf_display_slot
-        leas    3,s
-* E216..E21C marks the start of the PF row as a field boundary.
+        inc     col
+        dec     3,s
+        lbne    pf_display_slot
+        leas    4,s
+* Preserve private JIS ownership: bit7 on a left glyph cell would
+* incorrectly mark it as a right half. Only mark ordinary PF cells.
+        clr     col
         lbsr    cell_address
         lda     1,x
+        bita    #$40
+        bne     pf_display_restore
         ora     #$80
         sta     1,x
+pf_display_restore
+        puls    a
+        sta     kdrawmode
+        puls    d
+        sta     attr
+        stb     $afe1
         puls    d
         std     col
         puls    d,x,y,u
 pf_display_return
         rts
 pf_display_store
-        std     ,x++
-        cmpx    #$9000
-        blo     pf_display_store_done
-        ldx     #$8000
-pf_display_store_done
+        pshs    a
+        lbsr    cell_address
+        puls    a
+        ldb     attr
+        std     ,x
         rts
 
 geometry_store

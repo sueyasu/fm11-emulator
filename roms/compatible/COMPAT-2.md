@@ -114,3 +114,23 @@ trail, as stock E34D does not clear DP+9D. The 04h editor remains
 unconverted; PF display conversion remains pending. Tests cover
 both leads, raw bypass, retained settings, pending reset, peek/count,
 and PF byte preservation. No local build or CTest execution.
+
+## Converted PF display
+
+Re-read supplied 20 KiB standard ROM E184..E227 and EB71..EBE7.
+E1BA tests DP+9C bit7 to select converted vs literal PF records;
+E1BE calls the lead classifier and E1CD calls the shared pair
+converter. E1F0..E1F9 suppresses a wide glyph at the field edge.
+Compatible PF rendering now uses sj_is_lead/sj_decode_pair in
+Shift-JIS mode, with managed JIS raster/metadata and direct ANK
+output, never the ordinary console control parser. Field widths
+remain 7+1/3+1 cells. Invalid or truncated pairs are blanked;
+40-column mode uses one logical cell per wide glyph, as elsewhere
+in the compatible ROM. Preserve parser state, cursor, ordinary
+attribute and AFE1 selection. Do not set the field marker on a
+managed JIS lead cell because that would corrupt ownership.
+Exact stock 40-column raster/marker semantics remain unverified.
+Tests cover mixed records, edge clipping, raw-mode restoration,
+parser isolation, 40-column and incomplete pairs. 04h Japanese
+editing and remaining console flags are still pending. No local
+assembler or CTest execution.
