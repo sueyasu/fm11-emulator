@@ -1657,97 +1657,52 @@ sjedit_encode_done
         lbsr    update_cursor
         lbra    sj_read_chunk
 
-* Native 05h reply encoder; origin and byte buffer supplied by caller.
-edit_encode
-* Stock DC6F initializes the reply with a three-byte position
-* sequence. The live F-BASIC trace at DD09 confirms that the
-* following screen text begins at mailbox +8, not +5.
-        lda     #$12
-        sta     mail+5
-        lda     editorg+1
-        sta     mail+6
-        lda     editorg
-        sta     mail+7
-        ldb     editlen
-        addb    #3
-        stb     mail+4
-        ldb     editlen
-        ldx     #editbuf
-        ldu     #mail+8
-edit_copy
-        tstb
-        beq     edit_encode_done
-        lda     ,x+
-        sta     ,u+
-        decb
-        bra     edit_copy
-edit_encode_done
-        rts
-* 05h stock DC17 enters the same screen extraction path without
-* waiting for a key. Single physical ANK row subset: read the row
-* under the cursor, preserve its position, strip trailing blank cells.
-* The shared 04h encoder emits the coordinate prefix for nonempty rows.
+* 05h: read the field containing the cursor on its physical row.
+* Scan left to the nearest ordinary field marker, then read to the
+* next marker or row end. All modes share the same reply encoder.
 cmd_read_line
-        tst     sjmode
-        lbne    sj_read_line
         lda     editstatus
         sta     mail+3
         ldd     col
         pshs    d
-        clr     col
-        ldd     col
-        std     editorg
-        clr     editlen
-        clr     editpos
-read_line_loop
+sj_read_find_start
+        tst     col
+        beq     sj_read_start
         lbsr    cell_address
-        lda     ,x
-        bne     read_line_nonzero
-        lda     #$20
-read_line_nonzero
-        ldx     #editbuf
-        ldb     col
-        sta     b,x
-        cmpa    #$20
-        beq     read_line_next
-        incb
-        stb     editlen
-read_line_next
-        inc     col
-        lda     col
-        cmpa    ncols
-        blo     read_line_loop
-        puls    d
-        std     col
-        tst     editlen
-        beq     read_line_empty
-        lbsr    edit_encode
-        lbra    done
-read_line_empty
-        clr     mail+4
-        lbra    done
-
-* Shift-JIS GETC: retain the existing physical-row scope, but encode
-* managed glyphs and raw ANK cells into a separate 163-byte work area.
-* A non-64 request abandons the saved reply just like other transfers.
-sj_read_line
-        lda     editstatus
-        sta     mail+3
-        ldd     col
-        pshs    d
+        lda     1,x
+        anda    #$c0
+        cmpa    #$80
+        beq     sj_read_start
+        dec     col
+        bra     sj_read_find_start
+sj_read_start
         ldu     #editbuf
         lda     #$12
         sta     ,u+
         lda     row
         sta     ,u+
-        clr     ,u+
-        stu     blk_ptr
+        lda     col
+        sta     ,u+
         tfr     u,y
-        clr     col
+        bra     sj_read_cell
+read_line_empty
+        clr     mail+4
+        lbra    done
+sj_read_field_next
+        lbsr    cell_address
+        lda     1,x
+        anda    #$c0
+        cmpa    #$80
+        beq     sj_read_finish
 sj_read_cell
         ldd     col
         sta     kcol
         stb     krow
+        tst     sjmode
+        bne     sj_read_managed
+        lbsr    cell_address
+        bra     sj_read_ank
+sj_read_managed
         lbsr    kanji_cell
         anda    #3
         cmpa    #2
@@ -1793,7 +1748,8 @@ sj_read_next
         inc     col
         lda     col
         cmpa    ncols
-        blo     sj_read_cell
+        blo     sj_read_field_next
+sj_read_finish
         puls    d
         std     col
         tfr     y,d

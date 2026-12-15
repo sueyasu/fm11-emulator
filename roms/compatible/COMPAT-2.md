@@ -252,3 +252,18 @@ field boundary. This is a bounded compatible extension, not verified
 stock multirow semantics; 05h remains physical-row extraction and
 scrolling during edit and multi-block prompts remain unsupported.
 No local assembly or CTest execution.
+
+## Field-aware 05h extraction
+
+Share the physical-row extraction path among ANK, JIS and Shift-JIS
+modes. Locate the containing inline field by scanning left from the
+cursor, and stop at the next ordinary bit-7 marker or row end. Keep
+managed JIS markers distinct from field boundaries. Emit the actual
+field origin in the coordinate prefix, trim trailing blank cells,
+retain cursor position and use the common continuation reply path.
+ANK mode retains literal text bytes, including its previous treatment
+of managed glyph cells as blanks. Tests cover two adjacent fields
+and cursor preservation. This is a bounded compatible field extraction
+extension; exact stock DCxx multirow readback is not established.
+Multiline 05h and scrolling during 04h remain pending. No local
+assembler or CTest execution.
