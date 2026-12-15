@@ -43,3 +43,20 @@ DIVD/DIVQ zero guards and unsigned magnitude arithmetic retained.
 Add opcode-page/operand sweeps, prefix-stream and reset regression,
 and a test that bus exceptions still propagate. No local build or
 sanitizer run; further device and threading audits remain.
+
+## ROBUST-3: device boundaries
+
+User confirmed all CTests on 2483833. Audit DMA bank/address masking,
+FDD geometry and transfer buffers, MDC command parameters and timed
+record bounds, display register indexing. Existing 20-bit DMA masking,
+strict D88 parsing, CRTC index guards and MDC command parameter limits
+are retained. Direct FDD load now cancels pending work on the replaced
+medium; validate sector offsets and lengths before host writes and
+validate FIFO length before read/commit. This is defensive coverage
+for stale media/transfer state, not a reproduced wrong-CPU crash.
+8088 WRITE TRACK temporary DMA writers capture local storage; restore
+callbacks and DREQ on exception as well as success (host exceptions
+still propagate). MDC timed transfer validates its pending range again
+before iterator arithmetic. Add device boundary and MDC command sweep
+regression. No local build/CTest or sanitizer run; DMA/thread lifetime
+and concurrency audit continues in ROBUST-4/5.

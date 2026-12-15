@@ -531,6 +531,7 @@ public:
         if(drive>3)throw std::invalid_argument("2D drive must be 0..3");
         if(raw.size()!=40u*2*16*256)
             throw std::invalid_argument("FM-11 2D raw image must be 327680 bytes");
+        cancelMediaWork(0,drive);
         auto& disk=media2d_[drive];
         disk.raw=raw;
         disk.d88.clear();
@@ -553,6 +554,7 @@ public:
         const bool native=compact || raw.size()==padded2hdSize;
         if(!isRaw2hdSize(raw.size()))
             throw std::invalid_argument("unsupported FM-11 2HD raw image size");
+        cancelMediaWork(1,drive);
         auto& disk=media2hd_[drive];
         disk.compact2hd=compact;
         if(compact) {
@@ -808,8 +810,20 @@ public:
     using SectorWriter=std::function<bool(unsigned,unsigned,std::size_t,const BYTE*,std::size_t)>;
     void setSectorWriter(SectorWriter writer) {sectorWriter_=std::move(writer);}
     bool writeSector(unsigned channel,std::size_t offset,const BYTE* bytes,unsigned drive=0) {
+        if(channel>1 || drive>3 || !bytes) {status_=0x10;return false;}
         const auto& disk=medium(channel,drive);
-        const auto length=disk.lengths.at(offset/disk.slotSize);
+        if(!disk.slotSize || offset%disk.slotSize || offset>=disk.raw.size()) {
+            status_=0x10;return false;
+        }
+        const auto index=offset/disk.slotSize;
+        if(index>=disk.lengths.size()) {status_=0x10;return false;}
+        const auto length=disk.lengths[index];
+        if(!length || length>disk.slotSize || length>disk.raw.size()-offset ||
+           (!disk.d88.empty() && (index>=disk.offsets.size() ||
+             disk.offsets[index]>disk.d88.size() ||
+             length>disk.d88.size()-disk.offsets[index]))) {
+            status_=0x10;return false;
+        }
         if(sectorWriter_ && !sectorWriter_(channel,drive,offset,bytes,length)) {
             status_=0x10;
             return false;
@@ -901,7 +915,14 @@ public:
             status_=0x10;
             return false;
         }
-        transferLength_=sectorLength(channel,track,side,sector,drive);
+        const auto length=sectorLength(channel,track,side,sector,drive);
+        const auto& disk=medium(channel,drive);
+        if(!length || length>transferBuffer_.size() ||
+           transferOffset_>=disk.raw.size() ||
+           length>disk.raw.size()-transferOffset_) {
+            status_=0x10;return false;
+        }
+        transferLength_=length;
         transferPosition_=0;
         transferWriting_=writing;
         if(!writing)
@@ -920,7 +941,13 @@ public:
         if(!transferWriting_ || transferPosition_>=transferLength_)return;
         transferBuffer_[transferPosition_++]=value;
         if(transferPosition_==transferLength_) {
-            const bool written=writeSector(transferChannel_,transferOffset_,transferBuffer_.data(),transferDrive_);
+            const auto& disk=medium(transferChannel_,transferDrive_);
+            // A stale transfer must not commit a differently sized sector.
+            const bool sameLength=disk.slotSize && transferOffset_%disk.slotSize==0 &&
+                transferOffset_/disk.slotSize<disk.lengths.size() &&
+                disk.lengths[transferOffset_/disk.slotSize]==transferLength_;
+            const bool written=sameLength &&
+                writeSector(transferChannel_,transferOffset_,transferBuffer_.data(),transferDrive_);
             transferWriting_=false;
             status_=written?0:0x10;
         }
@@ -951,6 +978,19 @@ public:
     void clearDirty2d(unsigned drive=0) {media2d_.at(drive).dirty=false;}
     void clearDirty2hd(unsigned drive=0) {media2hd_.at(drive).dirty=false;}
 private:
+    // Direct load APIs also invalidate outstanding work on that medium.
+    // UI exchangeMedia already does so under the machine bus lock.
+    void cancelMediaWork(unsigned channel,unsigned drive) {
+        if(typeIIBusy(channel,drive))cancelTypeII(channel);
+        if(lastCompleted_[channel].drive==drive)lastCompleted_[channel]=TypeIIState{};
+        if(trackBusy(channel,drive))cancelTrackWrite(channel);
+        if(transferChannel_==channel && transferDrive_==drive &&
+           transferPosition_<transferLength_) {
+            finishTransfer();
+            status_=0x04;
+        }
+        cancelSeek(channel,drive);
+    }
     struct SeekState {
         unsigned head=0,target=0;
         std::uint64_t remainingNs=0;

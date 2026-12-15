@@ -89,11 +89,21 @@ public:
         if(!timed_ || phase_!=3 || !ns)return;
         while(phase_==3 && ns>=pending_.remainingNs) {
             ns-=pending_.remainingNs;
+            if(pending_.drive>=DriveCount || !present(pending_.drive)) {
+                failure(BYTE(0x80|(params_[0]&0x0f)),0x80,0x02,0);
+                publishResult();break;
+            }
             auto& medium=drives_[pending_.drive];
             if(pending_.seekOnly) {
                 medium.currentCylinder=pending_.cylinder;
                 publishResult();
                 break;
+            }
+            if(pending_.completed>=pending_.length ||
+               pending_.start>medium.image.size() ||
+               pending_.length>medium.image.size()-pending_.start) {
+                failure(BYTE(0x80|(params_[0]&0x0f)),0x02,0x80,0x60);
+                publishResult();break;
             }
             const std::size_t offset=pending_.start+pending_.completed;
             const std::size_t length=std::min<std::size_t>(

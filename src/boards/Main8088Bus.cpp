@@ -89,15 +89,21 @@ void Main8088Bus::floppyCommand(BYTE command,unsigned channel)
             const unsigned length=channel==0?6400:10900;
             std::vector<BYTE> bytes;
             bytes.reserve(length);
-            const auto oldReader=dmaReaders_[channel];
-            const auto oldWriter=dmaWriters_[channel];
+            auto oldReader=dmaReaders_[channel];
+            auto oldWriter=dmaWriters_[channel];
             setDmaDevice(channel,oldReader,[&bytes](BYTE data){bytes.push_back(data);});
             setDmaRequest(channel,true);
-            for(unsigned i=0;i<length;++i) {
-                if(!serviceDma())break;
+            try {
+                for(unsigned i=0;i<length;++i) {
+                    if(!serviceDma())break;
+                }
+            } catch(...) {
+                setDmaRequest(channel,false);
+                setDmaDevice(channel,std::move(oldReader),std::move(oldWriter));
+                throw;
             }
             setDmaRequest(channel,false);
-            setDmaDevice(channel,oldReader,oldWriter);
+            setDmaDevice(channel,std::move(oldReader),std::move(oldWriter));
             if(bytes.size()!=length ||
                !floppy_->formatTrack(channel,track,side,drive,bytes))
                 floppy_->transferError(0x20);
@@ -690,17 +696,23 @@ void Main8088Bus::serviceTimedFloppy()
         if(floppy_->trackByteReady(channel)) {
             // Write one byte through the real 8237 arbitration/mask/TC
             // path; no partial stream is committed to the host image.
-            const auto savedReader=dmaReaders_[channel];
-            const auto savedWriter=dmaWriters_[channel];
+            auto savedReader=dmaReaders_[channel];
+            auto savedWriter=dmaWriters_[channel];
             bool received=false;
             BYTE byte=0;
             setDmaDevice(channel,savedReader,[&](BYTE value) {
                 byte=value;received=true;
             });
             setDmaRequest(channel,true);
-            const bool ran=serviceDma();
+            bool ran=false;
+            try {ran=serviceDma();}
+            catch(...) {
+                setDmaRequest(channel,false);
+                setDmaDevice(channel,std::move(savedReader),std::move(savedWriter));
+                throw;
+            }
             setDmaRequest(channel,false);
-            setDmaDevice(channel,savedReader,savedWriter);
+            setDmaDevice(channel,std::move(savedReader),std::move(savedWriter));
             if(ran && received)floppy_->takeTrackByte(channel,byte);
         }
         if(floppy_->trackDone(channel)) {
