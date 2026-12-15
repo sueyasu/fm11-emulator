@@ -178,3 +178,19 @@ The 80-cell upper bound fits the existing workspace and byte count
 (maximum 243 bytes in native mode, smaller for the actual 40/80
 geometry). No local assembly or CTest execution. Multiline field
 editing and remaining flags are still pending.
+
+## Saved region selector for native 16h
+
+Re-read the supplied display6809_std(2).bin at D2A5..D2AF
+(BD D0 14 96 6C BD CF 2C 0F 52 39), CEEF..CF63.
+16h calls graphics fill, loads DP+6C and calls the region erase
+routine; CF2C stores the selected region in DP+6C. Reuse compatible
+02h/0Dh region text clearing for native 16h without changing mailbox
+arguments. Preserve mode 0 whole-screen behavior and use the saved
+selector for 1..3; restore field markers and PF display. Compatible
+implementation clears owned text glyphs before graphics fill so the
+selected fill color survives metadata retirement; exact stock raster
+order and descriptor semantics are not yet claimed. Tests cover
+region-only 16h, outside text preservation and cursor home. No local
+assembler or CTest execution. Multiline editing and remaining flags
+are pending.
