@@ -127,3 +127,15 @@ coordinate clipping. Test all four edges with step ten in both
 marker intersection, key/event handling and stock cancellation
 behavior are not established by this change. Local ROM assembly
 and CTest not run; line and PAINT comparison remain.
+
+## 1Fh live cursor raster
+
+User confirmed all CTests on fcd3cea. Re-read stock BE6F..BEBB:
+compute X endpoints +/-8, call FFCA, then compute Y endpoints
++/-4 and call FFCA again. FFCA jumps to EFA6 (line raster);
+BD46 sets drawing mode 4. Both strokes include the intersection,
+so XOR restores the center. Remove the compatible center skip.
+Test the live raster during the blocking request in all three
+planes, then accept and verify coordinates and full cleanup.
+No local assembler or CTest run. Remaining stock key handling,
+blink/visibility and termination semantics require comparison.

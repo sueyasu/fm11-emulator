@@ -4531,8 +4531,9 @@ cursor_gfx_bad
 cursor_gfx_finish
         clr     mail+3
         lbra    done
-* Draw XOR cross, center included exactly once. Pixel primitive
-* clips negative/out-of-screen coordinates; it does not alter them.
+* Stock BE6F..BEBB draws two inclusive XOR lines via FFCA.
+* The intersection is toggled twice, leaving the center unchanged.
+* Pixel primitive clips negative/out-of-screen coordinates.
 cursor_gfx_marker
         lda     ct_attr
         sta     gcolor
@@ -4560,11 +4561,7 @@ cursor_gfx_h
         lda     #9
         sta     gn
 cursor_gfx_v
-        ldd     gy
-        cmpd    gfirsty
-        beq     cursor_gfx_v_next
         lbsr    gfx_pixel
-cursor_gfx_v_next
         ldd     gy
         addd    #1
         std     gy

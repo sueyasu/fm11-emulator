@@ -638,6 +638,40 @@ int main(int argc,char** argv) {
             if(bus.readPhysicalVram(i)!=0 ||
                bus.readPhysicalVram(0x10000+i)!=0 ||
                bus.readPhysicalVram(0x20000+i)!=0)return 423;
+        // Inspect the live stock-style XOR cursor, not only cleanup.
+        // At (100,100), horizontal +/-8 and vertical +/-4 overlap
+        // at the center, where two XOR operations cancel.
+        wait();
+        main->writeCpu(0xfd05,0x80);
+        main->writeCpu(0xfc80,0);
+        main->writeCpu(0xfc81,0);
+        main->writeCpu(0xfc82,0x1f);
+        main->writeCpu(0xfc83,7);
+        main->writeCpu(0xfc84,1);
+        main->writeCpu(0xfc85,0);
+        main->writeCpu(0xfc86,100);
+        main->writeCpu(0xfc87,0);
+        main->writeCpu(0xfc88,100);
+        main->writeCpu(0xfd05,0);
+        for(unsigned i=0;i<100000;++i)m.executeOne();
+        for(unsigned plane=0;plane<3;++plane) {
+            for(unsigned y=95;y<=105;++y) {
+                for(unsigned x=91;x<=109;++x) {
+                    const bool expected=(y==100 && x>=92 && x<=108 && x!=100) ||
+                                        (x==100 && y>=96 && y<=104 && y!=100);
+                    const auto v=bus.readPhysicalVram(plane*0x10000+y*80+x/8);
+                    if(bool(v&(0x80u>>(x&7)))!=expected)return 624;
+                }
+            }
+        }
+        m.enqueueDisplayKeyCode(0x000d);
+        wait();
+        if(m.displaySharedByte(0)!=0 || m.displaySharedByte(5)!=100 ||
+           m.displaySharedByte(7)!=100)return 625;
+        for(unsigned i=0;i<32000;++i)
+            if(bus.readPhysicalVram(i)!=0 ||
+               bus.readPhysicalVram(0x10000+i)!=0 ||
+               bus.readPhysicalVram(0x20000+i)!=0)return 626;
         // Stock 1Fh wraps to the opposite endpoint, discarding overshoot.
         for(const unsigned mode : {0x47u,0x07u}) {
             call(0x22,mode);call(0x25,0);
