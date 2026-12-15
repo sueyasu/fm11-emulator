@@ -2303,6 +2303,22 @@ int main(int argc,char** argv) {
         call(0x2a,10,0);
         call(0x37,0);
         out(0x0c);
+        // Edit at the bottom of a partial console region. The
+        // active field moves up one row before the next glyph draws.
+        graphicsCall(0x01,{7,80,25,20,3,0,0});
+        go(0,19);out('U');go(0,23);out('L');
+        go(78,22);startJapaneseEdit();editKey('A');editKey('B');
+        if(d.textCursor().offset!=(22*80)*2 ||
+           d.textByte((21*80+78)*2)!='A' ||
+           d.textByte((21*80+79)*2)!='B' ||
+           d.textByte(19*160)!='U' || d.textByte(23*160)!='L')return 578;
+        editKey('C');editKey(0x1d);editKey(8);
+        if(d.textCursor().offset!=(21*80+79)*2)return 579;
+        editKey(0x0d);wait();
+        if(m.displaySharedByte(4)!=5 || m.displaySharedByte(6)!=21 ||
+           m.displaySharedByte(7)!=78 || m.displaySharedByte(8)!='A' ||
+           m.displaySharedByte(9)!='C')return 580;
+        graphicsCall(0x01,{7,80,25,0,0,0,1});
         // 05h extracts the field containing the cursor, not its neighbors.
         go(0,3);out('L');go(3,3);out('A');out('B');
         go(7,3);out('R');go(3,3);out(0x11);out(7);
