@@ -26,3 +26,19 @@ in the incremental line, solid rectangle and symbol raster tests.
 The latter tests use saved erase color 0, 5 and 0 respectively.
 Keep all existing mode coverage; no ROM changes in this correction.
 Local CTest not run.
+
+## 23h composite GET
+
+Re-read supplied display6809_std(3).bin (20480 bytes, B000 mapping).
+F255/F258 share the 1Bh entry, F28A tests 9100 and calls F6B3.
+F6B3 derives text position from graphics coordinate, handles 40/80
+columns and 20/25 rows, compares text attribute low three bits to the
+saved color list at 9101, inverts on attribute bit 3, expands nibbles
+using F77A table, and ORs the result into the selected graphics bits.
+Implement the ANK path using the compatible embedded font and ring
+origin; preserve the existing graphics mask stream, unaligned packing
+and continuation state. For 200-line output merge the two source font
+rasters as READ FONT does. Managed JIS graphics are already present
+in graphics VRAM; text-color selection of managed glyphs and exact
+20-row padding/inverse behavior remain unverified. Test selected ANK
+raster and invalid color. No local assembler or CTest execution.

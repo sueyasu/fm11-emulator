@@ -297,6 +297,7 @@ span_masks_end equ span_masks+80
 blk_pred equ    work_area   * up to 8 triples, MASK GET/CONTINUE
 blk_pred_end equ blk_pred+24
 blk_get_eof equ blk_pred_end
+blk_text equ blk_get_eof+1    * 23h selected text colors
 change_table_buf equ work_area  * 8-byte color lookup
 copy_row_buf equ work_area      * at most 80 bytes per graphics row
 paintstack equ  work_area       * 576 four-byte X,Y seeds
@@ -6584,10 +6585,26 @@ paint_tile_edge_done
 * With zero text colors the stock path returns the graphics mask
 * unchanged. Do not silently omit requested text composition.
 cmd_composite_get
-        tst     mail+20
-        lbne    gfx_bad
-        bra     cmd_mask_get
+        clr     blk_text
+        ldb     mail+20
+        cmpb    #8
+        lbhi    gfx_bad
+        ldu     #mail+21
+        ldx     #tab_masks
+composite_colors
+        tstb
+        beq     mask_get_setup
+        lda     ,u+
+        cmpa    #7
+        lbhi    gfx_bad
+        lda     a,x
+        ora     blk_text
+        sta     blk_text
+        decb
+        bra     composite_colors
 cmd_mask_get
+        clr     blk_text
+mask_get_setup
         lbsr    block_setup
         lbcs    gfx_bad
         clr     blk_colors
@@ -7249,11 +7266,117 @@ mask_read_color
         beq     mask_read_physical_done
         decb
         bne     mask_read_color
-mask_read_physical_done
-        rts
+        bra     mask_read_physical_done
 mask_read_empty
         clra
+mask_read_physical_done
+        tst     blk_text
+        beq     composite_return
+* F6B3 ORs selected text glyph bits into the graphics mask.
+* X is the physical graphics byte offset; preserve it for alignment.
+        pshs    a,x
+        tfr     x,d
+        ldx     #0
+composite_y
+        cmpd    #80
+        blo     composite_xy
+        subd    #80
+        leax    1,x
+        bra     composite_y
+composite_xy
+        stb     kcol
+        lda     #16
+        ldb     nrows
+        cmpb    #20
+        bne     composite_height
+        lda     #20
+composite_height
+        ldb     displaygfx
+        bitb    #$40
+        bne     composite_height_ready
+        lsra
+composite_height_ready
+        sta     symrow
+        tfr     x,d
+        clr     krow
+composite_row
+        tsta
+        bne     composite_row_sub
+        cmpb    symrow
+        blo     composite_raster
+composite_row_sub
+        subb    symrow
+        sbca    #0
+        inc     krow
+        bra     composite_row
+composite_raster
+        stb     symstep
+        lda     krow
+        cmpa    nrows
+        lbhs    composite_done
+        lda     ncols
+        cmpa    #40
+        bne     composite_cell
+        lsr     kcol
+composite_cell
+        lbsr    kanji_cell
+        lda     1,x
+        sta     symflags
+        anda    #7
+        ldu     #tab_masks
+        lda     a,u
+        bita    blk_text
+        lbeq    composite_done
+        ldb     ,x
+        beq     composite_done
+        lbsr    ank_select
+        ldx     symfont
+        ldb     symstep
+        lda     displaygfx
+        bita    #$40
+        bne     composite_400
+        lslb
+composite_400
+        cmpb    #16
+        bhs     composite_done
+        leax    b,x
+        lda     ,x
+        ldb     displaygfx
+        bitb    #$40
+        bne     composite_reverse
+        ora     1,x
+composite_reverse
+        lbsr    ank_reverse
+        ldb     symflags
+        bitb    #8
+        beq     composite_width
+        coma
+composite_width
+        ldb     ncols
+        cmpb    #40
+        bne     composite_or
+* 40 columns: select left/right nibble then double every bit.
+        ldb     2,s
+        bitb    #1
+        bne     composite_nibble
+        lsra
+        lsra
+        lsra
+        lsra
+composite_nibble
+        anda    #15
+        ldx     #composite_expand
+        lda     a,x
+composite_or
+        ora     ,s
+        sta     ,s
+composite_done
+        puls    a,x
+composite_return
         rts
+composite_expand
+        fcb     $00,$03,$0c,$0f,$30,$33,$3c,$3f
+        fcb     $c0,$c3,$cc,$cf,$f0,$f3,$fc,$ff
 
 * A=left-aligned row unit. For NOT, invert only valid bits.
 * Split the affected mask once, then use generated plane code.
