@@ -31,3 +31,23 @@ fallback, not independently verified stock behavior. Tests cover both
 clipped halves, all three internal splits of a four-byte JIS PUT
 record across 64h, rejection of a wide glyph in a one-cell rectangle,
 and continuation invalidation after error. No local assembler/CTest.
+
+## Final boundary checks
+
+10h now preflights destination edges as well as source edges for
+full-character/attribute copies, allowing a clipped destination glyph
+only when it is wholly contained in the source rectangle (overlap).
+Reject disjoint destination clipping before modification. Test both
+halves and preserve the existing overlapping JIS move test.
+0Bh: test the last bitmap byte and right-margin TAB wrap. Existing
+20h line and filled rectangle tests plus coordinate rejection cover
+its practical implemented scope; no further speculative changes.
+
+## Closure
+
+The practical COMPAT-3 implementation is complete subject to build,
+regression and guest confirmation. Partial copies intersecting JIS,
+stock exact error behavior, clipped glyph wire representation and
+all stock flag combinations remain compatibility limitations, not
+verified equivalence. No local assembler/CTest or fresh stock ROM
+comparison in this batch. Reopen only for observed incompatibility.
