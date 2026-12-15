@@ -3747,12 +3747,37 @@ cmd_copy_console
 * operations on existing glyphs remain unsupported.
         ldd     kcount
         lbeq     copy_console_begin
-        lda     ct_pair
-        cmpa    #3
-        lbne    cooked_denied
         lda     ct_first+1
         sta     krow
 copy_preflight_row
+* Partial copies are safe for ANK rectangles even with JIS elsewhere.
+        lda     ct_pair
+        cmpa    #3
+        beq     copy_preflight_edges
+        lda     ct_first
+        sta     kcol
+copy_preflight_cell
+        lbsr    kanji_cell
+        anda    #3
+        lbne    cooked_denied
+        lda     kcol
+        ldb     krow
+        pshs    d
+        adda    copy_delta
+        addb    copy_delta+1
+        sta     kcol
+        stb     krow
+        lbsr    kanji_cell
+        anda    #3
+        puls    d
+        lbne    cooked_denied
+        sta     kcol
+        stb     krow
+        cmpa    ct_last
+        beq     copy_preflight_next
+        inc     kcol
+        bra     copy_preflight_cell
+copy_preflight_edges
         lda     ct_first
         sta     kcol
         lbsr    kanji_cell
@@ -3773,7 +3798,7 @@ copy_preflight_next
         cmpa    ct_last+1
         beq     copy_console_begin
         inc     krow
-        bra     copy_preflight_row
+        lbra    copy_preflight_row
 copy_console_begin
 * Choose descending columns/rows for positive displacement.
         lda     ct_first+1
@@ -4162,6 +4187,12 @@ copy_gfx_done
 * 1 outline, 2 filled rectangle); bit2 writes the attribute and
 * bit3 requests removal of console-owned Kanji.
 cmd_character_line
+* Coordinates are words; reject nonzero high bytes rather than alias.
+        lda     mail+5
+        ora     mail+7
+        ora     mail+9
+        ora     mail+11
+        lbne    cooked_denied
         lda     mail+6
         cmpa    ncols
         lbhs    cooked_denied

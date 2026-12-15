@@ -463,6 +463,24 @@ int main(int argc,char** argv) {
            m.displaySharedByte(7)!=0x22)return 408;
         graphicsCall(0x10,{12,3,12,3,1,0,3});
         if(m.displaySharedByte(0)!=0x46)return 409;
+        // JIS elsewhere must not disable ANK-only partial copies.
+        graphicsCall(0x09,{2,4,3,4,0,4,5,'A',6,'B'});
+        graphicsCall(0x10,{2,4,2,4,1,0,1});
+        if(m.displaySharedByte(0)!=0)return 581;
+        graphicsCall(0x08,{3,4,3,4});
+        if(m.displaySharedByte(4)!=6 || m.displaySharedByte(5)!='A')return 582;
+        graphicsCall(0x10,{2,4,2,4,1,0,2});
+        if(m.displaySharedByte(0)!=0)return 583;
+        graphicsCall(0x08,{3,4,3,4});
+        if(m.displaySharedByte(4)!=5 || m.displaySharedByte(5)!='A')return 584;
+        // Reject partial copy touching a managed JIS cell, without
+        // modifying either source or destination.
+        graphicsCall(0x10,{2,4,2,4,9,0xff,2});
+        if(m.displaySharedByte(0)!=0x46)return 585;
+        graphicsCall(0x10,{11,3,11,3,1,1,1});
+        if(m.displaySharedByte(0)!=0x46)return 586;
+        graphicsCall(0x08,{11,3,12,3});
+        if(m.displaySharedByte(5)!=0x24 || m.displaySharedByte(7)!=0x22)return 587;
         // Partial scroll must move glyphs and retain their JIS metadata.
         graphicsCall(0x01,{7,80,25,2,2,0,0});
         go(0,3);out(0x0a);
@@ -522,6 +540,11 @@ int main(int argc,char** argv) {
         graphicsCall(0x20,{6,'R',0,10,0,2,0,12,0,4,6});
         graphicsCall(0x08,{11,3,11,3});
         if(m.displaySharedByte(4)!=6 || m.displaySharedByte(5)!='R')return 421;
+        // Character-line coordinates must not silently truncate.
+        graphicsCall(0x20,{6,'X',1,10,0,2,0,12,0,4,6});
+        if(m.displaySharedByte(0)!=0x46)return 588;
+        graphicsCall(0x08,{11,3,11,3});
+        if(m.displaySharedByte(4)!=6 || m.displaySharedByte(5)!='R')return 589;
         // 1Fh: initial coordinate, two accepted positions. Queue
         // keyboard movement and CR before the blocking request.
         call(0x21,7);call(0x22,0x47);call(0x25,0);
