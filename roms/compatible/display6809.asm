@@ -7206,24 +7206,22 @@ composite_cell
         bita    blk_text
         lbeq    composite_done
         ldb     ,x
-        beq     composite_done
         lbsr    ank_select
         ldx     symfont
+* Stock F6E5..F71A: use an 8-row font in both modes;
+* double each row at 400 lines, with blank 20-row padding.
         ldb     symstep
         lda     displaygfx
         bita    #$40
-        bne     composite_400
+        bne     composite_font_row
         lslb
-composite_400
+composite_font_row
         cmpb    #16
         bhs     composite_done
+        andb    #$fe
         leax    b,x
         lda     ,x
-        ldb     displaygfx
-        bitb    #$40
-        bne     composite_reverse
         ora     1,x
-composite_reverse
         lbsr    ank_reverse
         ldb     symflags
         bitb    #8

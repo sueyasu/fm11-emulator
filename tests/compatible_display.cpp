@@ -1611,30 +1611,55 @@ int main(int argc,char** argv) {
         graphicsCall(0x23,{0,9,0,76,0,13,0,76,2,1,4,0,0,0,0,0,0,0});
         if(m.displaySharedByte(0)!=0 || m.displaySharedByte(3)!=1 ||
            m.displaySharedByte(4)!=0xa0)return 141;
-        // The fixture has alternating raw 8x16 rows 01h/40h.
-        // In 400-line mode text row 4 starts at raster 64, and
-        // individual MSB-left rows are 80h/02h (not READ FONT's
-        // merged 8-row representation 82h).
+        // Stock 23h reads the 8-row ANK font even at 400 lines,
+        // duplicating each row vertically. Compatible raw rows
+        // 01h/40h merge to 82h after reversing bit order.
         call(0x22,0x47);
         graphicsCall(0x09,{1,4,1,4,0,2,7,'A'});
         if(m.displaySharedByte(0)!=0)return 142;
         for(unsigned y=64;y<=65;++y) {
             graphicsCall(0x23,{0,8,0,BYTE(y),0,15,0,BYTE(y),
                                 0,0,0,0,0,0,0,0,0,1,7});
-            const BYTE expected=y==64?0x80:0x02;
             if(m.displaySharedByte(0)!=0 || m.displaySharedByte(3)!=1 ||
-               m.displaySharedByte(4)!=expected) {
+               m.displaySharedByte(4)!=0x82) {
                 std::cerr<<"23h text raster: y="<<y
                          <<" result="<<unsigned(m.displaySharedByte(0))
                          <<" count="<<unsigned(m.displaySharedByte(3))
-                         <<" data="<<unsigned(m.displaySharedByte(4))
-                         <<" expected="<<unsigned(expected)<<'\n';
+                         <<" data="<<unsigned(m.displaySharedByte(4))<<'\n';
                 return 142;
             }
         }
+        // Unaligned 8-bit capture across two physical bytes:
+        // glyph 82h shifted left 1, following blank cell.
+        graphicsCall(0x09,{2,4,2,4,0,2,7,' '});
+        graphicsCall(0x23,{0,9,0,64,0,16,0,64,0,0,0,0,0,0,0,0,0,1,7});
+        if(m.displaySharedByte(0)!=0 || m.displaySharedByte(3)!=1 ||
+           m.displaySharedByte(4)!=0x04)return 606;
         graphicsCall(0x23,{0,8,0,64,0,15,0,64,0,0,0,0,0,0,0,0,0,1,8});
         if(m.displaySharedByte(0)!=0x41)return 605;
-        graphicsCall(0x09,{1,4,1,4,0,2,7,' '});
+        // In 200 lines the same glyph row is not doubled.
+        call(0x22,7);
+        graphicsCall(0x23,{0,8,0,32,0,15,0,32,0,0,0,0,0,0,0,0,0,1,7});
+        if(m.displaySharedByte(0)!=0 || m.displaySharedByte(3)!=1 ||
+           m.displaySharedByte(4)!=0x82)return 607;
+        call(0x22,0x47);
+        // 40-column expansion of 82h is C00Ch.
+        graphicsCall(0x01,{7,40,25,0,0,0,1});
+        graphicsCall(0x09,{1,4,1,4,0,2,7,'A'});
+        graphicsCall(0x23,{0,16,0,64,0,31,0,64,0,0,0,0,0,0,0,0,0,1,7});
+        if(m.displaySharedByte(0)!=0 || m.displaySharedByte(3)!=2 ||
+           m.displaySharedByte(4)!=0xc0 || m.displaySharedByte(5)!=0x0c)return 608;
+        // Two 80-byte rows cross the 124-byte reply boundary.
+        // Last column of first row and column 44 of second are blank.
+        graphicsCall(0x23,{0,0,0,64,2,127,0,65,0,0,0,0,0,0,0,0,0,1,7});
+        if(m.displaySharedByte(0)!=0 || m.displaySharedByte(1)!=0x80 ||
+           m.displaySharedByte(3)!=124 || m.displaySharedByte(6)!=0xc0 ||
+           m.displaySharedByte(7)!=0x0c || m.displaySharedByte(86)!=0xc0 ||
+           m.displaySharedByte(87)!=0x0c)return 609;
+        graphicsCall(0x64,{});
+        if(m.displaySharedByte(0)!=0 || m.displaySharedByte(1)!=0 ||
+           m.displaySharedByte(3)!=36)return 610;
+        graphicsCall(0x01,{7,80,25,0,0,0,1});
         // Explicit multi-chunk PUT: initial block 114 bytes, then
         // continuation 46 bytes. One active plane, two 80-byte rows.
         call(0x21,1);
