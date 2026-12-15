@@ -524,6 +524,14 @@ int main(int argc,char** argv) {
         if(m.displaySharedByte(0)!=0x46)return 586;
         graphicsCall(0x08,{11,3,12,3});
         if(m.displaySharedByte(5)!=0x24 || m.displaySharedByte(7)!=0x22)return 587;
+        // A disjoint destination must not erase half a glyph outside
+        // the requested rectangle. The overlapping move above remains valid.
+        graphicsCall(0x10,{2,4,2,4,10,0xff,3});
+        if(m.displaySharedByte(0)!=0x46)return 597;
+        graphicsCall(0x10,{2,4,2,4,9,0xff,3});
+        if(m.displaySharedByte(0)!=0x46)return 598;
+        graphicsCall(0x08,{11,3,12,3});
+        if(m.displaySharedByte(5)!=0x24 || m.displaySharedByte(7)!=0x22)return 599;
         // Partial scroll must move glyphs and retain their JIS metadata.
         graphicsCall(0x01,{7,80,25,2,2,0,0});
         go(0,3);out(0x0a);
@@ -1002,6 +1010,12 @@ int main(int argc,char** argv) {
         graphicsCall(0x0b,{0x08,0,0,0,0,0,0,0,0,0});
         call(0x0f,2);go(0,3);out(9);call(0x0a);
         if(m.displaySharedByte(3)!=4)return 485;
+        // Last byte of the ten-byte bitmap, including column 79.
+        graphicsCall(0x0b,{0,0,0,0,0,0,0,0,0,1});
+        go(76,3);out(9);call(0x0a);
+        if(m.displaySharedByte(3)!=79 || m.displaySharedByte(4)!=3)return 600;
+        out(9);call(0x0a);
+        if(m.displaySharedByte(3)!=0 || m.displaySharedByte(4)!=4)return 601;
         call(0x0e,2);
         // D96D/D98C/D9BA constrain vertical movement to region.
         graphicsCall(0x01,{7,80,25,2,3,0,0});

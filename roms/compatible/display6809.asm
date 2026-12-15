@@ -3076,8 +3076,8 @@ scroll
 
 * Partial-region scroll: preserve the text ring origin. Move
 * rows upwards in logical order, resolving each cell with wrap.
-* Existing tracked Kanji in the moved region are retired; their
-* raster copy is not implemented. Outside glyphs remain intact.
+* Managed glyphs are copied with their JIS metadata and raster
+* regenerated at the destination. Outside glyphs remain intact.
 scroll_region
         pshs    d,x,y,u
         lbsr    console_field_clear
@@ -3789,7 +3789,7 @@ copy_preflight_cell
         sta     kcol
         stb     krow
         cmpa    ct_last
-        beq     copy_preflight_next
+        lbeq    copy_preflight_next
         inc     kcol
         bra     copy_preflight_cell
 copy_preflight_edges
@@ -3801,13 +3801,67 @@ copy_preflight_edges
         lbeq    cooked_denied
         lda     ncols
         cmpa    #40
-        beq     copy_preflight_next
+        lbeq    copy_preflight_next
         lda     ct_last
         sta     kcol
         lbsr    kanji_cell
         anda    #3
         cmpa    #1
         lbeq    cooked_denied
+* Also protect glyphs crossing the destination rectangle boundary.
+* Overlapping copies remain valid if the intersected glyph is wholly
+* inside the source rectangle (it is intentionally being moved).
+        lda     krow
+        pshs    a
+        adda    copy_delta+1
+        sta     krow
+        lda     ct_first
+        adda    copy_delta
+        sta     kcol
+        lbsr    kanji_cell
+        anda    #3
+        cmpa    #2
+        bne     copy_dest_right
+        lda     kcol
+        cmpa    ct_first
+        bls     copy_dest_bad
+        cmpa    ct_last
+        bhi     copy_dest_bad
+        bsr     copy_dest_source_row
+        bcs     copy_dest_bad
+copy_dest_right
+        lda     ct_last
+        adda    copy_delta
+        sta     kcol
+        lbsr    kanji_cell
+        anda    #3
+        cmpa    #1
+        bne     copy_dest_done
+        lda     kcol
+        cmpa    ct_first
+        blo     copy_dest_bad
+        cmpa    ct_last
+        bhs     copy_dest_bad
+        bsr     copy_dest_source_row
+        bcs     copy_dest_bad
+copy_dest_done
+        puls    a
+        sta     krow
+        bra     copy_preflight_next
+copy_dest_bad
+        leas    1,s
+        lbra    cooked_denied
+copy_dest_source_row
+        lda     krow
+        cmpa    ct_first+1
+        blo     copy_dest_outside
+        cmpa    ct_last+1
+        bhi     copy_dest_outside
+        andcc   #$fe
+        rts
+copy_dest_outside
+        orcc    #1
+        rts
 copy_preflight_next
         lda     krow
         cmpa    ct_last+1
