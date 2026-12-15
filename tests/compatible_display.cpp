@@ -1609,6 +1609,134 @@ int main(int argc,char** argv) {
            bus.readPhysicalVram(0x20000+42*80+2)!=0x80)return 217;
         call(0x21,7);
         call(0x25,0);
+        // PAINT at the lower/right screen boundary, on a nonzero
+        // active page, with a maximum-height tile. Use 200/400-line
+        // modes and verify the adjacent physical page is untouched.
+        for(bool high:{false,true}) {
+            call(0x22,high?0x47:0x07);
+            call(0x21,0x17);call(0x25,0);
+            const unsigned bottom=high?399:199;
+            const unsigned top=bottom-5;
+            auto hi=[](unsigned n){return BYTE(n>>8);};
+            auto lo=[](unsigned n){return BYTE(n);};
+            graphicsCall(0x15,{7,0,2,0x70,hi(top),lo(top),
+                               2,0x7f,hi(bottom),lo(bottom),1});
+            // The 36 rows are deliberately asymmetric; none equals
+            // the white boundary. Absolute Y phase exceeds 255 in
+            // the 400-line case.
+            const BYTE maxTile[36][3]={
+                {0x80,0x01,0x24},
+                {0x40,0x02,0x24},
+                {0x20,0x04,0x24},
+                {0x10,0x08,0x24},
+                {0x08,0x10,0x24},
+                {0x04,0x20,0x24},
+                {0x02,0x40,0x24},
+                {0x01,0x80,0x24},
+                {0x80,0x01,0x24},
+                {0x40,0x02,0x24},
+                {0x20,0x04,0x24},
+                {0x10,0x08,0x24},
+                {0x08,0x10,0x24},
+                {0x04,0x20,0x24},
+                {0x02,0x40,0x24},
+                {0x01,0x80,0x24},
+                {0x80,0x01,0x24},
+                {0x40,0x02,0x24},
+                {0x20,0x04,0x24},
+                {0x10,0x08,0x24},
+                {0x08,0x10,0x24},
+                {0x04,0x20,0x24},
+                {0x02,0x40,0x24},
+                {0x01,0x80,0x24},
+                {0x80,0x01,0x24},
+                {0x40,0x02,0x24},
+                {0x20,0x04,0x24},
+                {0x10,0x08,0x24},
+                {0x08,0x10,0x24},
+                {0x04,0x20,0x24},
+                {0x02,0x40,0x24},
+                {0x01,0x80,0x24},
+                {0x80,0x01,0x24},
+                {0x40,0x02,0x24},
+                {0x20,0x04,0x24},
+                {0x10,0x08,0x24}
+            };
+            graphicsCall(0x18,{2,0x75,hi(top+2),lo(top+2),0xff,1,
+                7,0,0,0,0,0,0,0,36,
+                0x80,0x01,0x24,
+                0x40,0x02,0x24,
+                0x20,0x04,0x24,
+                0x10,0x08,0x24,
+                0x08,0x10,0x24,
+                0x04,0x20,0x24,
+                0x02,0x40,0x24,
+                0x01,0x80,0x24,
+                0x80,0x01,0x24,
+                0x40,0x02,0x24,
+                0x20,0x04,0x24,
+                0x10,0x08,0x24,
+                0x08,0x10,0x24,
+                0x04,0x20,0x24,
+                0x02,0x40,0x24,
+                0x01,0x80,0x24,
+                0x80,0x01,0x24,
+                0x40,0x02,0x24,
+                0x20,0x04,0x24,
+                0x10,0x08,0x24,
+                0x08,0x10,0x24,
+                0x04,0x20,0x24,
+                0x02,0x40,0x24,
+                0x01,0x80,0x24,
+                0x80,0x01,0x24,
+                0x40,0x02,0x24,
+                0x20,0x04,0x24,
+                0x10,0x08,0x24,
+                0x08,0x10,0x24,
+                0x04,0x20,0x24,
+                0x02,0x40,0x24,
+                0x01,0x80,0x24,
+                0x80,0x01,0x24,
+                0x40,0x02,0x24,
+                0x20,0x04,0x24,
+                0x10,0x08,0x24});
+            if(m.displaySharedByte(0)!=0)return 634;
+            for(unsigned y=top-1;y<=bottom;++y)
+                for(unsigned x=623;x<=639;++x) {
+                    const bool edge=x>=624&&
+                        (x==624||x==639||y==top||y==bottom)&&y>=top;
+                    const bool inside=x>624&&x<639&&y>top&&y<bottom;
+                    for(unsigned p=0;p<3;++p) {
+                        const unsigned addr=p*0x10000+0x8000+y*80+x/8;
+                        const unsigned bit=0x80u>>(x&7);
+                        const bool expected=edge||(inside&&(maxTile[y%36][p]&bit));
+                        if(bool(bus.readPhysicalVram(addr)&bit)!=expected) {
+                            std::cerr<<"18h max tile: mode="<<high
+                                     <<" x="<<x<<" y="<<y<<" plane="<<p<<'\n';
+                            return 635;
+                        }
+                        if(bus.readPhysicalVram(p*0x10000+y*80+x/8)&bit)
+                            return 636;
+                    }
+                }
+            call(0x25,0);
+            // Solid paint with no explicit boundary colors: existing
+            // fill-color pixels form the boundary (stock solid path).
+            graphicsCall(0x15,{2,0,2,0x70,hi(top),lo(top),
+                               2,0x7f,hi(bottom),lo(bottom),1});
+            graphicsCall(0x18,{2,0x75,hi(top+2),lo(top+2),2,0});
+            if(m.displaySharedByte(0)!=0)return 637;
+            for(unsigned y=top;y<=bottom;++y)
+                for(unsigned x=624;x<=639;++x) {
+                    const unsigned addr=0x8000+y*80+x/8;
+                    const unsigned bit=0x80u>>(x&7);
+                    if((bus.readPhysicalVram(addr)&bit)||
+                       !(bus.readPhysicalVram(0x10000+addr)&bit)||
+                       (bus.readPhysicalVram(0x20000+addr)&bit))return 638;
+                }
+            call(0x25,0);
+        }
+        call(0x21,7);call(0x22,0x47);call(0x25,0);
         // RAM-5: a comb between two open rows. The first row
         // queues 240 isolated seeds, exceeding the old 232 limit.
         // The second open row can queue many more before unwinding.
