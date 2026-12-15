@@ -7271,7 +7271,7 @@ mask_read_empty
         clra
 mask_read_physical_done
         tst     blk_text
-        beq     composite_return
+        lbeq    composite_return
 * F6B3 ORs selected text glyph bits into the graphics mask.
 * X is the physical graphics byte offset; preserve it for alignment.
         pshs    a,x
