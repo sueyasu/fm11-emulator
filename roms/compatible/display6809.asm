@@ -4631,44 +4631,49 @@ gfx_box_begin
         lbsr    gfx_fast_box
         lbra    done
 gfx_box_slow
+* Stock EE99..EF0E: left down, bottom right, right up, top left.
+* Carry the pattern across edges; draw each corner only once.
         ldd     gx
         std     gfirstx
         ldd     gy
         std     gfirsty
-gfx_box_row
-        ldd     gfirstx
-        std     gx
-gfx_box_pixel
-        lda     gkind
-        cmpa    #2
-        beq     gfx_box_draw
-        ldd     gy
-        cmpd    gfirsty
-        beq     gfx_box_draw
-        cmpd    gyend
-        beq     gfx_box_draw
-        ldd     gx
-        cmpd    gfirstx
-        beq     gfx_box_draw
-* Interior row: jump directly to the right border.
-        ldd     gxend
-        std     gx
-gfx_box_draw
+gfx_box_left
         lbsr    gfx_line_pixel
-gfx_box_next
-        ldd     gx
-        cmpd    gxend
-        beq     gfx_box_nextrow
-        addd    #1
-        std     gx
-        bra     gfx_box_pixel
-gfx_box_nextrow
         ldd     gy
         cmpd    gyend
-        lbeq    done
+        beq     gfx_box_bottom
         addd    #1
         std     gy
-        bra     gfx_box_row
+        bra     gfx_box_left
+gfx_box_bottom
+        ldd     gx
+        cmpd    gxend
+        lbeq    done
+        addd    #1
+        std     gx
+        lbsr    gfx_line_pixel
+        ldd     gx
+        cmpd    gxend
+        bne     gfx_box_bottom
+gfx_box_right
+        ldd     gy
+        cmpd    gfirsty
+        beq     gfx_box_top
+        subd    #1
+        std     gy
+        lbsr    gfx_line_pixel
+        bra     gfx_box_right
+gfx_box_top
+        ldd     gfirsty
+        cmpd    gyend
+        lbeq    done
+        ldd     gx
+        subd    #1
+        cmpd    gfirstx
+        lbls    done
+        std     gx
+        lbsr    gfx_line_pixel
+        bra     gfx_box_top
 gfx_single_line
         clr     gskip
         lbsr    gfx_line

@@ -1288,6 +1288,41 @@ int main(int argc,char** argv) {
                             }
                     }
         call(0x21,7);call(0x25,0);
+        // Stock patterned rectangle walks the perimeter, starting
+        // down the left edge. Use an asymmetric pattern and XOR to
+        // detect phase discontinuities or duplicate corners.
+        for(bool reverse:{false,true}) {
+            for(const auto& size:std::array<std::array<unsigned,2>,4>{{
+                    {{13,9}},{{0,9}},{{13,0}},{{0,0}}}}) {
+                const unsigned left=9,top=11;
+                const unsigned right=left+size[0],bottom=top+size[1];
+                std::array<std::array<bool,40>,40> hit{};
+                unsigned n=0;
+                auto pixel=[&](unsigned x,unsigned y) {
+                    hit[y][x]=bool(0x9621u&(0x8000u>>(n++&15)));
+                };
+                for(unsigned y=top;y<=bottom;++y)pixel(left,y);
+                if(right>left) {
+                    for(unsigned x=left+1;x<=right;++x)pixel(x,bottom);
+                    for(unsigned y=bottom;y>top;--y)pixel(right,y-1);
+                    if(bottom>top)
+                        for(unsigned x=right;x>left+1;--x)pixel(x-1,top);
+                }
+                for(unsigned pass=0;pass<2;++pass) {
+                    graphicsCall(0x15,{7,4,0,BYTE(reverse?right:left),
+                        0,BYTE(reverse?bottom:top),0,BYTE(reverse?left:right),
+                        0,BYTE(reverse?top:bottom),4,0x96,0x21});
+                    if(m.displaySharedByte(0)!=0)return 632;
+                    for(unsigned y=0;y<40;++y)
+                        for(unsigned x=0;x<40;++x)
+                            for(unsigned p=0;p<3;++p)
+                                if(bool(bus.readPhysicalVram(p*0x10000+
+                                    y*80+x/8)&(0x80u>>(x&7)))!=
+                                    (pass==0&&hit[y][x]))return 633;
+                }
+            }
+        }
+        call(0x25,0);
         // DEMO-2 CIRCLE ...,F emits 36h radial segments. Stock
         // EFD7 uses inclusive axis lengths and paints intermediate
         // Y steps before X advances (not ordinary Bresenham).

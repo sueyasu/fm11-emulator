@@ -171,3 +171,19 @@ using raw >> 5. Use 0136..0139 in the cursor test and SDL mapping;
 PageUp/PageDown already use 0136/0137. Add frontend mapping tests
 and actual/expected coordinate diagnostics. Keep cursor ROM logic
 unchanged. Local CTest not run.
+
+## 15h/16h/36h practical graphics review
+
+User confirmed all CTests on 345d9f5; close 1Fh. Stock EE99..EF0E
+normalizes the rectangle and calls EFA6 for the left edge down,
+bottom edge right, right edge up and top edge left, excluding
+previous corners. F1ED advances the shared pattern phase. Replace
+the patterned outline row-major walker with this perimeter order;
+keep the optimized solid and axis kernels intact. Preserve safe
+single-row/column behavior rather than emulate malformed edge cases.
+Add asymmetric patterned XOR coverage, reversed endpoints,
+degenerate dimensions and restoration on repeat. Existing tests
+already cover 16h shared vertices and 36h inclusive radial drawing;
+no additional changes to those paths without a demonstrated issue.
+Exact raster ties and invalid-coordinate behavior are not claimed
+identical. Local assembler and CTest not run. PAINT remains.
