@@ -1061,6 +1061,9 @@ if(FM11_BUILD_TESTS)
     add_test(NAME main8088_cmp_jae COMMAND main8088_cmp_jae)
 
 
+    add_executable(x86_guest_faults tests/x86_guest_faults.cpp)
+    target_link_libraries(x86_guest_faults PRIVATE fm11_core)
+    add_test(NAME x86_guest_faults COMMAND x86_guest_faults)
     add_executable(main8088_bus tests/main8088_bus.cpp)
     target_link_libraries(main8088_bus PRIVATE fm11_core)
     add_test(NAME main8088_bus COMMAND main8088_bus)

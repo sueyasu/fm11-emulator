@@ -16,7 +16,8 @@ void X86Core::reset()
     halted_=false;
     idleHintPrefix_=idleHint_=false;
     emulation8080_=false;
-    interruptModeStack_.clear();
+    interruptModeDepth_=0;
+    fault_=nullptr;
     irqInhibit_=0;
     segmentOverride_=-1;
     timingRepeatActive_=false;
@@ -70,13 +71,28 @@ WORD X86Core::pop16()
     regs_[4]=WORD(regs_[4]+2);
     return value;
 }
+void X86Core::guestFault(const char* reason) noexcept
+{
+    fault_=reason;
+    halted_=true;
+    idleHintPrefix_=idleHint_=false;
+    timingRepeatActive_=false;
+    if(!lastCycles_)lastCycles_=1;
+}
 void X86Core::interrupt(BYTE vector)
 {
+    if(fault_)return;
     idleHintPrefix_=idleHint_=false;
     timingRepeatActive_=false;
     
-    interruptModeStack_.push_back(emulation8080_ ? ModeFrame::EmulationInterrupt
-                                                 : ModeFrame::NativeInterrupt);
+    if(variant_==CpuType::NECV20) {
+        if(interruptModeDepth_==interruptModeStack_.size()) {
+            guestFault("V20 interrupt mode stack exhausted");
+            return;
+        }
+        interruptModeStack_[interruptModeDepth_++]=emulation8080_
+            ? ModeFrame::EmulationInterrupt : ModeFrame::NativeInterrupt;
+    }
     emulation8080_=false; // NEC interrupt handlers execute native V20 code.
     push16(flags_);
     push16(segments_[1]);
@@ -369,7 +385,7 @@ bool X86Core::jumpCondition(unsigned code) const
 // Coarse timing DB in CPU clock cycles. This deliberately excludes 8088
 // prefetch-queue stalls, bus wait states, and detailed V20 microtiming.
 // A single shared approximation is enough to run system timers; it is not
-// a cycle-accurate benchmark. Unsupported opcodes still throw in executeOne.
+// a cycle-accurate benchmark. Unsupported opcodes stop the guest CPU in executeOne.
 namespace {
 std::array<unsigned,256> make8088Cycles() {
     std::array<unsigned,256> t{};
@@ -502,6 +518,7 @@ const std::array<unsigned,256> kV20EmulationCycles=makeV20EmulationCycles();
 }
 void X86Core::executeOne()
 {
+    if(fault_) {lastCycles_=0;return;}
     const bool idlePrefix=idleHintPrefix_;
     idleHintPrefix_=idleHint_=false;
     lastCycles_=0;
@@ -540,17 +557,17 @@ void X86Core::executeOne()
             }
             if(subopcode==0xfd) { // RETEM: restore the native frame
                 lastCycles_=28; // microcoded return plus frame restore
-                if(interruptModeStack_.empty() ||
-                   interruptModeStack_.back()!=ModeFrame::Brkem)
-                    throw std::runtime_error("RETEM without matching BRKEM");
+                if((interruptModeDepth_==0) ||
+                   interruptModeStack_[interruptModeDepth_-1]!=ModeFrame::Brkem)
+                    return guestFault("RETEM without matching BRKEM");
                 ip_=pop16();
                 segments_[1]=pop16();
                 flags_=WORD(pop16()|0x0002);
                 emulation8080_=false;
-                interruptModeStack_.pop_back();
+                --interruptModeDepth_;
                 return;
             }
-            throw std::runtime_error("NEC V20 8080 mode instruction not implemented");
+            return guestFault("NEC V20 8080 mode instruction not implemented");
         }
         if(instruction==0x76) {halted_=true;return;} // 8080 HLT
         // NEC maps A=AL, B/C=CH/CL, D/E=DH/DL, H/L=BH/BL,
@@ -879,7 +896,7 @@ void X86Core::executeOne()
             setReg8(0,readData8(physical(segments_[3],fetch16())));
             return;
         default:
-            throw std::runtime_error("NEC V20 8080 mode instruction not implemented");
+            return guestFault("NEC V20 8080 mode instruction not implemented");
         }
     }
     const WORD opAddress=ip_;
@@ -899,7 +916,7 @@ void X86Core::executeOne()
         else if(opcode==0x36)segmentOverride_=2;
         else if(opcode==0x3e)segmentOverride_=3;
         else break;
-        if(++prefixCount>=15)throw std::runtime_error("too many 8088 prefixes");
+        if(++prefixCount>=15)return guestFault("too many 8088 prefixes");
     }
     lastCycles_=(variant_==CpuType::NECV20 ? kV20Cycles : k8088Cycles)[opcode];
     lastCycles_+=2*prefixCount; // approximate prefix decoding overhead
@@ -1200,7 +1217,7 @@ void X86Core::executeOne()
     // string instructions, including MOVS/LODS/STOS and INS/OUTS.
     const bool repGroup3=(opcode==0xf6 || opcode==0xf7);
     if(repeat && !stringOp && !repGroup3)
-        throw std::runtime_error("unsupported REP opcode");
+        return guestFault("unsupported REP opcode");
     // Intel 8088's undocumented 60h..6Fh Jcc aliases must be
     // dispatched before the switch: 60h/61h/68h..6Fh also have
     // explicit NEC V20 cases that otherwise throw for an 8088.
@@ -1216,7 +1233,7 @@ void X86Core::executeOne()
     switch(opcode) {
     case 0x6c: case 0x6d: case 0x6e: case 0x6f: {
         if(variant_!=CpuType::NECV20)
-            throw std::runtime_error("opcode requires NEC V20");
+            return guestFault("opcode requires NEC V20");
         const bool word=(opcode&1)!=0;
         const bool input=(opcode&2)==0;
         const WORD delta=WORD((flags_&0x0400) ? (word?-2:-1) : (word?2:1));
@@ -1414,7 +1431,7 @@ void X86Core::executeOne()
     }
     case 0x8f: { // POP r/m16 (group /0)
         const auto op=decodeModRm();
-        if(op.reg!=0)throw std::runtime_error("invalid 8F opcode");
+        if(op.reg!=0)return guestFault("invalid 8F opcode");
         // Decode effective address before popping. SP then advances before
         // writing; POP [SP] is not an 8086 addressing form.
         write16(op,pop16());
@@ -1669,7 +1686,7 @@ void X86Core::executeOne()
         if(op.reg==0 || op.reg==1) {
             writeOperand(op,16,incDec(readOperand(op,16),16,op.reg==1));
         } else if(op.reg==3 || op.reg==5) {
-            if(op.registerOperand)throw std::runtime_error("far indirect pointer requires memory");
+            if(op.registerOperand)return guestFault("far indirect pointer requires memory");
             const WORD offset=read16(op);
             const WORD segment=WORD(readData8(physical(segments_[op.segment],WORD(op.offset+2))) |
                 (WORD(readData8(physical(segments_[op.segment],WORD(op.offset+3))))<<8));
@@ -1701,7 +1718,7 @@ void X86Core::executeOne()
     }
     case 0xfe: {
         const auto op=decodeModRm();
-        if(op.reg>1)throw std::runtime_error("invalid FE opcode");
+        if(op.reg>1)return guestFault("invalid FE opcode");
         writeOperand(op,8,incDec(readOperand(op,8),8,op.reg==1));
         break;
     }
@@ -1739,7 +1756,7 @@ void X86Core::executeOne()
     }
     case 0xc4: case 0xc5: { // LES/LDS r16,m16:16
         const auto op=decodeModRm();
-        if(op.registerOperand)throw std::runtime_error("LDS/LES requires memory pointer");
+        if(op.registerOperand)return guestFault("LDS/LES requires memory pointer");
         const WORD off=read16(op);
         const WORD segOff=WORD(op.offset+2);
         const WORD segment=WORD(readData8(physical(segments_[op.segment],segOff)) |
@@ -1756,7 +1773,7 @@ void X86Core::executeOne()
     }
     case 0x8d: { // LEA r16,m - register operand is invalid
         const auto op=decodeModRm();
-        if(op.registerOperand)throw std::runtime_error("invalid LEA register operand");
+        if(op.registerOperand)return guestFault("invalid LEA register operand");
         regs_[op.reg]=op.offset;
         break;
     }
@@ -1863,7 +1880,7 @@ void X86Core::executeOne()
     // is modeled, and V20 timing must be characterized separately.
     case 0xd6: // Intel 8088 undocumented SALC: AL=CF ? FFh : 00h
         if(variant_!=CpuType::I8088)
-            throw std::runtime_error("SALC requires Intel 8088");
+            return guestFault("SALC requires Intel 8088");
         setReg8(0,(flags_&CF)?0xff:0x00); // FLAGS are unchanged
         lastCycles_=2+2*prefixCount;
         break;
@@ -1900,11 +1917,11 @@ void X86Core::executeOne()
         ip_=pop16();
         segments_[1]=pop16();
         flags_=WORD(pop16()|0x0002);
-        if(!interruptModeStack_.empty()) {
-            if(interruptModeStack_.back()==ModeFrame::Brkem)
-                throw std::runtime_error("IRET cannot unwind BRKEM frame");
-            emulation8080_=interruptModeStack_.back()==ModeFrame::EmulationInterrupt;
-            interruptModeStack_.pop_back();
+        if(!(interruptModeDepth_==0)) {
+            if(interruptModeStack_[interruptModeDepth_-1]==ModeFrame::Brkem)
+                return guestFault("IRET cannot unwind BRKEM frame");
+            emulation8080_=interruptModeStack_[interruptModeDepth_-1]==ModeFrame::EmulationInterrupt;
+            --interruptModeDepth_;
         }
         break;
     case 0x9c: push16(flags_);break; // PUSHF
@@ -1951,7 +1968,8 @@ void X86Core::executeOne()
         if(ext==0xff) { // BRKEM imm8: INT-style transfer into 8080 mode
             const BYTE vector=fetch8();
             interrupt(vector);
-            interruptModeStack_.back()=ModeFrame::Brkem;
+            if(fault_)return;
+            interruptModeStack_[interruptModeDepth_-1]=ModeFrame::Brkem;
             emulation8080_=true;
             break;
         }
@@ -1961,7 +1979,7 @@ void X86Core::executeOne()
             // register, reg selects the bit length register (/0 for imm4).
             const BYTE spec=fetch8();
             if((spec&0xc0)!=0xc0)
-                throw std::runtime_error("NEC INS/EXT requires register operands");
+                return guestFault("NEC INS/EXT requires register operands");
             const unsigned startReg=spec&7u;
             const unsigned lengthReg=(spec>>3)&7u;
             const bool immediate=(ext&8u)!=0;
@@ -2100,7 +2118,7 @@ void X86Core::executeOne()
             break;
         }
         if(ext<0x10 || ext>0x1f)
-            throw std::runtime_error("NEC V20 extended opcode not implemented");
+            return guestFault("NEC V20 extended opcode not implemented");
         const unsigned operation=(ext>>1)&3; // TEST1, CLR1, SET1, NOT1
         const unsigned bits=(ext&1)?16u:8u;
         const auto operand=decodeModRm();
@@ -2154,7 +2172,7 @@ void X86Core::executeOne()
     }
     case 0x60: { // NEC V20: PUSHA (80186-compatible)
         if(variant_!=CpuType::NECV20)
-            throw std::runtime_error("opcode requires NEC V20");
+            return guestFault("opcode requires NEC V20");
         const WORD originalSp=regs_[4];
         for(unsigned index=0;index<8;++index)
             push16(index==4?originalSp:regs_[index]);
@@ -2162,7 +2180,7 @@ void X86Core::executeOne()
     }
     case 0x61: { // NEC V20: POPA; discard saved SP
         if(variant_!=CpuType::NECV20)
-            throw std::runtime_error("opcode requires NEC V20");
+            return guestFault("opcode requires NEC V20");
         for(int index=7;index>=0;--index) {
             const WORD value=pop16();
             if(index!=4)regs_[unsigned(index)]=value;
@@ -2171,10 +2189,10 @@ void X86Core::executeOne()
     }
     case 0x62: { // V20 BOUND
         if(variant_!=CpuType::NECV20)
-            throw std::runtime_error("opcode requires NEC V20");
+            return guestFault("opcode requires NEC V20");
         const auto op=decodeModRm();
         if(op.registerOperand)
-            throw std::runtime_error("V20 BOUND requires a memory operand");
+            return guestFault("V20 BOUND requires a memory operand");
         // Signed 16-bit index in ModR/M.reg, with inclusive lower
         // and upper signed bounds in two consecutive memory words.
         const auto index=static_cast<std::int16_t>(regs_[op.reg]);
@@ -2191,7 +2209,7 @@ void X86Core::executeOne()
     }
     case 0x63: { // V20 undocumented/undefined encoding
         if(variant_!=CpuType::NECV20)
-            throw std::runtime_error("opcode requires NEC V20");
+            return guestFault("opcode requires NEC V20");
         // 63h consumes its ModR/M and displacement, but unlike 62h
         // does not perform the BOUND check or raise INT 5. The NEC
         // V20 hardware suite confirms that SP remains unchanged.
@@ -2200,17 +2218,17 @@ void X86Core::executeOne()
     }
     case 0x68: // NEC V20: PUSH imm16
         if(variant_!=CpuType::NECV20)
-            throw std::runtime_error("opcode requires NEC V20");
+            return guestFault("opcode requires NEC V20");
         push16(fetch16());
         break;
     case 0x6a: // NEC V20: PUSH sign-extended imm8
         if(variant_!=CpuType::NECV20)
-            throw std::runtime_error("opcode requires NEC V20");
+            return guestFault("opcode requires NEC V20");
         push16(WORD(static_cast<std::int8_t>(fetch8())));
         break;
     case 0x69: case 0x6b: { // NEC V20: signed IMUL r16,r/m16,imm
         if(variant_!=CpuType::NECV20)
-            throw std::runtime_error("opcode requires NEC V20");
+            return guestFault("opcode requires NEC V20");
         const auto operand=decodeModRm();
         const std::int32_t source=static_cast<std::int16_t>(read16(operand));
         const std::int32_t immediate=opcode==0x69
@@ -2314,6 +2332,6 @@ void X86Core::executeOne()
             break;
         }
         ip_=opAddress;
-        throw std::runtime_error("8088 opcode not implemented");
+        return guestFault("8088 opcode not implemented");
     }
 }
