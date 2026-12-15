@@ -2293,6 +2293,19 @@ int main(int argc,char** argv) {
         call(0x2a,10,0);
         call(0x37,0);
         out(0x0c);
+        // 05h extracts the field containing the cursor, not its neighbors.
+        go(0,3);out('L');go(3,3);out('A');out('B');
+        go(7,3);out('R');go(3,3);out(0x11);out(7);
+        go(7,3);out(0x11);out(7);
+        go(5,3);call(0x05);
+        if(m.displaySharedByte(4)!=5 || m.displaySharedByte(6)!=3 ||
+           m.displaySharedByte(7)!=3 || m.displaySharedByte(8)!='A' ||
+           m.displaySharedByte(9)!='B' ||
+           d.textCursor().offset!=(3*80+5)*2)return 573;
+        go(7,3);call(0x05);
+        if(m.displaySharedByte(4)!=4 || m.displaySharedByte(7)!=7 ||
+           m.displaySharedByte(8)!='R')return 574;
+        out(0x0c);
         // 05h reads the displayed row without consuming a key or
         // moving the cursor. Interior spaces remain; trailing blanks
         // are omitted. Empty rows have count zero.
