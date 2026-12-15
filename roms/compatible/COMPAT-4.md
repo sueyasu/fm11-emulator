@@ -60,3 +60,18 @@ builds. Share the compact glyph raster wrap loops as well. Native
 mode, native address arithmetic, RAM-generated drawing kernel and
 TFM remain. This trades some 6309 throughput for ROM space; no local
 assembly or measured headroom is available.
+
+## Stock ANK raster selection and composite regression
+
+Direct inspection of display6809_std(3).bin: F70A..F71A
+(DC F8 C4 0F 0D 80 27 01 54 C4 07) selects Y modulo 16,
+shifts right for 400-line mode, and masks to three bits. F74F
+calls EC3B (C6 08 3D C3 C0 00 1F 01 39), selecting the
+8-byte ANK font. F6E5..F703 uses 10/20-line cells and skips
+padding after 8/16 scanlines in 20-row mode. Consequently 23h
+must use the merged 8-row compatible font in both modes and
+duplicate rows at 400 lines, rather than read separate 16-row
+rasters. F733..F750 checks the color list and reads the glyph
+without a character-zero rejection. Retain reverse blank behavior.
+Test both scanline modes, unaligned packing, 40-column expansion,
+and GET continuation. No local assembly or CTest execution.
