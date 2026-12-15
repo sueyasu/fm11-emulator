@@ -187,3 +187,20 @@ already cover 16h shared vertices and 36h inclusive radial drawing;
 no additional changes to those paths without a demonstrated issue.
 Exact raster ties and invalid-coordinate behavior are not claimed
 identical. Local assembler and CTest not run. PAINT remains.
+
+## 18h practical closure: PAINT and tile PAINT
+
+User confirmed all CTests on e37d524. Existing solid fill uses
+fill color as an additional boundary, active-plane color predicates,
+and byte-span acceleration. Existing tile path already compares
+complete spans against the tile (FE13/FEAC) and selects absolute
+Y modulo height (FF05). Do not change traversal of an already
+matching tile span merely to make it a different flood-fill
+algorithm. No new demonstrated firmware mismatch in this review.
+Add regression coverage for maximum 36-row tiles, absolute Y above
+255, the bottom/right screen boundary, a nonzero active page,
+200/400-line modes, and solid fill with zero explicit boundary
+colors. Preserve the existing optimized implementation. Exact
+stock traversal/overflow and malformed-input behavior remain out
+of scope unless a guest application exhibits a problem. Local
+CTest not run. After user checks, practical COMPAT-4 is complete.
