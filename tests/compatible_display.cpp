@@ -2283,6 +2283,16 @@ int main(int argc,char** argv) {
         if(m.displaySharedByte(4)!=5 || m.displaySharedByte(6)!=14 ||
            m.displaySharedByte(7)!=78 || m.displaySharedByte(8)!='A' ||
            m.displaySharedByte(9)!='B')return 571;
+        // Read a completed multirow field from either occupied row.
+        go(78,14);startJapaneseEdit();editKey(0x010a);editKey(0x0d);wait();
+        for(const auto& pos:std::array<std::array<BYTE,2>,2>{{{{78,14}},{{1,15}}}}) {
+            go(pos[0],pos[1]);call(0x05);
+            const BYTE multiRead[]={0x12,14,78,'A',' ',0x82,0xa0,'B'};
+            if(m.displaySharedByte(4)!=sizeof(multiRead))return 575;
+            for(unsigned i=0;i<sizeof(multiRead);++i)
+                if(m.displaySharedByte(5+i)!=multiRead[i])return 576;
+            if(d.textCursor().offset!=(pos[1]*80+pos[0])*2)return 577;
+        }
         // An explicit boundary on the next row stops the scan.
         go(1,18);out('Z');go(1,18);out(0x11);out(7);
         go(79,17);startJapaneseEdit();editKey('X');editKey('Y');

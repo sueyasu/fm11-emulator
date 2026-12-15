@@ -267,3 +267,16 @@ and cursor preservation. This is a bounded compatible field extraction
 extension; exact stock DCxx multirow readback is not established.
 Multiline 05h and scrolling during 04h remain pending. No local
 assembler or CTest execution.
+
+## Readback of completed multiline edits
+
+Remember the physical origin and occupied span of the latest completed
+multirow 04h edit. When 05h is called from an occupied cell in that
+span, read the actual screen cells across rows using the shared
+encoder; otherwise preserve the established single-row field path.
+Stop at an inline marker or the recorded end. Physical padding before
+a wide glyph is returned as a space (unlike the logical 04h reply).
+Invalidate the span on a new edit, scroll, region change or region/full
+erase. This is deliberately limited to the most recent multiline edit;
+not a general stock logical-line map. Tests check readback from both
+rows and cursor preservation. No local assembly or CTest execution.
