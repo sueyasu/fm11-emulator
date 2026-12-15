@@ -26,3 +26,24 @@ Remaining: review keyboard allocation and raw/cooked/PF interactions,
 event arbitration and completion/continuation handshake, and residual
 observed ABI issues. Retain the established FIFO capacities and avoid
 exact undocumented timing or light-pen work absent guest need.
+
+## COMPAT-5B: raw allocation, PF expansion and event delivery
+
+User confirmed all CTests on 6c7f47e. The compatible command path
+already rejects cooked reads while 2Eh allocation is nonzero, but
+ordinary flag-12 events bypassed that check and could consume the
+raw FIFO. Gate the ordinary asynchronous consumer as well; retain
+separate interrupt-PF delivery and all ACK/other event handling.
+This resolves conflicting compatible consumers, not a claim that
+all undocumented stock allocation combinations are identical.
+
+2Ch changes only interrupt attributes; preserve an in-progress
+PF expansion. 2Ah cancels an expansion only if its remaining
+pointer is inside the modified slot (avoids reading overwritten
+bytes); unrelated slot definitions preserve it. This is a practical
+non-loss policy, not a verified exact stock redefinition contract.
+Tests cover partial expansion, unrelated and same-slot definitions,
+mask changes, raw allocation with flag 12, independent PF IRQ,
+raw order and return to cooked delivery on release. No changes to
+FIFO capacities or interrupt routing hardware. Local assembler and
+CTest not run; verify ROM size. Completion/continuation review remains.

@@ -3179,6 +3179,27 @@ int main(int argc,char** argv) {
             call(0x29);
             if(m.displaySharedByte(3)!=ch || m.displaySharedByte(4)!=1)return 357;
         }
+        // Updating an unrelated PF definition or the interrupt mask
+        // must preserve the suffix of a partially consumed PF string.
+        m.enqueueDisplayKeyCode(0x0101);
+        for(unsigned i=0;i<100000;++i)m.executeOne();
+        if(!expectCooked(0,'X'))return 645;
+        graphicsCall(0x2a,{2,1,'K'});
+        call(0x2c,0,2);
+        call(0x29,5);
+        if(m.displaySharedByte(3)!=0 || m.displaySharedByte(4)!=2)return 646;
+        if(!expectCooked(4,'Y') || !expectCooked(0,'Y') ||
+           !expectCooked(0,'Z'))return 647;
+        call(0x2c,0,0);
+        call(0x2a,2,0);
+        // Redefining the actual expanding slot cancels its old suffix.
+        m.enqueueDisplayKeyCode(0x0101);
+        for(unsigned i=0;i<100000;++i)m.executeOne();
+        if(!expectCooked(0,'X'))return 648;
+        graphicsCall(0x2a,{1,1,'N'});
+        call(0x29,5);
+        if(m.displaySharedByte(3)!=0 || m.displaySharedByte(4)!=0)return 649;
+        graphicsCall(0x2a,{1,3,'X','Y','Z'});
         // PF definitions are already encoded bytes, not raw ANK keys.
         graphicsCall(0x2a,{1,2,0xf9,0xc0});
         call(0x37,0xff,0xff,0);
@@ -3300,6 +3321,30 @@ int main(int argc,char** argv) {
             main->writeCpu(0xfd04,0);
             return ok;
         };
+        // Raw allocation takes precedence over ordinary flag-12
+        // delivery. An interrupt PF retains its dedicated event path.
+        call(0x2e,1);
+        call(0x2c,0,1);
+        m.enqueueDisplayKeyCode(0x0047);
+        m.enqueueDisplayKeyCode(0x0119);
+        m.enqueueDisplayKeyCode(0x0101);
+        if(!waitPfEvent(1))return 650;
+        (void)main->readCpu(0xfd04);
+        main->writeCpu(0xfd04,0);
+        for(unsigned i=0;i<100000;++i)m.executeOne();
+        if(m.systemBoard().eventStatus()&1)return 651;
+        call(0x29,5);
+        if(m.displaySharedByte(0)!=0x46)return 652;
+        call(0x2d);
+        if(m.displaySharedByte(3)!=0 || m.displaySharedByte(4)!='G')return 653;
+        call(0x2d);
+        if(m.displaySharedByte(3)!=1 || m.displaySharedByte(4)!=0x19)return 654;
+        m.enqueueDisplayKeyCode(0x0048);
+        for(unsigned i=0;i<100000;++i)m.executeOne();
+        if(m.systemBoard().eventStatus()&1)return 655;
+        call(0x2e,0);
+        if(!expectKeyEvent('H'))return 656;
+        call(0x2c,0,0);
         // Wire encoding must also apply to unsolicited keyboard
         // events, independently of the most recent mailbox command.
         call(0x37,0xff,0,0);
