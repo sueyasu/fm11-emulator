@@ -317,21 +317,11 @@ reset
         lda     #$90
         tfr     a,dp
         ldx     #$9000
-        ifdef   NATIVE6309
-        ldq     #0
-reset_ram
-        stq     ,x
-        stq     4,x
-        leax    8,x
-        cmpx    #$9f80
-        blo     reset_ram
-        else
         ldd     #0
 reset_ram
         std     ,x++
         cmpx    #$9f80
         blo     reset_ram
-        endc
 * Persistent PF/console variables are included in reset_ram.
 * Sentinel for regression/debugger inspection, not a runtime stack trap.
         ldx     #stack_guard
@@ -368,17 +358,6 @@ reset_kcodes
         sta     ctl
 * Clear all three graphics planes with one write per address.
         ldx     #0
-        ifdef   NATIVE6309
-        ldq     #0
-reset_gfx
-        stq     ,x
-        stq     4,x
-        stq     8,x
-        stq     12,x
-        leax    16,x
-        cmpx    #$8000
-        blo     reset_gfx
-        else
         ldd     #0
 reset_gfx
         std     ,x++
@@ -387,7 +366,6 @@ reset_gfx
         std     ,x++
         cmpx    #$8000
         blo     reset_gfx
-        endc
         lda     #3
         sta     conflags+1    * cursor visible, control interpretation enabled
         ldd     #$400f
@@ -3186,35 +3164,6 @@ erase_end_text
 blank_cells
         clra
         ldb     attr
-        ifdef   NATIVE6309
-* Pair identical character/attribute words in Q. Use 4-byte stores
-* only when both cells are inside the text ring; handle odd tail.
-        tfr     d,w
-blank_pair
-        cmpy    #2
-        blo     blank_single
-        cmpx    #$8ffe
-        bhs     blank_single
-        stq     ,x
-        leax    4,x
-        leay    -2,y
-        cmpx    #$9000
-        blo     blank_pair_next
-        ldx     #$8000
-blank_pair_next
-        cmpy    #0
-        bne     blank_pair
-        rts
-blank_single
-        std     ,x++
-        cmpx    #$9000
-        blo     blank_single_next
-        ldx     #$8000
-blank_single_next
-        leay    -1,y
-        bne     blank_pair
-        rts
-        else
 blank_loop
         std     ,x++
         cmpx    #$9000
@@ -3224,7 +3173,6 @@ blank_next
         leay    -1,y
         bne     blank_loop
         rts
-        endc
 
 
 * 24h: graphics status. Stock D10B copies AFE6 verbatim into +3.
@@ -7271,7 +7219,9 @@ mask_read_empty
         clra
 mask_read_physical_done
         tst     blk_text
-        lbeq    composite_return
+        bne     composite_start
+        rts
+composite_start
 * F6B3 ORs selected text glyph bits into the graphics mask.
 * X is the physical graphics byte offset; preserve it for alignment.
         pshs    a,x
@@ -7371,9 +7321,7 @@ composite_or
         ora     ,s
         sta     ,s
 composite_done
-        puls    a,x
-composite_return
-        rts
+        puls    a,x,pc
 composite_expand
         fcb     $00,$03,$0c,$0f,$30,$33,$3c,$3f
         fcb     $c0,$c3,$cc,$cf,$f0,$f3,$fc,$ff
@@ -7849,24 +7797,12 @@ font_read_loop
 * Do not leave the request or the preceding character in the reply.
 font_read_blank
         ldx     #mail+3
-        ifdef   NATIVE6309
-        ldq     #0
-        stq     ,x
-        stq     4,x
-        stq     8,x
-        stq     12,x
-        stq     16,x
-        stq     20,x
-        stq     24,x
-        stq     28,x
-        else
         ldy     #16
         ldd     #0
 font_read_blank_loop
         std     ,x++
         leay    -1,y
         bne     font_read_blank_loop
-        endc
         lbra    done
 
 * F985/F98D: mode 0 or 8 returns 8 rows; other nonnegative

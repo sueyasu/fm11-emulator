@@ -42,3 +42,13 @@ rasters as READ FONT does. Managed JIS graphics are already present
 in graphics VRAM; text-color selection of managed glyphs and exact
 20-row padding/inverse behavior remain unverified. Test selected ANK
 raster and invalid color. No local assembler or CTest execution.
+
+## ROM size budget
+
+Use the existing compact 6809 word-store loops also in the 6309
+build for reset RAM, reset graphics, text-cell blanking and invalid
+font replies. Keep native 6309 arithmetic, drawing kernels, graphics
+fill and TFM paths. The fixed EFE0 metadata and ANK area remain
+unchanged. Composite dispatch returns directly for graphics-only
+requests. Local assembler unavailable; exact remaining bytes not
+measured. User build must confirm both variants fit.
