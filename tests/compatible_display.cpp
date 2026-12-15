@@ -449,6 +449,49 @@ int main(int argc,char** argv) {
         call(0x0a);
         if(m.displaySharedByte(3)!=12 || m.displaySharedByte(4)!=2)return 478;
         out(0x0c);
+        // A rectangle clipping either half of a JIS glyph must
+        // return an ordinary blank in the glyph's color, not a
+        // private ownership bit or a truncated JIS wire record.
+        graphicsCall(0x09,{10,2,11,2,0,4,0x45,0x24,5,0x22});
+        for(BYTE x:std::array<BYTE,2>{10,11}) {
+            graphicsCall(0x08,{x,2,x,2});
+            if(m.displaySharedByte(0)!=0 || m.displaySharedByte(3)!=2 ||
+               m.displaySharedByte(4)!=5 || m.displaySharedByte(5)!=0x20)
+                return 590;
+        }
+        // A JIS record can be split at every internal byte boundary.
+        for(unsigned split=1;split<4;++split) {
+            const BYTE record[]={0x46,0x24,6,0x22};
+            wait();main->writeCpu(0xfd05,0x80);
+            const BYTE header[]={0,0x80,9,14,2,15,2,0,
+                                 static_cast<BYTE>(split)};
+            for(unsigned i=0;i<sizeof(header);++i)
+                main->writeCpu(0xfc80+i,header[i]);
+            for(unsigned i=0;i<split;++i)
+                main->writeCpu(0xfc89+i,record[i]);
+            main->writeCpu(0xfd05,0);wait();
+            if(m.displaySharedByte(0)!=0 || !(m.displaySharedByte(1)&0x80))
+                return 591;
+            wait();main->writeCpu(0xfd05,0x80);
+            main->writeCpu(0xfc80,0);main->writeCpu(0xfc81,0);
+            main->writeCpu(0xfc82,0x64);
+            main->writeCpu(0xfc83,4-split);
+            for(unsigned i=split;i<4;++i)
+                main->writeCpu(0xfc84+i-split,record[i]);
+            main->writeCpu(0xfd05,0);wait();
+            if(m.displaySharedByte(0)!=0 || (m.displaySharedByte(1)&0x80))
+                return 592;
+            graphicsCall(0x08,{14,2,15,2});
+            if(m.displaySharedByte(3)!=4)return 593;
+            for(unsigned i=0;i<4;++i)
+                if(m.displaySharedByte(4+i)!=record[i])return 594;
+        }
+        // Reject a JIS record that cannot fit the destination rectangle.
+        graphicsCall(0x09,{20,2,20,2,0,4,0x46,0x24,6,0x22});
+        if(m.displaySharedByte(0)!=0x41)return 595;
+        call(0x64);
+        if(m.displaySharedByte(0)!=0x46)return 596;
+        out(0x0c);
         // Copy full JIS glyphs (including a horizontal overlap).
         go(10,2);out(0x11);out(7);call(0x34,0x24,0x22);
         graphicsCall(0x10,{10,2,11,2,1,0,3});
