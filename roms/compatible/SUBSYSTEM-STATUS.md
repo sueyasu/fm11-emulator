@@ -21,7 +21,7 @@ All 56 listed commands have explicit handlers in the common
 
 | Hex | Stock entry | Function | Status / evidence |
 |---|---|---|---|
-| 01 | CC7E | Console init | Partial; 40/80 columns, 20/25 rows, region and reserved row; partial-region scroll includes JIS |
+| 01 | CC7E | Console init | Partial; stock CRTC geometry tables, region and PF row display; partial-region scroll includes JIS |
 | 02 | CEEF | Console erase | Partial; whole/region/above/below erase; BASIC CLS verified |
 | 03 | D12E | String output | Partial; counted ANK/Shift-JIS stream and continuation; CP/M, NitrOS-9, BASIC |
 | 04 | D753 | Interactive GET | Partial; interactive single-row editor, cooked keys/PF, position prefix; BASIC input verified; multiline/JIS edit pending |
@@ -61,7 +61,7 @@ All 56 listed commands have explicit handlers in the common
 | 27 | F78A | Kanji symbol | Partial; JIS SYMBOL, scaling/rotation and external glyphs; mailbox tests passed |
 | 28 | F979 | Read font | Implemented ANK/JIS/external raster read, sentinel handling; F-BASIC86 PRINT@ path exercised |
 | 29 | E228 | Inkey 1 | Partial; cooked polling/wait/status, PF expansion, special-key translation; exact queue/status rules pending |
-| 2A | E421 | Define PF | Implemented PF 1..10 definitions, up to 15 bytes; preserve interrupt selection |
+| 2A | E421 | Define PF | Implemented PF 1..10 definitions, up to 15 bytes; preserve interrupt selection; redraw printable PF fields |
 | 2B | E46B | Get PF | Implemented PF definition readback |
 | 2C | E486 | PF interrupt | Implemented PF interrupt mask and queued SUB EVENT |
 | 2D | E29B | Inkey 2 | Partial; raw keyboard FIFO polling; exact stock buffer semantics pending |

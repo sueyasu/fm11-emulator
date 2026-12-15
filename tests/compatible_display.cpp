@@ -305,6 +305,33 @@ int main(int argc,char** argv) {
         call(0x0a);
         if(m.displaySharedByte(9)!=23 || m.displaySharedByte(10)!=1 ||
            m.displaySharedByte(11)!=1)return 400;
+        // PF display is distinct from a 24-line application region.
+        // Empty PF fields have reverse cyan attributes and a blank gap.
+        for(unsigned i=0;i<10;++i) {
+            const unsigned off=24*160+i*16;
+            if((d.textByte(off+1)&0x3f)!=0x0d ||
+               (d.textByte(off+15)&0x3f)!=0)return 461;
+        }
+        graphicsCall(0x2a,{1,3,'A','B','C'});
+        if(d.textByte(24*160)!='A' || d.textByte(24*160+4)!='C')return 462;
+        call(0x2c,0,1);
+        if((d.textByte(24*160+1)&0x3f)!=0x0b)return 463;
+        call(0x02,0,7);
+        if(d.textByte(24*160)!='A')return 464;
+        graphicsCall(0x01,{7,40,20,0,19,1,1});
+        if(d.crtcRegister(0)!=0x1a || d.crtcRegister(1)!=20 ||
+           d.crtcRegister(6)!=20 || d.crtcRegister(9)!=19 ||
+           d.textByte(19*80)!='A' || (d.textByte(19*80+7)&0x3f)!=0)return 465;
+        call(0x2c,0,0);
+        graphicsCall(0x2a,{1,0});
+        graphicsCall(0x01,{7,80,25,0,24,0,1});
+        graphicsCall(0x07,{0,24,0,24,7,1,'S'});
+        call(0x0a);
+        if(m.displaySharedByte(10)!=24 || m.displaySharedByte(11)!=0 ||
+           d.textByte(24*160)!='S')return 466;
+        graphicsCall(0x2a,{1,1,'P'});
+        if(d.textByte(24*160)!='S')return 467;
+        graphicsCall(0x2a,{1,0});
         graphicsCall(0x01,{7,80,25,0,0,0,1});
         call(0x25,0);
         // 08/09 stock DEB3..DECA: two attribute/code pairs
