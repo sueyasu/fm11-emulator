@@ -80,3 +80,17 @@ EBBD..EBD6 converts ANK lead-range codes to pairs using 81 or F9
 as selected by DP+9C bit 6; E2E5..E2F9 gates this on bit 0 in SJIS
 mode for cooked key output. These reverse/input paths, auxiliary
 37h parameters and converted PF display are separate pending work.
+
+## Reverse conversion and Shift-JIS GETC
+
+Rechecked supplied ROM bytes EB42..EBE7 and DC87..DDA5. EB42 maps
+2121 to 2020, aliases 7542..757F to row 22, and converts other JIS
+pairs arithmetically. EBBD selects lead 81/F9 by DP+9C bit 6;
+DCC7 calls EBC6 directly, so screen extraction always uses F9 for
+escaped ANK, independent of that keyboard selection. Added reusable
+sj_encode_jis and sj_encode_ank, and 05h Shift-JIS physical-row
+extraction using managed JIS metadata, trailing ANK-space trimming,
+and 64h continuation (123 bytes per chunk, 163-byte maximum reply).
+04h editor and 29h cooked input are not changed in this batch;
+auxiliary 37h parameters and keyboard conversion remain pending.
+No local build or CTest execution.

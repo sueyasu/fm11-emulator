@@ -2678,6 +2678,28 @@ int main(int argc,char** argv) {
         out(0xa0);out(0xdf);out(0xfd);out(0xfe);out(0xff);out('Q');
         if(d.textCursor().offset!=(13*80+blankCol+6)*2 ||
            d.textByte((13*80+blankCol+5)*2)!='Q')return 517;
+        // GETC converts the saved JIS codes, not the raster or attributes.
+        go(0,14);out(0x82);out(0xa0);out(0x81);out(0xc0);
+        out(0xf9);out(0xc0);out(0xf9);out(0xfc);out(0x80);out(0x40);out('Z');
+        call(0x05);
+        const BYTE reverseExpected[]={0x12,14,0,0x82,0xa0,0x81,0xc0,
+                                     0xf9,0xc0,0xf9,0xfc,0x20,0x20,'Z'};
+        if(m.displaySharedByte(4)!=sizeof(reverseExpected))return 519;
+        for(unsigned i=0;i<sizeof(reverseExpected);++i)
+            if(m.displaySharedByte(5+i)!=reverseExpected[i])return 520;
+        consoleParams();
+        if(m.displaySharedByte(3)!=9 || m.displaySharedByte(4)!=14)return 521;
+        // A full row of escaped ANK codes exceeds one mailbox reply.
+        go(0,15);
+        for(unsigned i=0;i<80;++i){out(0xf9);out(0xc0);}
+        go(0,15);call(0x05);
+        if(m.displaySharedByte(4)!=123 || !(m.displaySharedByte(1)&0x80))return 522;
+        for(unsigned i=3;i<123;++i)
+            if(m.displaySharedByte(5+i)!=((i-3)%2?0xc0:0xf9))return 523;
+        call(0x64);
+        if(m.displaySharedByte(4)!=40 || (m.displaySharedByte(1)&0x80))return 524;
+        for(unsigned i=0;i<40;++i)
+            if(m.displaySharedByte(5+i)!=(i%2?0xc0:0xf9))return 525;
         call(0x37,0);
         // Exercise metadata origin wrap and independent VRAM rings.
         out(0x1b);out('*');
