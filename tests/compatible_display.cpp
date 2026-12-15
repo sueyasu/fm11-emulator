@@ -1659,6 +1659,52 @@ int main(int argc,char** argv) {
         graphicsCall(0x64,{});
         if(m.displaySharedByte(0)!=0 || m.displaySharedByte(1)!=0 ||
            m.displaySharedByte(3)!=36)return 610;
+        // Stock F6E5..F703: 20-row cells contain 16 glyph
+        // rasters plus four blank rasters in 400-line mode.
+        graphicsCall(0x01,{7,80,20,0,0,0,1});
+        graphicsCall(0x09,{1,4,2,4,0,4,7,'A',0x0f,' '});
+        for(unsigned y:{80u,95u,96u,99u}) {
+            graphicsCall(0x23,{0,8,0,BYTE(y),0,23,0,BYTE(y),
+                                0,0,0,0,0,0,0,0,0,1,7});
+            if(m.displaySharedByte(0)!=0 || m.displaySharedByte(3)!=2 ||
+               m.displaySharedByte(4)!=(y<96?0x82:0) ||
+               m.displaySharedByte(5)!=(y<96?0xff:0)) {
+                std::cerr<<"23h 20-row padding/inverse: y="<<y
+                         <<" data="<<unsigned(m.displaySharedByte(4))
+                         <<","<<unsigned(m.displaySharedByte(5))<<'\n';
+                return 611;
+            }
+        }
+        // Independent graphics/text predicates must OR together.
+        call(0x21,7);call(0x25,0);
+        graphicsCall(0x17,{1,0,9,0,80,1,0});
+        graphicsCall(0x23,{0,8,0,80,0,15,0,80,1,1,0,0,0,0,0,0,1,7});
+        if(m.displaySharedByte(0)!=0 || m.displaySharedByte(3)!=1 ||
+           m.displaySharedByte(4)!=0xc2)return 612;
+        // A subsequent 1Bh must not inherit the text predicate.
+        graphicsCall(0x1b,{0,8,0,80,0,15,0,80,1,1});
+        if(m.displaySharedByte(0)!=0 || m.displaySharedByte(3)!=1 ||
+           m.displaySharedByte(4)!=0x40)return 613;
+        call(0x25,0);
+        // Last legal scanline in both modes, and first illegal one.
+        for(unsigned height:{200u,400u}) {
+            call(0x22,height==200?7:0x47);
+            const unsigned y=height-1;
+            graphicsCall(0x1e,{2,127,BYTE(y>>8),BYTE(y),2,127,
+                                BYTE(y>>8),BYTE(y),0,0,3,0x80,0x80,0x80});
+            if(m.displaySharedByte(0)!=0)return 614;
+            graphicsCall(0x1d,{2,127,BYTE(y>>8),BYTE(y),2,127,
+                                BYTE(y>>8),BYTE(y)});
+            if(m.displaySharedByte(0)!=0 || m.displaySharedByte(3)!=3 ||
+               m.displaySharedByte(4)!=0x80 || m.displaySharedByte(5)!=0x80 ||
+               m.displaySharedByte(6)!=0x80)return 615;
+            graphicsCall(0x1d,{2,127,BYTE(height>>8),BYTE(height),2,127,
+                                BYTE(height>>8),BYTE(height)});
+            if(m.displaySharedByte(0)!=0x41)return 616;
+            graphicsCall(0x64,{});
+            if(m.displaySharedByte(0)!=0x46)return 617;
+        }
+        call(0x22,0x47);call(0x25,0);
         graphicsCall(0x01,{7,80,25,0,0,0,1});
         // Explicit multi-chunk PUT: initial block 114 bytes, then
         // continuation 46 bytes. One active plane, two 80-byte rows.

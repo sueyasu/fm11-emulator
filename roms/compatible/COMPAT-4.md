@@ -75,3 +75,21 @@ rasters. F733..F750 checks the color list and reads the glyph
 without a character-zero rejection. Retain reverse blank behavior.
 Test both scanline modes, unaligned packing, 40-column expansion,
 and GET continuation. No local assembly or CTest execution.
+
+## Final boundary regression and closure
+
+Re-inspected the supplied 20 KiB ROM at F255..F2B9 and
+F6B3..F779. F6EB..F703 checks the 8/16 active scanlines in
+10/20-scanline cells; F756..F758 complements the selected
+font raster for reverse attributes; F776..F779 ORs it into B.
+The current implementation covers these operations. Add regression
+coverage for 20-row padding, inverse spaces, mixed graphics/text
+predicates and subsequent graphics-only GET, the bottom legal pixel
+in 200/400-line modes with all planes, and invalid Y/continuation.
+No new firmware bytes in this batch. Existing continuous-mask and
+row-padded planar transfer tests remain in place. COMPAT-4's planned
+implementation is complete pending user regression/guest checks.
+Exact stock behavior for every malformed request, text selection of
+compatible managed JIS rasters, and other untested flag combinations
+is not established; do not claim bit-exact equivalence. Local CTest
+not run.
