@@ -888,6 +888,8 @@ cmd_string_continue
         lbeq    text_get_chunk
         cmpa    #4
         lbeq    text_put_continue
+        cmpa    #5
+        lbeq    sj_read_chunk
         tst     strmore
         lbne    cmd_string
         lda     #$46
@@ -1439,6 +1441,8 @@ edit_reply_done
 * under the cursor, preserve its position, strip trailing blank cells.
 * The shared 04h encoder emits the coordinate prefix for nonempty rows.
 cmd_read_line
+        tst     sjmode
+        lbmi    sj_read_line
         lda     editstatus
         sta     mail+3
         ldd     col
@@ -1474,6 +1478,100 @@ read_line_next
         lbra    done
 read_line_empty
         clr     mail+4
+        lbra    done
+
+* Shift-JIS GETC: retain the existing physical-row scope, but encode
+* managed glyphs and raw ANK cells into a separate 163-byte work area.
+* A non-64 request abandons the saved reply just like other transfers.
+sj_read_line
+        lda     editstatus
+        sta     mail+3
+        ldd     col
+        pshs    d
+        ldu     #editbuf
+        lda     #$12
+        sta     ,u+
+        lda     row
+        sta     ,u+
+        clr     ,u+
+        stu     blk_ptr
+        tfr     u,y
+        clr     col
+sj_read_cell
+        ldd     col
+        sta     kcol
+        stb     krow
+        lbsr    kanji_cell
+        anda    #3
+        cmpa    #2
+        beq     sj_read_next
+        cmpa    #1
+        bne     sj_read_ank
+        lbsr    kanji_code_read
+        lbsr    sj_encode_jis
+        std     ,u++
+        tfr     u,y
+        bra     sj_read_next
+sj_read_ank
+        lda     ,x
+        bne     sj_read_nonzero
+        lda     #$20
+sj_read_nonzero
+        cmpa    #$20
+        beq     sj_read_space
+        ldb     #$f9
+        lbsr    sj_encode_ank
+        bcc     sj_read_single
+        std     ,u++
+        bra     sj_read_mark
+sj_read_single
+        sta     ,u+
+sj_read_mark
+        tfr     u,y
+        bra     sj_read_next
+sj_read_space
+        sta     ,u+
+sj_read_next
+        inc     col
+        lda     col
+        cmpa    ncols
+        blo     sj_read_cell
+        puls    d
+        std     col
+        tfr     y,d
+        subd    #editbuf
+        cmpb    #3
+        lbeq    read_line_empty
+        stb     blk_count
+        ldd     #editbuf
+        std     blk_ptr
+        lda     #5
+        sta     blk_kind
+sj_read_chunk
+        lda     editstatus
+        sta     mail+3
+        ldx     blk_ptr
+        ldu     #mail+5
+        ldb     blk_count
+        cmpb    #123
+        bls     sj_chunk_size
+        ldb     #123
+sj_chunk_size
+        stb     mail+4
+sj_chunk_copy
+        lda     ,x+
+        sta     ,u+
+        dec     blk_count
+        decb
+        bne     sj_chunk_copy
+        stx     blk_ptr
+        tst     blk_count
+        beq     sj_chunk_done
+        lda     #$80
+        sta     mail+1
+        lbra    done
+sj_chunk_done
+        clr     blk_kind
         lbra    done
 
 * E421/E46B: PF number 1..10, length 0..15, fixed slot.
@@ -2083,6 +2181,52 @@ sj_blank_pair
 sj_jis_result
         orcc    #1
         rts
+* EB42..EB70: JIS to Shift-JIS. Valid JIS in D, pair in D.
+sj_encode_jis
+        cmpd    #$2121
+        bne     sj_encode_alias
+        ldd     #$2020
+        rts
+sj_encode_alias
+        cmpd    #$7542
+        blo     sj_encode_row
+        cmpd    #$7580
+        bhs     sj_encode_row
+        lda     #$22
+sj_encode_row
+        addb    #$1f
+        lsra
+        bcs     sj_encode_odd
+        deca
+        addb    #$5e
+sj_encode_odd
+        cmpb    #$7f
+        blo     sj_encode_lead
+        incb
+sj_encode_lead
+        cmpa    #$2f
+        bhs     sj_encode_upper
+        adda    #$71
+        rts
+sj_encode_upper
+        adda    #$b1
+        rts
+* EBBD..EBD6: A=ANK, B=selected escape lead (81 or F9).
+* Return carry clear for a single byte, set for a pair in D.
+sj_encode_ank
+        pshs    b
+        lbsr    sj_is_lead
+        puls    b
+        bcc     sj_encode_ank_done
+        cmpa    #$a0
+        bhs     sj_encode_ank_pair
+        ora     #$40
+sj_encode_ank_pair
+        exg     a,b
+        orcc    #1
+sj_encode_ank_done
+        rts
+
 sj_draw
         std     kcode
 * Validate before wrapping, then select the source after any scroll.
