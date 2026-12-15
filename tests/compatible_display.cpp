@@ -281,9 +281,10 @@ int main(int argc,char** argv) {
         call(0x0a);
         if(m.displaySharedByte(4)!=2 || m.displaySharedByte(9)!=2 ||
            m.displaySharedByte(10)!=3 || m.displaySharedByte(11)!=0)return 394;
-        // Each row in the initialized region starts a field.
-        for(unsigned y=2;y<5;++y)
-            if(!(d.textByte(y*160+1)&0x80))return 468;
+        // CF08 marks region boundaries, not every intermediate row.
+        if(!(d.textByte(2*160+1)&0x80) ||
+           !(d.textByte(5*160+1)&0x80) ||
+           (d.textByte(3*160+1)&0x80))return 468;
         go(0,4);out(0x0a);
         graphicsCall(0x06,{0,1,0,5});
         const char regionExpected[]={'U','B','C',' ','L'};
@@ -808,12 +809,12 @@ int main(int argc,char** argv) {
         call(0x26,0,0,0);call(0x25,0);
         call(0x21,0x0f);call(0x26,0,0,0);call(0x21,7);
         // Flag 6 hardware text scroll: flag 14 independently couples graphics.
-        call(0x0c,0,0x41);go(0,24);out(0x0a);
+        call(0x0c,0,0x43);go(0,24);out(0x0a);
         if(d.graphicsDisplayAddress()!=0 || d.textStartAddress()!=160)return 322;
         call(0x0f,14);go(0,24);out(0x0a);
         if(d.graphicsDisplayAddress()!=1280 || d.graphicsOffset()!=1280 ||
            d.textStartAddress()!=320)return 323;
-        call(0x0c,0,1);out(0x1b);out('*');
+        call(0x0c,0,3);out(0x1b);out('*');
         // Alternate control table (stock CC3Eh).
         go(5,3);call(0x0f,8);out(0x0b);
         call(0x0a);
@@ -836,6 +837,44 @@ int main(int argc,char** argv) {
         call(0x0e,13);out('C');call(0x0a);
         if(m.displaySharedByte(3)!=0 || m.displaySharedByte(4)!=5)return 476;
         out(0x1b);out('*');
+        // D1D4: flag 1 selects raw characters vs control execution.
+        go(3,2);call(0x0e,1);out(0x0d);out(0x1b);out(0x7f);
+        if(d.textByte(2*160+6)!=0x0d ||
+           d.textByte(2*160+8)!=0x1b)return 479;
+        call(0x0a);
+        if(m.displaySharedByte(3)!=5 || m.displaySharedByte(4)!=2)return 480;
+        call(0x0f,1);out(0x0d);call(0x0a);
+        if(m.displaySharedByte(3)!=0 || m.displaySharedByte(4)!=2)return 481;
+        // Native repeat consumes the count and character, including
+        // across separate mailbox calls; alternate table ignores 13h.
+        go(8,2);out(0x13);out(3);out('R');call(0x0a);
+        for(unsigned x=8;x<11;++x)
+            if(d.textByte(2*160+x*2)!='R')return 482;
+        if(m.displaySharedByte(3)!=11)return 483;
+        // D324: TAB writes blanks. Flag 2 activates the bitmap.
+        go(0,3);out('A');out('B');out('C');out('D');
+        go(1,3);out(9);call(0x0a);
+        if(d.textByte(3*160+2)!=' ' || m.displaySharedByte(3)!=2)return 484;
+        graphicsCall(0x0b,{0x08,0,0,0,0,0,0,0,0,0});
+        call(0x0f,2);go(0,3);out(9);call(0x0a);
+        if(m.displaySharedByte(3)!=4)return 485;
+        call(0x0e,2);
+        // D96D/D98C/D9BA constrain vertical movement to region.
+        graphicsCall(0x01,{7,80,25,2,3,0,0});
+        go(0,2);out(0x1e);call(0x0a);
+        if(m.displaySharedByte(4)!=4)return 486;
+        out(0x1f);call(0x0a);
+        if(m.displaySharedByte(4)!=2)return 487;
+        graphicsCall(0x01,{7,80,25,0,0,0,1});
+        // 15h fills graphics with the saved erase color without
+        // changing text; 16h additionally clears the console.
+        call(0x21,7);call(0x22,0x47);call(0x25,1);
+        go(3,3);out('Q');bus.writeMemory(0,0);
+        out(0x15);
+        if(bus.readPhysicalVram(0)!=0xff ||
+           d.textByte(3*160+6)!='Q')return 488;
+        call(0x25,0);bus.writeMemory(0,0xff);out(0x16);
+        if(bus.readPhysicalVram(0)!=0 || d.textByte(3*160+6)!=0)return 489;
         call(0x21,7);
         call(0x22,0x47);
         graphicsCall(0x17,{1,0,9,0,2,1,0});
@@ -1964,7 +2003,7 @@ int main(int argc,char** argv) {
             wait();
         };
         consoleParams();
-        const BYTE params40[]={1,1,7,0xa5,40,20,0,20,0,0,1,0xa5};
+        const BYTE params40[]={1,1,7,0xa5,40,20,0,20,0,0,3,0xa5};
         if(m.displaySharedByte(0)!=0)return 198;
         for(unsigned i=0;i<sizeof(params40);++i)
             if(m.displaySharedByte(3+i)!=params40[i])return 199;
@@ -2052,7 +2091,7 @@ int main(int argc,char** argv) {
         if(d.crtcRegister(10)!=0x20)return 79;
         call(0x0f,0);
         if(d.crtcRegister(10)!=0x4f)return 80;
-        call(0x0c,0,1);
+        call(0x0c,0,3);
         // 04h: empty FIFO must not finish a line input request.
         out(0x0c);
         wait();
@@ -2159,7 +2198,7 @@ int main(int argc,char** argv) {
         if(d.crtcRegister(10)!=0x20)return 49;
         call(0x0c,0x06,0xd3); // exact CP/M-80 console flags
         if(d.crtcRegister(10)!=0x4e)return 50;
-        call(0x0c,0,1); // restore ordinary console flags
+        call(0x0c,0,3); // restore ordinary console flags
         // FM Calc A178h sends 03h count=2, payload 11h/color,
         // followed by positioned counted text (A094h). Its startup
         // title is yellow, copyright magenta, prompt white.
@@ -2186,11 +2225,11 @@ int main(int argc,char** argv) {
         stringChunk(0x64,0,red,2);
         if(d.textByte(16)!='R' || d.textByte(17)!=2)return 85;
         // Alternate console table: 11h is ignored, not a prefix.
-        call(0x0c,1,1);
+        call(0x0c,1,3);
         const BYTE alt[]={0x11,'X'};
         stringChunk(0x03,0,alt,2);
         if(d.textByte(18)!='X' || d.textByte(19)!=2)return 86;
-        call(0x0c,0,1);
+        call(0x0c,0,3);
         out(0x16);
         out(0x1b);out('G');out(7);
         // Restore default full-height cursor for remaining tests.
@@ -2369,7 +2408,7 @@ int main(int argc,char** argv) {
         }
         // Native/alternate special key tables, including modifier groups.
         for(BYTE mode:{0,1}) {
-            call(0x0c,mode,1);
+            call(0x0c,mode,3);
             const std::array<std::array<BYTE,2>,3> cases{{
                 {{0x16,static_cast<BYTE>(mode?0x0b:0x1e)}},
                 {{0x38,static_cast<BYTE>(mode?0x08:0x02)}},
@@ -2385,7 +2424,7 @@ int main(int argc,char** argv) {
                 if(m.displaySharedByte(3)!=entry[1] || m.displaySharedByte(4)!=1)return 365;
             }
         }
-        call(0x0c,0,1);
+        call(0x0c,0,3);
         call(0x2c,0,1);
         call(0x2b,1);
         if(m.displaySharedByte(3)!=3)return 359;
@@ -2488,13 +2527,13 @@ int main(int argc,char** argv) {
         call(0x29);
         if(m.displaySharedByte(3)!='E' || m.displaySharedByte(4)!=1)return 62;
         // 0Ch must also select the mode through its high byte.
-        call(0x0c,0x10,1);
+        call(0x0c,0x10,3);
         m.enqueueDisplayKeyCode(0x0046);
         if(!waitEvent() || main->readCpu(0xfd22)!='F')return 63;
         (void)main->readCpu(0xfd04);
         main->writeCpu(0xfd04,0);
         for(int i=0;i<1000;++i)m.executeOne();
-        call(0x0c,0,1);
+        call(0x0c,0,3);
         // Stock command 0B: ten bytes of horizontal tab positions.
         // CP/M sends a zero bitmap during startup.
         wait();
