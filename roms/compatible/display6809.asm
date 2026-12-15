@@ -2610,15 +2610,40 @@ console_region_end
 * Clear again with the requested attribute; clear_all homes to region.
         lbsr    clear_all
 console_region_cursor
-        lbsr    cell_address
-        lda     1,x
-        ora     #$80
-        sta     1,x
+        lbsr    console_field_rows
         lbsr    pf_display
         ldd     #$ffff
         std     oldcur
         lbsr    update_cursor
         lbra    done
+* CF08..CF24: mark the first cell of each console row as a
+* field boundary. Do not reinterpret a compatible JIS ownership
+* marker as a field boundary. Preserve the logical cursor.
+console_field_rows
+        pshs    d,x
+        ldd     col
+        pshs    d
+        clr     col
+        lda     region_top
+        sta     row
+console_field_row
+        lda     row
+        cmpa    region_end
+        bhs     console_field_done
+        lbsr    cell_address
+        lda     1,x
+        bita    #$40
+        bne     console_field_next
+        ora     #$80
+        sta     1,x
+console_field_next
+        inc     row
+        bra     console_field_row
+console_field_done
+        puls    d
+        std     col
+        puls    d,x,pc
+
 * CCF3..CD38: geometry is selected by columns, rows and line mode.
 * The CRTC's four horizontal and six vertical registers are independent.
 console_crtc_geometry
@@ -2664,8 +2689,8 @@ console_vertical
 
 * E184 PF display: ten fields, 7+1 (80 columns) or 3+1 (40).
 * Use the normal/interrupt reverse colors from the stock defaults.
-* This first implementation handles printable ANK definitions; the
-* stock control/DBCS display conversion is deferred to COMPAT-2/3.
+* E1B6..E1FC copies raw PF bytes when the conversion mode is off.
+* Converted DBCS fields still require the stock 37h mode semantics.
 pf_display
         tst     region_res
         beq     pf_display_return
@@ -2714,9 +2739,6 @@ pf_display_cell
         beq     pf_display_blank
         dec     1,s
         lda     ,u+
-        cmpa    #$20
-        bhs     pf_display_blank
-        clra
 pf_display_blank
         ldb     2,s
         bsr     pf_display_store
@@ -2735,6 +2757,11 @@ pf_display_blank
         leay    -1,y
         bne     pf_display_slot
         leas    3,s
+* E216..E21C marks the start of the PF row as a field boundary.
+        lbsr    cell_address
+        lda     1,x
+        ora     #$80
+        sta     1,x
         puls    d
         std     col
         puls    d,x,y,u
@@ -2771,10 +2798,16 @@ cmd_erase_console
 cmd_erase2
         lda     mail+5
 erase_console_common
-        lbsr    set_attr
+        pshs    a
         lda     mail+3
         cmpa    #3
-        lbhi    cooked_denied
+        bls     erase_console_valid
+        leas    1,s
+        lbra    cooked_denied
+erase_console_valid
+        puls    a
+        lbsr    set_attr
+        lda     mail+3
         clr     region_lo
         ldb     nrows
         stb     region_hi
@@ -2830,14 +2863,14 @@ erase_console_range
         lda     region_top
         sta     row
 erase_console_cursor
-        lbsr    pf_display
+        lbsr    console_field_rows
         lbsr    update_cursor
         lda     end_cmd
         cmpa    #$0d
-        lbne    done
+        lbne    erase_console_finish
         lda     activegfx
         anda    #7
-        lbeq    done
+        lbeq    erase_console_finish
 * 80 graphics bytes per raster, 8/10 or 16/20 rasters per row.
         ldd     #640
         lda     nrows
@@ -2875,6 +2908,8 @@ erase2_loop
         sta     ,x+
         leay    -1,y
         bne     erase2_loop
+erase_console_finish
+        lbsr    pf_display
         lbra    done
 * A row number -> D byte offset, preserves X.
 region_graphics_offset
