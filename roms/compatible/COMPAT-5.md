@@ -93,3 +93,20 @@ layout; no emulator rendering changes. 200-line glyph raster/page
 semantics and FM-JWP's missing block backgrounds/lines not fully
 verified; user guest comparison required after fixing the confirmed
 stride defect. Local assembler and CTest not run.
+
+## FM-JWP PF label blank cells
+
+User supplied FM-JWP11 V1.0 L1.0.d88 (1093520 bytes). Parsed
+4030 sectors (1028352 payload bytes) in physical D88 order, without
+redistributing the disk. At concatenated offset 21612..2164D the
+10 three-word PF labels contain 2120h between the two glyphs in
+PF1/2/4/5/6/7/8/10, exactly the missing backgrounds in jwp3.
+PF3/9 have three nonblank glyphs. Stock selector E8D4..E8ED
+accepts the symbol group with column zero; compatible jis_selector
+rejects low byte <21h, so 34h silently skips these cells. Treat
+2120h explicitly as a blank raster at the shared font selection
+entry, including reverse drawing and normal erase. Do not relax
+all JIS bounds or rely on unspecified ROM slot contents. Test
+16x16 reverse and normal direct glyph draw at 40x20 geometry.
+Static disk evidence and screenshot establish a strong diagnosis;
+no guest execution trace or local assembly/CTest. Confirm in JWP.

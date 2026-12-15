@@ -419,6 +419,24 @@ int main(int argc,char** argv) {
                 return 666;
             }
         }
+        // FM-JWP's label table uses 2120h (not 2121h) between
+        // two Kanji. Direct reverse Kanji OUT must fill all 16x16
+        // pixels of that blank cell, and normal output clears it.
+        out(0x1b);out('G');out(0x0c);
+        go(9,17);call(0x34,0x21,0x20);
+        const unsigned blankAddr=17*1600+18;
+        for(unsigned y=0;y<16;++y)
+            for(unsigned x=0;x<2;++x)
+                for(unsigned p=0;p<3;++p)
+                    if(bus.readPhysicalVram(p*0x10000+blankAddr+y*80+x)
+                        !=(p==2?0xff:0))return 669;
+        out(0x1b);out('G');out(7);
+        go(9,17);call(0x34,0x21,0x20);
+        for(unsigned y=0;y<16;++y)
+            for(unsigned x=0;x<2;++x)
+                for(unsigned p=0;p<3;++p)
+                    if(bus.readPhysicalVram(p*0x10000+blankAddr+y*80+x))
+                        return 670;
         // An ordinary JIS glyph at the lower edge shares that grid;
         // erasing its text cell must also erase the correct raster.
         go(5,17);out(0x82);out(0xa0);
