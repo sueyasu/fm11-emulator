@@ -25,14 +25,32 @@ int main()
        sdlGuestKeyCode(SDLK_a,KMOD_CTRL)!=1)return 3;
     // Printable text is delivered only via SDL_TEXTINPUT; no duplicate.
     if(sdlGuestKeyCode(SDLK_a,0) || sdlGuestKeyCode(SDLK_SPACE,0))return 4;
-    for(auto sym:{SDLK_F1,SDLK_F2}) {
-        if(!allowed(sym,0,false) || allowed(sym,0,true))return 5;
+    // Every physical F-key maps to the corresponding one-based PF code.
+    for(int i=0;i<10;++i) {
+        const auto sym=static_cast<SDL_Keycode>(SDLK_F1+i);
+        if(sdlGuestKeyCode(sym,0)!=0x0101+i ||
+           sdlGuestKeyCode(sym,KMOD_SHIFT)!=0x0121+i)return 5;
+        if(!allowed(sym,0,false) || !allowed(sym,0,true) ||
+           !allowed(sym,KMOD_SHIFT,false) ||
+           !allowed(sym,KMOD_SHIFT,true))return 6;
+        if(sdlGuestKeyCode(sym,KMOD_CTRL) ||
+           sdlGuestKeyCode(sym,KMOD_ALT) ||
+           sdlGuestKeyCode(sym,KMOD_GUI))return 9;
     }
-    if(!allowed(SDLK_F10,KMOD_CTRL,false) ||
-       allowed(SDLK_F10,KMOD_CTRL,true) ||
-       !allowed(SDLK_F10,KMOD_CTRL,true,false,false))return 6;
-    if(allowed(SDLK_F12,KMOD_CTRL,true) ||
-       !allowed(SDLK_F12,0,true))return 7;
+    const Uint16 host=KMOD_CTRL|KMOD_SHIFT;
+    for(auto sym:{SDLK_F1,SDLK_F2,SDLK_F10,SDLK_F12}) {
+        if(!allowed(sym,host,false) || allowed(sym,host,true) ||
+           sdlGuestKeyCode(sym,host))return 7;
+    }
+    if(!allowed(SDLK_F10,host,true,false,false) ||
+       !sdlHostShortcutModifiers(host|KMOD_CAPS) ||
+       sdlHostShortcutModifiers(host|KMOD_ALT) ||
+       sdlHostShortcutModifiers(host|KMOD_GUI) ||
+       sdlHostShortcutModifiers(KMOD_CTRL) ||
+       sdlHostShortcutModifiers(KMOD_SHIFT))return 10;
+    for(auto sym:{SDLK_F11,SDLK_F12})
+        if(sdlGuestKeyCode(sym,0) || sdlGuestKeyCode(sym,KMOD_SHIFT) ||
+           !allowed(sym,0,true))return 11;
     if(allowed(SDLK_PAGEDOWN,0,true,true) ||
        allowed(SDLK_F3,0,true,true))return 8;
     return 0;

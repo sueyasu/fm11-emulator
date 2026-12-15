@@ -93,11 +93,11 @@ msgstr "リセットに失敗しました"
 msgid "Floppy image exchange failed"
 msgstr "フロッピーイメージの交換に失敗しました"
 
-msgid "Ctrl+F10: settings   F2: pause/resume"
-msgstr "Ctrl+F10: 環境設定   F2: 一時停止/再開"
+msgid "Ctrl+Shift+F10: settings   Ctrl+Shift+F2: pause/resume"
+msgstr "Ctrl+Shift+F10: 環境設定   Ctrl+Shift+F2: 一時停止/再開"
 
-msgid "F1: 200/400-line view   Ctrl+F12: exit"
-msgstr "F1: 200/400 ライン切り替え   Ctrl+F12: 終了"
+msgid "Ctrl+Shift+F1: 200/400-line view   Ctrl+Shift+F12: exit"
+msgstr "Ctrl+Shift+F1: 200/400 ライン切り替え   Ctrl+Shift+F12: 終了"
 
 msgid "About FM-11 Emulator"
 msgstr "FM-11 Emulator について"

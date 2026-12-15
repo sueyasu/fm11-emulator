@@ -303,8 +303,8 @@ See [FDD](stage2-disk.md) and [HDD](stage2-mdc.md).
 
 ## GUI, headless operation and debugger
 
-Use the CRT File / View / Settings / Help menus. Ctrl+F10 opens settings,
-F2 pauses/resumes, and Ctrl+F12 quits. The Settings editor's Apply
+Use the CRT File / View / Settings / Help menus. Ctrl+Shift+F10 opens settings,
+Ctrl+Shift+F2 pauses/resumes, and Ctrl+Shift+F12 quits. The Settings editor's Apply
 stages configuration for the next Reset and closes the editor.
 Unapplied edits are discarded on closing; live floppy mounting
 takes effect immediately. The Reset command applies staged settings.

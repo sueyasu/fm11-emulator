@@ -173,7 +173,7 @@ void usage() {
              <<"  Floppy options accept RAW or D88 (format detected by image size/content).\n"
              <<"  ROM defaults to builtin (compatible firmware); explicit ROM paths may be set in the config file\n"
              <<"  Initial window height: [display].height=200|400 (default 400); --high forces 400\n"
-             <<"  File / Settings / Help in CRT menu; Ctrl+F10 settings; F2 pause; Ctrl+F12 quit\n"
+             <<"  File / Settings / Help in CRT menu; Ctrl+Shift+F10 settings; Ctrl+Shift+F2 pause; Ctrl+Shift+F12 quit\n"
              <<"  --no-gui: run CPU, display CPU, PTM, disks and serial without initializing SDL.\n"
              <<"            Use --monitor to control the guest through stdin. Ctrl+C/SIGTERM exits cleanly.\n"
              <<"  --breakpoint ADDR: initial CPU hex breakpoint; repeatable, implies --monitor.\n"
@@ -468,7 +468,7 @@ int main(int argc,char** argv) {
                      <<" level="<<kanjiLevel
                      <<" ("<<KanjiTestPattern::glyphCount<<" glyphs, "
                      <<KanjiTestPattern::pages<<" pages)\n"
-                     <<"PageUp/PageDown: change ROM range; F3: switch ROM level; Ctrl+F12: quit\n"
+                     <<"PageUp/PageDown: change ROM range; F3: switch ROM level; Ctrl+Shift+F12: quit\n"
                      <<std::flush;
         }
         machine->systemBoard().usartDevice()->requireCarrierAndDsr(
@@ -1070,7 +1070,7 @@ int main(int argc,char** argv) {
                 if(mainMenuGui && mainMenuGui->processEvent(event))continue;
                 if(event.type==SDL_KEYDOWN &&
                    event.key.keysym.sym==SDLK_F10 &&
-                   (event.key.keysym.mod&KMOD_CTRL)) {
+                   sdlHostShortcutModifiers(event.key.keysym.mod)) {
                     if(!event.key.repeat)settingsGui->toggle();
                     continue;
                 }
@@ -1134,11 +1134,11 @@ int main(int argc,char** argv) {
                                  <<first<<"-"<<last<<")";
                             SDL_SetWindowTitle(ui.window,title.str().c_str());
                         }
-                    } else if(sym==SDLK_F2 && !testKanji)paused=!paused;
-                    else if(sym==SDLK_F1 && !testKanji) {
+                    } else if(sym==SDLK_F2 && !testKanji && sdlHostShortcutModifiers(mod))paused=!paused;
+                    else if(sym==SDLK_F1 && !testKanji && sdlHostShortcutModifiers(mod)) {
                         high=!high;
                         ui.setMode(high);
-                    } else if(sym==SDLK_F12 && (mod&KMOD_CTRL)) {
+                    } else if(sym==SDLK_F12 && sdlHostShortcutModifiers(mod)) {
                         running=false;
                     } else if(!paused && !testKanji) {
                         // Physical/special keys come from SDL_KEYDOWN; printable
