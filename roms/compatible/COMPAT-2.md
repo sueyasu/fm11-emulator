@@ -94,3 +94,23 @@ and 64h continuation (123 bytes per chunk, 163-byte maximum reply).
 04h editor and 29h cooked input are not changed in this batch;
 auxiliary 37h parameters and keyboard conversion remain pending.
 No local build or CTest execution.
+
+## 37h auxiliary selectors and 29h keyboard encoding
+
+Re-read the actual supplied display6809_std(2).bin at EAF9..EB41,
+EBBD..EBD6, and E2B7..E323. +5=0 clears bit0 (enables ordinary
+key conversion in SJIS mode); +5=1 sets bit0 (bypasses conversion),
+independently of +3. +3=FF enables SJIS and accepts +4=0 (81 lead)
+or FF (F9 lead); other +4 values retain the setting. +3=0/1 disable
+SJIS and clear pending converted key bytes. Invalid +3 retains mode.
+Ordinary 29h reads return the converted first byte and retain the
+second ahead of later FIFO/PF bytes; PF definitions and translated
+special keys bypass conversion, as does raw 2Dh. Status peek is
+nonconsuming. Count preserves the compatible expanded-byte policy
+(includes pending trail and both bytes of a convertible key); stock
+E228 count reads its raw queue count, so exact count ABI remains a
+known difference. Ordinary queue flush retains a pending converted
+trail, as stock E34D does not clear DP+9D. The 04h editor remains
+unconverted; PF display conversion remains pending. Tests cover
+both leads, raw bypass, retained settings, pending reset, peek/count,
+and PF byte preservation. No local build or CTest execution.

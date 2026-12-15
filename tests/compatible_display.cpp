@@ -2365,6 +2365,49 @@ int main(int argc,char** argv) {
         call(0x29,7);
         if(m.displaySharedByte(0)!=0 || m.displaySharedByte(3)!=0 ||
            m.displaySharedByte(4)!=0)return 98;
+        // 37h auxiliary settings: ordinary keyboard bytes only.
+        auto queueAnk=[&](BYTE ch) {
+            m.enqueueDisplayKeyCode(ch);
+            for(int i=0;i<100000;++i)m.executeOne();
+        };
+        auto expectCooked=[&](BYTE mode,BYTE ch) {
+            call(0x29,mode);
+            return m.displaySharedByte(0)==0 &&
+                   m.displaySharedByte(3)==ch && m.displaySharedByte(4)==1;
+        };
+        call(0x37,0xff,0,0);
+        queueAnk(0x80);
+        call(0x29,5);
+        if(m.displaySharedByte(3)!=0 || m.displaySharedByte(4)!=2)return 526;
+        if(!expectCooked(4,0x81) || !expectCooked(6,0x81) ||
+           !expectCooked(0,0x81))return 527;
+        call(0x29,5);
+        if(m.displaySharedByte(3)!=0 || m.displaySharedByte(4)!=1)return 528;
+        if(!expectCooked(4,0xc0) || !expectCooked(0,0xc0))return 529;
+        call(0x37,0xff,0xff,0);
+        queueAnk(0x9f);queueAnk(0xfc);queueAnk(0xa6);
+        if(!expectCooked(0,0xf9) || !expectCooked(0,0xdf) ||
+           !expectCooked(0,0xf9) || !expectCooked(0,0xfc) ||
+           !expectCooked(0,0xa6))return 530;
+        // +5 is independent of +3; unsupported selectors retain state.
+        call(0x37,2,0,1);
+        queueAnk(0x80);
+        if(!expectCooked(4,0x80) || !expectCooked(0,0x80))return 531;
+        call(0x37,2,0,2);
+        queueAnk(0xfc);
+        if(!expectCooked(0,0xfc))return 532;
+        call(0x37,2,0,0);
+        queueAnk(0xe0);
+        if(!expectCooked(0,0xf9) || !expectCooked(0,0xe0))return 533;
+        // Raw 2Dh never converts, and native mode clears pending trail.
+        queueAnk(0x9f);call(0x2d);
+        if(m.displaySharedByte(3)!=0 || m.displaySharedByte(4)!=0x9f)return 534;
+        queueAnk(0x80);
+        if(!expectCooked(0,0xf9))return 535;
+        call(0x37,1,0,0);
+        queueAnk(0x80);
+        if(!expectCooked(0,0x80))return 536;
+        call(0x37,0);
         // C9B5 reset allocation clears every PF slot.
         for(BYTE pf=1;pf<=10;++pf) {
             call(0x2b,pf);
@@ -2394,6 +2437,17 @@ int main(int argc,char** argv) {
             call(0x29);
             if(m.displaySharedByte(3)!=ch || m.displaySharedByte(4)!=1)return 357;
         }
+        // PF definitions are already encoded bytes, not raw ANK keys.
+        graphicsCall(0x2a,{1,2,0xf9,0xc0});
+        call(0x37,0xff,0xff,0);
+        m.enqueueDisplayKeyCode(0x0101);
+        for(int i=0;i<100000;++i)m.executeOne();
+        call(0x29,5);
+        if(m.displaySharedByte(3)!=0 || m.displaySharedByte(4)!=2)return 537;
+        if(!expectCooked(4,0xf9) || !expectCooked(0,0xf9) ||
+           !expectCooked(0,0xc0))return 538;
+        call(0x37,0);
+        graphicsCall(0x2a,{1,3,'X','Y','Z'});
         // Raw 2Dh must still return the unexpanded hardware key.
         m.enqueueDisplayKeyCode(0x0101);
         for(int i=0;i<100000;++i)m.executeOne();
