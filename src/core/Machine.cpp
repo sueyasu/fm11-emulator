@@ -899,6 +899,7 @@ bool Machine::mainCpuWaitingLocked() const
         auto* cpu=e.main6809;
         const auto wait=cpu->cpuWaitState();
         if(wait==Cpu6x09::WaitState::Running)return false;
+        if(wait==Cpu6x09::WaitState::Fault)return true;
         const auto cc=dynamic_cast<const Cpu6x09&>(cpu->cpu()).conditionCode();
         const bool irq=cpu->irqPending(), firq=cpu->firqPending();
         if(wait==Cpu6x09::WaitState::Sync)return !irq && !firq;

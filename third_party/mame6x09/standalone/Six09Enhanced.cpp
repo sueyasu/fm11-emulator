@@ -565,9 +565,11 @@ void Six09Enhanced::execute_one() {
 Six09Step Six09Enhanced::step(unsigned budget) {
     if(!beginStep(budget))return {0,false,wait_};
     // Preserve the measured faster external continuation policy.
-    do {
-        execute_one();
-    } while((m_state!=0 || restart_irq_) && m_icount>0 && !waiting());
+    try {
+        do {
+            execute_one();
+        } while((m_state!=0 || restart_irq_) && m_icount>0 && !waiting());
+    } catch(const Six09DecodeFault&) {containDecodeFault();}
     return finishStep(budget);
 }
 void Six09Enhanced::reset() {

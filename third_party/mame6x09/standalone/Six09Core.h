@@ -14,7 +14,7 @@ public:
     virtual void dummy(std::uint16_t, bool) {}
 };
 enum class Six09Model { MC6809, HD6309 };
-enum class Six09Wait { Running, Sync, Cwai };
+enum class Six09Wait { Running, Sync, Cwai, Fault };
 struct Six09Registers {
     std::uint16_t pc=0, s=0, u=0, x=0, y=0, v=0xffff;
     std::uint8_t a=0, b=0, e=0, f=0, dp=0, cc=0, md=0;

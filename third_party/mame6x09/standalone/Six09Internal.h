@@ -21,7 +21,9 @@ union PAIR16 {
     struct { uint8_t l,h; } b;
 #endif
 };
-[[noreturn]] inline void fatalerror(const char* what) { throw std::runtime_error(what); }
+// Only decoder invariant failures use this type; bus exceptions propagate.
+struct Six09DecodeFault {};
+[[noreturn]] inline void fatalerror(const char*) { throw Six09DecodeFault{}; }
 template<class T> constexpr bool BIT(T v,unsigned n) { return (v>>n)&1; }
 constexpr int INPUT_LINE_NMI=2, M6809_IRQ_LINE=0, M6809_FIRQ_LINE=1;
 constexpr int ASSERT_LINE=1, CLEAR_LINE=0;
@@ -40,7 +42,7 @@ public:
     virtual void setRegisters(const Six09Registers&);
     virtual Six09Step step(unsigned budget);
     Six09Wait waitState() const { return wait_; }
-    bool interruptPending() {return get_pending_interrupt()!=0;}
+    bool interruptPending() {return wait_!=Six09Wait::Fault && get_pending_interrupt()!=0;}
     bool atBoundary() const {return m_state==0 && !waiting();}
     void setInterruptLines(bool irq,bool firq) {m_irq_line=irq;m_firq_line=firq;}
     void setIrq(bool level) {m_irq_line=level;}
@@ -53,6 +55,9 @@ protected:
     // Shared step prologue/epilogue; the continuation policy is model-local.
     bool beginStep(unsigned budget);
     Six09Step finishStep(unsigned budget) const;
+    void containDecodeFault() noexcept {
+        m_state=0;tfm_active_=restart_irq_=false;wait_=Six09Wait::Fault;
+    }
     Six09Bus& bus_;
     Six09Wait wait_=Six09Wait::Running;
     int wait_unused_=0;
@@ -230,8 +235,8 @@ protected:
 	void set_imm()                                  { m_addressing_mode = ADDRESSING_MODE_IMMEDIATE; }
 	void set_regop8(uint8_t &reg)                   { m_reg8 = &reg; m_reg16 = nullptr; }
 	void set_regop16(PAIR16 &reg)                   { m_reg16 = &reg; m_reg8 = nullptr; }
-	uint8_t &regop8()                               { assert(m_reg8 != nullptr); return *m_reg8; }
-	PAIR16 &regop16()                               { assert(m_reg16 != nullptr); return *m_reg16; }
+	uint8_t &regop8()                               { if(!m_reg8)fatalerror("missing byte register"); return *m_reg8; }
+	PAIR16 &regop16()                               { if(!m_reg16)fatalerror("missing word register"); return *m_reg16; }
 	bool is_register_register_op_16_bit()           { return m_reg16 != nullptr; }
 	bool add8_sets_h()                              { return true; }
 	virtual bool hd6309_native_mode()               { return false; }
@@ -346,6 +351,7 @@ private:
 inline bool Six09Engine::beginStep(unsigned budget) {
     if(!budget || budget>unsigned(std::numeric_limits<int>::max()/2))
         throw std::invalid_argument("invalid 6x09 cycle budget");
+    if(wait_==Six09Wait::Fault)return false;
     if(wait_==Six09Wait::Sync && !m_nmi_asserted && !m_irq_line && !m_firq_line)
         return false;
     if(wait_==Six09Wait::Cwai && !get_pending_interrupt())

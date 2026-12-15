@@ -24,7 +24,8 @@ public:
     void requestNmi();
     WORD instructionPC() const;
     void setPC(WORD address);
-    bool halted() const { return (pins_ & Z80_HALT) != 0; }
+    bool halted() const { return fault_ || (pins_ & Z80_HALT) != 0; }
+    bool faulted() const {return fault_;}
     std::uint64_t lastCycles() const { return cycles_; }
     z80_t& state() { return cpu_; }
     const z80_t& state() const { return cpu_; }
@@ -48,4 +49,8 @@ private:
     std::uint64_t cycles_ = 0;
     bool boundary_ = false;
     bool inhibitIrq_ = false;
+    bool fault_ = false;
+    // More than an entire address space of prefixes cannot be a
+    // useful single instruction. Bound host work at each call.
+    static constexpr std::uint64_t kBoundaryBudget=4u*65536u+64u;
 };

@@ -27,3 +27,19 @@ main8088_esc_popcs after d77a51b. Both negative V20 cases explicitly
 expected runtime_error. Update them to require the latched guest
 fault and stopped state; retain all positive 8088 assertions.
 No production code changes or local CTest run.
+
+## ROBUST-2: 6x09 and Z80
+
+User confirmed all tests after db0bbf1. Z80 adapter previously
+waited without limit for z80_opdone; an all-DD/FD memory image can
+prevent any instruction boundary, holding the main bus and blocking
+pause/reset. Bound both boundary loops to 262208 ticks and latch a
+reset-only fault. Ordinary HALT and finite prefix chains are unchanged.
+6x09 decoder fatalerror and null register assertions now use a private
+exception type caught only at the engine step boundary; latch Fault,
+clear suspended continuation and suppress interrupt wake. Bus/host
+exceptions and invalid host cycle budgets are not caught. Existing
+DIVD/DIVQ zero guards and unsigned magnitude arithmetic retained.
+Add opcode-page/operand sweeps, prefix-stream and reset regression,
+and a test that bus exceptions still propagate. No local build or
+sanitizer run; further device and threading audits remain.

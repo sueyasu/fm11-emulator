@@ -12,6 +12,7 @@ void Z80Core::resetCpu() {
     cpu_.ix = cpu_.iy = cpu_.sp = cpu_.wz = 0;
     interruptVector = 0xff;
     cycles_ = 0;
+    fault_ = false;
     boundary_ = false;
     inhibitIrq_ = false;
 }
@@ -62,11 +63,13 @@ void Z80Core::runToBoundary() {
     do {
         tick();
         ++cycles_;
-    } while (!z80_opdone(&cpu_));
-    boundary_ = true;
+    } while (!z80_opdone(&cpu_) && cycles_<kBoundaryBudget);
+    boundary_ = z80_opdone(&cpu_);
+    if(!boundary_)fault_=true;
 }
 
 void Z80Core::executeInstruction() {
+    if(fault_) {cycles_=0;return;}
     // chips overlaps the next opcode fetch with the preceding instruction.
     // Defer servicing that fetch until the next call: another FM-11 CPU may
     // own the shared bus after the instruction just completed.
@@ -92,12 +95,14 @@ void Z80Core::executeInstruction() {
         }
         pins_ = z80_tick(&cpu_, pins_);
         ++cycles_;
-    } while (!z80_opdone(&cpu_));
-    boundary_ = true;
+    } while (!z80_opdone(&cpu_) && cycles_<kBoundaryBudget);
+    boundary_ = z80_opdone(&cpu_);
+    if(!boundary_)fault_=true;
     inhibitIrq_ = ei;
 }
 
 void Z80Core::interrupt(std::uint64_t signal) {
+    if(fault_)return;
     // Re-enter the upstream fetch boundary with the requested interrupt,
     // without performing the already scheduled ordinary opcode read.
     const WORD address = instructionPC();
