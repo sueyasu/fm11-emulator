@@ -1,5 +1,4 @@
 #include "Main8088Board.h"
-#include <stdexcept>
 
 int main()
 {
@@ -37,11 +36,10 @@ int main()
     v20.bus().loadBootRom(rom);
     v20.bus().writeMemory(0x10000,0x0f);
     v20.reset();v20.cpu().executeOne();
-    try {
-        v20.cpu().executeOne();
-        return 5;
-    } catch(const std::runtime_error&) {
-        // Do not silently decode V20's 0F extended instruction as POP CS.
-    }
+    auto& v20core=static_cast<Main8088Board::Core&>(v20.cpu());
+    v20core.executeOne();
+    // Do not silently decode V20's 0F extended instruction as POP CS.
+    if(!v20core.faultReason() || !v20core.halted() ||
+       !v20core.waitingForInterrupt() || v20core.cs()!=0x1000)return 5;
     return 0;
 }

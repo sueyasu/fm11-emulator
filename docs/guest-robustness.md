@@ -21,3 +21,9 @@ all primary opcode/second-byte combinations on a bounded test bus.
 No local build, CTest, sanitizer or wrong-disk reproduction performed.
 Further audit of other CPU cores, device/DMA paths and concurrency
 is needed before claiming comprehensive host crash resistance.
+
+The user reported failures in main8088_salc_timing and
+main8088_esc_popcs after d77a51b. Both negative V20 cases explicitly
+expected runtime_error. Update them to require the latched guest
+fault and stopped state; retain all positive 8088 assertions.
+No production code changes or local CTest run.
