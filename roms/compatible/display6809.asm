@@ -117,7 +117,8 @@ editlimit equ $92eb      * maximum editable span in physical cells
 readspan equ $92ec       * last completed multiline edit cell count
 readorg equ $92ed        * column,row of that span
 editscroll equ $92ef    * bottom reached without an inline boundary
-private_end equ $92f0
+cook_sjis equ $92f0       * current cooked consumer requests wire encoding
+private_end equ $92f1
 * Compatible firmware uses the emulator's existing A000..AFDF
 * backing RAM. This table is NOT physical FM-11 RAM. Keep it away
 * from graphics VRAM (both pages may be displayed), external fonts,
@@ -1952,10 +1953,17 @@ pf_irq_store
 * Consume one expanded character, or one ordinary FIFO entry.
 * Raw 2Dh continues to use dequeue_key without translating PF.
 cooked_dequeue
-        clr     editpf
+        clr     cook_sjis
         lda     end_cmd
         cmpa    #$29
-        bne     cooked_dequeue_pf
+        bne     cooked_dequeue_begin
+cooked_dequeue_wire
+        lda     #1
+        sta     cook_sjis
+cooked_dequeue_begin
+        clr     editpf
+        tst     cook_sjis
+        beq     cooked_dequeue_pf
         tst     sjkey_pending
         beq     cooked_dequeue_pf
         clr     sjkey_pending
@@ -1990,9 +1998,8 @@ cooked_dequeue_raw
         stx     pf_ptr
         bra     pf_expand_next
 cooked_dequeue_ordinary
-        lda     end_cmd
-        cmpa    #$29
-        bne     cooked_dequeue_single
+        tst     cook_sjis
+        beq     cooked_dequeue_single
         tfr     b,a
         lbsr    sj_key_encode
         bcc     cooked_dequeue_key_first
@@ -2077,6 +2084,7 @@ cmd_cooked
         lda     tail
         sta     head
         clr     pf_left
+        clr     sjkey_pending
         andcc   #$bf
 cooked_poll
         lbsr    service_blocked_events
@@ -8918,7 +8926,9 @@ service_cooked_event
         bita    #$10
         beq     service_key_done
 service_key_next
-        lbsr    cooked_dequeue
+* Stock E3DA calls the same E2B7 wire decoder as 29h.
+* Do not depend on the last mailbox command being 29h.
+        lbsr    cooked_dequeue_wire
         cmpa    #$80
         beq     service_key_done
 * Translated cooked key: FD21 flags=0, FD22 character.

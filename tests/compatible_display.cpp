@@ -3116,6 +3116,16 @@ int main(int argc,char** argv) {
         call(0x29,5);
         if(m.displaySharedByte(3)!=0 || m.displaySharedByte(4)!=1)return 528;
         if(!expectCooked(4,0xc0) || !expectCooked(0,0xc0))return 529;
+        // Explicit flush discards the pending SJIS trail as well
+        // as raw FIFO data and unfinished PF expansion.
+        queueAnk(0x80);
+        if(!expectCooked(0,0x81))return 639;
+        queueAnk('Q');
+        call(0x29,2);
+        if(m.displaySharedByte(0)!=0 || m.displaySharedByte(3)!=0x80 ||
+           m.displaySharedByte(4)!=0)return 640;
+        call(0x29,5);
+        if(m.displaySharedByte(3)!=0 || m.displaySharedByte(4)!=0)return 641;
         call(0x37,0xff,0xff,0);
         queueAnk(0x9f);queueAnk(0xfc);queueAnk(0xa6);
         if(!expectCooked(0,0xf9) || !expectCooked(0,0xdf) ||
@@ -3290,6 +3300,23 @@ int main(int argc,char** argv) {
             main->writeCpu(0xfd04,0);
             return ok;
         };
+        // Wire encoding must also apply to unsolicited keyboard
+        // events, independently of the most recent mailbox command.
+        call(0x37,0xff,0,0);
+        m.enqueueDisplayKeyCode(0x0080);
+        m.enqueueDisplayKeyCode(0x0041);
+        if(!expectKeyEvent(0x81) || !expectKeyEvent(0xc0) ||
+           !expectKeyEvent('A')) {
+            std::cerr<<"SJIS keyboard event byte sequence failed\n";
+            return 642;
+        }
+        call(0x37,0xff,0xff,0);
+        m.enqueueDisplayKeyCode(0x009f);
+        if(!expectKeyEvent(0xf9) || !expectKeyEvent(0xdf))return 643;
+        call(0x37,0xff,0,1);
+        m.enqueueDisplayKeyCode(0x0080);
+        if(!expectKeyEvent(0x80))return 644;
+        call(0x37,0);
         for(unsigned burst=0;burst<4;++burst) {
             m.enqueueDisplayKeyCode(0x0061);
             for(unsigned i=0;i<24;++i)m.enqueueDisplayKeyCode(0x0008);
