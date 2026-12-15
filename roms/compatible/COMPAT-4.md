@@ -159,3 +159,15 @@ checks. Do not pursue exact blink phase, unknown-key side effects,
 stock temporary state or all cancellation semantics without an
 observed guest issue. Line/rectangle and PAINT comparison remain
 in COMPAT-4. Local ROM assembly and CTest not run.
+
+## Shifted-arrow regression correction
+
+User reported exit 116 in both compatible_display variants after
+9ccfc94. The newly added coordinate assertion returns 628 (116
+modulo 256). The test incorrectly queued 0126..0129, which are
+shifted PF codes, not special arrows. cooked_dequeue requires bit
+4 for special keys and cooked_special indexes groups 10/30/50
+using raw >> 5. Use 0136..0139 in the cursor test and SDL mapping;
+PageUp/PageDown already use 0136/0137. Add frontend mapping tests
+and actual/expected coordinate diagnostics. Keep cursor ROM logic
+unchanged. Local CTest not run.

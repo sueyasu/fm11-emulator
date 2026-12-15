@@ -699,13 +699,13 @@ int main(int argc,char** argv) {
         // Shifted arrows use a fixed 20-pixel step, without
         // changing the digit-selected step of ordinary arrows.
         m.enqueueDisplayKeyCode(0x0033); // select 3
-        m.enqueueDisplayKeyCode(0x0129); // shift-right
+        m.enqueueDisplayKeyCode(0x0139); // shift-right
         m.enqueueDisplayKeyCode(0x000d);
-        m.enqueueDisplayKeyCode(0x0127); // shift-down
+        m.enqueueDisplayKeyCode(0x0137); // shift-down
         m.enqueueDisplayKeyCode(0x000d);
-        m.enqueueDisplayKeyCode(0x0128); // shift-left
+        m.enqueueDisplayKeyCode(0x0138); // shift-left
         m.enqueueDisplayKeyCode(0x000d);
-        m.enqueueDisplayKeyCode(0x0126); // shift-up
+        m.enqueueDisplayKeyCode(0x0136); // shift-up
         m.enqueueDisplayKeyCode(0x000d);
         m.enqueueDisplayKeyCode(0x0119); // ordinary right, still 3
         m.enqueueDisplayKeyCode(0x0117); // ordinary down, still 3
@@ -716,7 +716,12 @@ int main(int argc,char** argv) {
             120,100,120,120,100,120,100,100,103,103};
         for(unsigned i=0;i<cursorCoords.size();++i)
             if(m.displaySharedByte(4+2*i)!=(cursorCoords[i]>>8) ||
-               m.displaySharedByte(5+2*i)!=(cursorCoords[i]&255))return 628;
+               m.displaySharedByte(5+2*i)!=(cursorCoords[i]&255)) {
+                std::cerr<<"1Fh coordinate "<<i<<": expected "<<cursorCoords[i]
+                         <<", got "<<((unsigned(m.displaySharedByte(4+2*i))<<8) |
+                                      unsigned(m.displaySharedByte(5+2*i)))<<"\n";
+                return 628;
+            }
         for(unsigned i=0;i<32000;++i)
             if(bus.readPhysicalVram(i)!=0 ||
                bus.readPhysicalVram(0x10000+i)!=0 ||
@@ -725,7 +730,7 @@ int main(int argc,char** argv) {
         // that cancellation after movement restores a nonzero image.
         call(0x25,5);
         m.enqueueDisplayKeyCode(0x0119);
-        m.enqueueDisplayKeyCode(0x0127);
+        m.enqueueDisplayKeyCode(0x0137);
         m.enqueueDisplayKeyCode(0x0003);
         graphicsCall(0x1f,{7,2,0,100,0,100});
         if(m.displaySharedByte(0)!=0x46)return 630;

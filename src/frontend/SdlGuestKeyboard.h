@@ -35,10 +35,10 @@ inline std::uint16_t sdlGuestKeyCode(SDL_Keycode sym, Uint16 mod)
     else if(sym==SDLK_INSERT)code=0x0110;
     else if(sym==SDLK_DELETE)code=0x0114;
     else if(sym==SDLK_HOME)code=0x0115;
-    else if(sym==SDLK_UP)code=0x0116;
-    else if(sym==SDLK_DOWN)code=0x0117;
-    else if(sym==SDLK_LEFT)code=0x0118;
-    else if(sym==SDLK_RIGHT)code=0x0119;
+    else if(sym==SDLK_UP)code=(mod&KMOD_SHIFT)?0x0136:0x0116;
+    else if(sym==SDLK_DOWN)code=(mod&KMOD_SHIFT)?0x0137:0x0117;
+    else if(sym==SDLK_LEFT)code=(mod&KMOD_SHIFT)?0x0138:0x0118;
+    else if(sym==SDLK_RIGHT)code=(mod&KMOD_SHIFT)?0x0139:0x0119;
     else if(sym==SDLK_PAGEUP)code=0x0136;
     else if(sym==SDLK_PAGEDOWN)code=0x0137;
     else if(sym>=SDLK_F1 && sym<=SDLK_F10) {
