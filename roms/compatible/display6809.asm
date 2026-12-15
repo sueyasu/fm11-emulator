@@ -114,7 +114,9 @@ editjis equ $92e8        * native JIS prefix state, 0/1/2
 erase_selector equ $92e9  * last console erase region
 field_remove equ $92ea   * descriptor walker operation, zero=set
 editlimit equ $92eb      * maximum editable span in physical cells
-private_end equ $92ec
+readspan equ $92ec       * last completed multiline edit cell count
+readorg equ $92ed        * column,row of that span
+private_end equ $92ef
 * Compatible firmware uses the emulator's existing A000..AFDF
 * backing RAM. This table is NOT physical FM-11 RAM. Keep it away
 * from graphics VRAM (both pages may be displayed), external fonts,
@@ -1313,6 +1315,7 @@ edit_begin
 * 00xx=ANK, otherwise JIS. Indices count glyphs; cursor counts cells.
 * Raw keyboard ANK is literal; PF definitions are encoded byte streams.
 sjedit_begin
+        clr     readspan
 * Scan a bounded physical span, stopping at inline markers, the
 * console bottom, or the no-wrap margin. Reserve a cursor cell.
         clr     editlimit
@@ -1652,6 +1655,13 @@ sjedit_encode_done
         sta     blk_kind
         ldb     editlen
         lbsr    sjedit_layout
+        ldb     row
+        cmpb    editorg+1
+        beq     sjedit_end_line
+        sta     readspan
+        ldd     editorg
+        std     readorg
+sjedit_end_line
         clr     col
         lbsr    linefeed
         lbsr    update_cursor
@@ -1665,6 +1675,28 @@ cmd_read_line
         sta     mail+3
         ldd     col
         pshs    d
+        clr     editlimit
+        tst     readspan
+        beq     sj_read_find_start
+* Compute cursor distance from saved physical origin, unsigned.
+        lda     row
+        suba    readorg+1
+        blo     sj_read_find_start
+        ldb     ncols
+        mul
+        addb    col
+        adca    #0
+        subb    readorg
+        sbca    #0
+        tsta
+        bne     sj_read_find_start
+        cmpb    readspan
+        bhs     sj_read_find_start
+        lda     readspan
+        sta     editlimit
+        ldd     readorg
+        std     col
+        bra     sj_read_start
 sj_read_find_start
         tst     col
         beq     sj_read_start
@@ -1693,7 +1725,7 @@ sj_read_field_next
         lda     1,x
         anda    #$c0
         cmpa    #$80
-        beq     sj_read_finish
+        lbeq    sj_read_finish
 sj_read_cell
         ldd     col
         sta     kcol
@@ -1745,10 +1777,17 @@ sj_read_mark
 sj_read_space
         sta     ,u+
 sj_read_next
+        tst     editlimit
+        beq     sj_read_row_next
+        dec     editlimit
+        beq     sj_read_finish
+        lbsr    sjedit_next_cell
+        lbra    sj_read_field_next
+sj_read_row_next
         inc     col
         lda     col
         cmpa    ncols
-        blo     sj_read_field_next
+        lblo    sj_read_field_next
 sj_read_finish
         puls    d
         std     col
@@ -2965,6 +3004,7 @@ linefeed_store
         sta     row
         rts
 scroll
+        clr     readspan
         tst     region_top
         bne     scroll_region
         lda     region_end
@@ -3038,6 +3078,7 @@ scroll_region_blank
         puls    d,x,y,u,pc
 
 clear_all
+        clr     readspan
         lbsr    clear_kanji
         lda     region_top
         sta     row
@@ -3179,6 +3220,7 @@ console_same_geometry
         leas    2,s
         lbsr    console_field_clear
 console_region_set
+        clr     readspan
         lda     mail+8
         sta     region_res
         ldb     nrows
@@ -3515,6 +3557,7 @@ erase_console_valid
         lbra    erase_console_graphics
 * Shared text erase; A=region selector, does not access mailbox.
 erase_text_region
+        clr     readspan
         clr     region_lo
         ldb     nrows
         stb     region_hi
