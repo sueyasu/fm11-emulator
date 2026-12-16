@@ -153,6 +153,38 @@ if(FM11_BUILD_TESTS AND (FM11_NASM_EXECUTABLE OR FM11_LWASM_EXECUTABLE))
     endif()
 endif()
 
+# Standalone guest machine monitors, not motherboard boot firmware.
+foreach(cpu 6809 8088)
+    if(cpu STREQUAL "6809")
+        set(monitor_assembler ${FM11_LWASM_EXECUTABLE})
+        set(monitor_args --6809 --format=raw --output=${CMAKE_CURRENT_BINARY_DIR}/roms/monitor/monitor6809.bin)
+    else()
+        set(monitor_assembler ${FM11_NASM_EXECUTABLE})
+        set(monitor_args -f bin -o ${CMAKE_CURRENT_BINARY_DIR}/roms/monitor/monitor8088.bin)
+    endif()
+    if(monitor_assembler)
+        set(monitor_image ${CMAKE_CURRENT_BINARY_DIR}/roms/monitor/monitor${cpu}.bin)
+        set(monitor_source ${CMAKE_CURRENT_SOURCE_DIR}/roms/monitor/monitor${cpu}.asm)
+        add_custom_command(OUTPUT ${monitor_image}
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/roms/monitor
+            COMMAND ${monitor_assembler} ${monitor_args} ${monitor_source}
+            DEPENDS ${monitor_source}
+            COMMENT "Assembling FM-11 ROM monitor (${cpu})"
+            VERBATIM)
+        add_custom_target(fm11-monitor${cpu} ALL DEPENDS ${monitor_image})
+        if(FM11_BUILD_TESTS)
+            if(NOT TARGET rom_machine_monitor)
+                add_executable(rom_machine_monitor tests/rom_machine_monitor.cpp)
+                target_link_libraries(rom_machine_monitor PRIVATE fm11_core)
+            endif()
+            add_dependencies(rom_machine_monitor fm11-monitor${cpu} fm11-compatible-boot${cpu})
+            add_test(NAME rom_machine_monitor${cpu} COMMAND rom_machine_monitor
+                     ${cpu} ${FM11_COMPAT_BOOT${cpu}} ${monitor_image})
+            set_tests_properties(rom_machine_monitor${cpu} PROPERTIES TIMEOUT 30)
+        endif()
+    endif()
+endforeach()
+
 # Independent minimal Display Sub System ROM.
 if(FM11_LWASM_EXECUTABLE)
     set(FM11_COMPAT_DISPLAY ${CMAKE_CURRENT_BINARY_DIR}/roms/compatible/display6809.bin)
@@ -176,6 +208,19 @@ if(FM11_LWASM_EXECUTABLE)
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/roms/compatible/display6809.asm
         VERBATIM)
     add_custom_target(fm11-compatible-display ALL DEPENDS ${FM11_COMPAT_DISPLAY} ${FM11_COMPAT_DISPLAY6309})
+    if(TARGET rom_machine_monitor)
+        add_dependencies(rom_machine_monitor fm11-compatible-display)
+        foreach(cpu 6809 8088)
+            if(TARGET fm11-monitor${cpu})
+                add_test(NAME rom_machine_monitor${cpu}_display COMMAND rom_machine_monitor
+                         ${cpu} ${FM11_COMPAT_BOOT${cpu}}
+                         ${CMAKE_CURRENT_BINARY_DIR}/roms/monitor/monitor${cpu}.bin
+                         ${FM11_COMPAT_DISPLAY})
+                set_tests_properties(rom_machine_monitor${cpu}_display PROPERTIES TIMEOUT 30)
+            endif()
+        endforeach()
+    endif()
+
     if(FM11_BUILD_TESTS)
         add_executable(compatible_display tests/compatible_display.cpp)
         target_link_libraries(compatible_display PRIVATE fm11_core)
@@ -342,7 +387,8 @@ if(FM11_BUILD_SDL)
         endif()
         target_link_libraries(fm11-sdl PRIVATE fm11_core)
         foreach(firmware_target fm11-compatible-boot6809 fm11-compatible-boot8088
-                                fm11-compatible-display fm11-compatible-fonts)
+                                fm11-compatible-display fm11-compatible-fonts
+                                fm11-monitor6809 fm11-monitor8088)
             if(TARGET ${firmware_target})
                 add_dependencies(fm11-sdl ${firmware_target})
             endif()
@@ -1362,6 +1408,10 @@ if(TARGET fm11-sdl)
             DESTINATION share/licenses/fm11emu RENAME chips-z80-notice.h)
     install(FILES packaging/fm11emu.desktop DESTINATION share/applications)
     install(FILES packaging/fm11emu.svg DESTINATION share/icons/hicolor/scalable/apps)
+    foreach(cpu 6809 8088)
+        install(FILES "${CMAKE_CURRENT_BINARY_DIR}/roms/monitor/monitor${cpu}.bin"
+                DESTINATION share/fm11emu/roms/monitor OPTIONAL)
+    endforeach()
     foreach(rom boot6809 boot8088 display6809 display6309 ank kanji kanji2)
         install(FILES "${CMAKE_CURRENT_BINARY_DIR}/roms/compatible/${rom}.bin"
                 DESTINATION share/fm11emu/roms OPTIONAL)

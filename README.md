@@ -89,6 +89,10 @@ HDDは最大4台（装置番号0～3）を接続できます。Fileメニュー�
 - [CP/M-86](https://github.com/sueyasu/fm11-cpm86)
 - [MS-DOS 2.11](https://github.com/sueyasu/fm11-msdos2)
 
+## ROM ブート用マシン語モニター
+
+6809/6309 用と8088/V20 用の独自マシン語モニターを用意しています。ROMブート用イメージであり、エミュレータのデバッグモニターとは別物です。メモリの表示・書き換え・実行に対応します。ビルド方法と利用方法は [ROM boot](docs/rom-boot.md#independent-machine-language-monitors) を参照してください。
+
 ## 互換 ROM
 
 実機から ROM を吸い出さなくても利用できるように、独自の互換 ROM を用意しています。
