@@ -54,13 +54,14 @@ serial ports. Synchronous line timing/clock selection remains to do.
 
 `boot_drive` sets FD23 bits 0-1 to the active-low drive number (3, 2, 1, 0
 for units 0, 1, 2, 3). Both compatible boot ROMs select the requested
-physical HDD, 2HD or 2D drive, preserving the HDD -> 2HD -> 2D priority.
-The same unit number applies to each enabled medium. An unsuccessful
+physical HDD, 2HD or 2D drive, preserving the HDD -> 2HD -> 2D -> ROM priority.
+The same unit number applies to each enabled disk medium; ROM boot
+is independent of the selected unit. An unsuccessful
 HDD attempt falls back to the selected floppy unit, not another HDD.
-The 6809 IPL receives the medium bits ORed with the unit in FFEAh;
-the 8088 IPL receives BL=medium, BH=unit and the unit in 0F85h.
+The 6809 disk IPL receives the medium bits ORed with the unit in FFEAh;
+the 8088 disk IPL receives BL=medium, BH=unit and the unit in 0F85h.
 No drive remapping is performed; an OS IPL must itself support the selected drive.
-`rom_boot` clears FD23 bit 3 (active low); see [ROM boot](rom-boot.md). The compatible bootstrap does not yet support this medium.
+`rom_boot` clears FD23 bit 3 (active low); see [ROM boot](rom-boot.md). The compatible boot ROMs try it after enabled disk media.
 The remaining unrelated DIP keys do not yet affect FD23, 200/400-line
 hardware mode, or printer.
 Previously supported keys keep their current behavior, including

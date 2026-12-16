@@ -414,7 +414,7 @@ private:
         ImGui::Checkbox(fm11::i18n::translate("Boot from HDD"),&edited_.bootHdd);
         range(fm11::i18n::translate("Boot drive"),edited_.dipBootDrive,0,3);
         ImGui::Checkbox(fm11::i18n::translate("Bubble boot (not implemented)"),&edited_.dipBootBubble);
-        ImGui::Checkbox(fm11::i18n::translate("ROM boot (standard ROM)"),&edited_.dipBootRom);
+        ImGui::Checkbox(fm11::i18n::translate("ROM boot"),&edited_.dipBootRom);
         bool cd=edited_.dipSerialCd==MachineConfig::SerialCd::CdAndDsr;
         if(ImGui::Checkbox(fm11::i18n::translate("Require CD/DSR"),&cd))
             edited_.dipSerialCd=cd?MachineConfig::SerialCd::CdAndDsr:MachineConfig::SerialCd::Ignore;

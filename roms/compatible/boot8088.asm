@@ -3,11 +3,12 @@
 ;
 ; Linked at physical FF000h-FFFFFh (CS=FF00h). Reset vector FFFF0h.
 ; Boot DIP FD23h: bit 5=0 enables 2D, bit 6=0 enables 2HD,
-;                 bit 7=0 enables MDC HDD. Priority: HDD -> 2HD -> 2D.
+;                 bit 7=0 enables MDC HDD, bit 3=0 enables ROM.
+; Priority: HDD -> 2HD -> 2D -> ROM. ROM8 executes at F000:0000.
 ; 2D IPL: T0/H0/S1..S2 (2 x 256 bytes), physical 07C00h.
 ; 2HD IPL: T0/H0/S1..S4 (4 x 128 bytes), physical 07C00h.
 ; HDD IPL: LBA0..1 (2 x 256 bytes), physical 07C00h.
-; All IPLs enter at CS:IP = 07C0:0000.
+; Disk IPLs enter at CS:IP = 07C0:0000.
 ; No bubble-memory support or destructive RAM test; clear detected RAM at boot.
 ;
 ; Depends only on the normal FM-11 I/O registers and DMA, NOT emulator HLE.
@@ -159,11 +160,29 @@ restart:
     jmp near enter_2hd
 .no2hd:
     test bl,0x20
-    jnz boot_failure
+    jnz .try_rom
     mov si,msg_2d
     call boot_attempt
     call boot2d
-    jnc enter_2d
+    jc .2d_failed
+    jmp near enter_2d
+.2d_failed:
+    call boot_failed
+.try_rom:
+    mov dx,DIPSW                 ; 2D boot can clobber BX
+    in al,dx
+    test al,8
+    jnz boot_failure
+    mov si,msg_rom
+    call boot_message
+    mov ax,0xf000
+    mov es,ax
+    cmp word [es:3],0x4f52       ; RO
+    jne .rom_failed
+    cmp word [es:5],0x384d       ; M8
+    jne .rom_failed
+    jmp near enter_rom
+.rom_failed:
     call boot_failed
 boot_failure:
     mov si,msg_no_media
@@ -174,6 +193,14 @@ boot_failure:
 .halt:
     hlt
     jmp .halt
+enter_rom:
+    mov si,msg_ok
+    call boot_message
+    call handoff_display
+    call boot_timer_restore
+    mov ax,[0x0f86]              ; same RAM-bank bitmap as the stock ROM8 entry
+    mov sp,0x0f80
+    jmp 0xf000:0
 enter_hdd:
     mov bl,8
     jmp boot_ipl
@@ -482,6 +509,7 @@ msg_banner: db "FM-11 Compatible IPL",13,10,13,10,0
 msg_hdd: db "Booting from HDD",0
 msg_2hd: db "Booting from 2HD FDD",0
 msg_2d: db "Booting from 2D FDD",0
+msg_rom: db "Booting from ROM... ",0
 msg_dots: db "... ",0
 msg_failed: db "Failed",13,10,0
 msg_ok: db "OK",13,10,0
