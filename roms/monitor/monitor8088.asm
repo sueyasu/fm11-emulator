@@ -21,6 +21,16 @@ pending equ 0x1049
 rownum equ 0x104a
 editstream equ 0x104b
 cache equ 0x1100
+tape_addr equ 0x1060
+tape_len equ 0x1062
+tape_end equ 0x1064
+tape_left equ 0x1066
+tape_dest equ 0x1068
+relocate equ 0x106a
+tape_sum equ 0x106b
+chunk equ 0x106c
+rxdata equ 0x106d
+rxcount equ 0x106e
 
     jmp short start
     nop
@@ -65,6 +75,8 @@ prompt:
     je edit
     cmp al,'G'
     je go_dispatch
+    cmp al,'L'
+    je load_dispatch
     cmp al,'S'
     je segment_dispatch
 error:
@@ -73,7 +85,19 @@ error:
     jmp prompt
 go_dispatch:
     jmp go
+load_dispatch:
+    jmp load_command
 segment_dispatch:
+    mov al,[si]
+    and al,0xdf
+    cmp al,'A'
+    jne .segment
+    mov al,[si+1]
+    and al,0xdf
+    cmp al,'V'
+    jne .segment
+    jmp save_command
+.segment:
     jmp set_segment
 help:
     call skip_spaces
@@ -478,6 +502,542 @@ set_segment:
 .bad:
     jmp error
 
+; MON-3: private monitor tape format with native FM-family FSK.
+save_command:
+    mov al,[si]
+    inc si
+    and al,0xdf
+    cmp al,'A'
+    long_jcc je, error
+    mov al,[si]
+    inc si
+    and al,0xdf
+    cmp al,'V'
+    long_jcc je, error
+    mov al,[si]
+    inc si
+    and al,0xdf
+    cmp al,'E'
+    long_jcc je, error
+    cmp byte [si],' '
+    long_jcc je, error
+    call hex16
+    long_jcc jnc, error
+    mov [tape_addr],ax
+    cmp byte [si],' '
+    long_jcc je, error
+    call hex16
+    long_jcc jnc, error
+    sub ax,[tape_addr]
+    long_jcc jnc, error
+    inc ax
+    long_jcc jnz, error
+    mov [tape_len],ax
+    call skip_spaces
+    test al,al
+    long_jcc jz, error
+    call tape_range
+    long_jcc jnc, error
+    mov ax,[selected]
+    mov es,ax
+    mov si,tape_saving_text
+    call puts
+    call tape_start
+    mov cx,512
+.leader:
+    mov al,1
+    call tx_bit
+    loop .leader
+    mov si,tape_magic
+    mov cx,4
+.magic:
+    mov al,[cs:si]
+    inc si
+    call tx_byte
+    loop .magic
+    mov byte [tape_sum],0
+    mov ax,[tape_addr]
+    call tx_word
+    mov ax,[tape_len]
+    call tx_word
+    mov al,[tape_sum]
+    call tx_byte
+    mov ax,[tape_len]
+    mov [tape_left],ax
+    mov di,[tape_addr]
+.block:
+    call tape_abort
+    long_jcc jnc, tape_error
+    call tape_chunk
+    mov cx,32
+.gap:
+    mov al,1
+    call tx_bit
+    loop .gap
+    mov byte [tape_sum],0
+    xor cx,cx
+    mov cl,[chunk]
+.data:
+    mov al,[es:di]
+    inc di
+    call tx_checked
+    loop .data
+    mov al,[tape_sum]
+    call tx_byte
+    call tape_advance
+    jnz .block
+    mov cx,16
+.trailer:
+    mov al,1
+    call tx_bit
+    loop .trailer
+    jmp tape_ok
+
+load_command:
+    mov al,[si]
+    inc si
+    and al,0xdf
+    cmp al,'O'
+    long_jcc je, error
+    mov al,[si]
+    inc si
+    and al,0xdf
+    cmp al,'A'
+    long_jcc je, error
+    mov al,[si]
+    inc si
+    and al,0xdf
+    cmp al,'D'
+    long_jcc je, error
+    mov byte [relocate],0
+    mov al,[si]
+    test al,al
+    jz .start
+    cmp al,' '
+    long_jcc je, error
+    call skip_spaces
+    test al,al
+    jz .start
+    call hex16
+    long_jcc jnc, error
+    mov [tape_dest],ax
+    inc byte [relocate]
+    call skip_spaces
+    test al,al
+    long_jcc jz, error
+.start:
+    mov ax,[selected]
+    mov es,ax
+    mov si,tape_loading_text
+    call puts
+    call tape_start
+    call rx_sync
+    long_jcc jnc, tape_error
+    mov si,tape_magic
+    mov cx,4
+.magic:
+    call rx_byte
+    long_jcc jnc, tape_error
+    cmp al,[cs:si]
+    long_jcc je, tape_error
+    inc si
+    loop .magic
+    mov byte [tape_sum],0
+    call rx_word
+    long_jcc jnc, tape_error
+    mov [tape_addr],ax
+    call rx_word
+    long_jcc jnc, tape_error
+    mov [tape_len],ax
+    call rx_byte
+    long_jcc jnc, tape_error
+    cmp al,[tape_sum]
+    long_jcc je, tape_error
+    cmp byte [relocate],0
+    je .range
+    mov ax,[tape_dest]
+    mov [tape_addr],ax
+.range:
+    call tape_range
+    long_jcc jnc, tape_error
+    call load_guard
+    long_jcc jnc, tape_error
+    mov ax,[tape_len]
+    mov [tape_left],ax
+    mov di,[tape_addr]
+.block:
+    call tape_abort
+    long_jcc jnc, tape_error
+    call tape_chunk
+    call rx_sync
+    long_jcc jnc, tape_error
+    mov byte [tape_sum],0
+    mov si,cache
+    xor cx,cx
+    mov cl,[chunk]
+.data:
+    call rx_checked
+    long_jcc jnc, tape_error
+    mov [si],al
+    inc si
+    loop .data
+    call rx_byte
+    long_jcc jnc, tape_error
+    cmp al,[tape_sum]
+    long_jcc je, tape_error
+    mov si,cache
+    xor cx,cx
+    mov cl,[chunk]
+.copy:
+    lodsb
+    mov [es:di],al
+    cmp al,[es:di]
+    long_jcc je, tape_error
+    inc di
+    loop .copy
+    call tape_advance
+    long_jcc jz, load_command.block
+    jmp tape_ok
+
+tape_range:
+    mov ax,[tape_len]
+    test ax,ax
+    jz .bad
+    dec ax
+    add ax,[tape_addr]
+    jc .bad
+    mov [tape_end],ax
+    clc
+    ret
+.bad:
+    stc
+    ret
+; Compute the physical interval, allowing a segment base plus
+; offset to alias low memory but rejecting a crossing of 1 MiB.
+; Keep monitor RAM (including stack) protected even for aliases.
+load_guard:
+    mov ax,[selected]
+    xor dx,dx
+    mov cx,4
+.shift:
+    shl ax,1
+    rcl dx,1
+    loop .shift
+    add ax,[tape_addr]
+    adc dx,0
+    and dx,15
+    mov bx,ax
+    mov cx,dx
+    mov si,[tape_len]
+    dec si
+    add ax,si
+    adc dx,0
+    cmp dx,16
+    jae .bad
+    ; Installed RAM is in 128-KiB granules. Conservatively
+    ; guard the low monitor ranges in each possible mirror window.
+    test cx,1
+    jz .even
+    cmp cx,dx
+    je .safe
+    cmp ax,0x1000
+    jae .bad
+    jmp .safe
+.even:
+    cmp bx,0x11ff
+    ja .stack
+    cmp cx,dx
+    jne .bad
+    cmp ax,0x1000
+    jae .bad
+.stack:
+    cmp bx,0x3eff
+    ja .safe
+    cmp cx,dx
+    jne .bad
+    cmp ax,0x3e00
+    jae .bad
+.safe:
+    clc
+    ret
+.bad:
+    stc
+    ret
+
+tape_chunk:
+    mov ax,[tape_left]
+    cmp ax,128
+    jbe .store
+    mov al,128
+.store:
+    mov [chunk],al
+    ret
+tape_advance:
+    xor ax,ax
+    mov al,[chunk]
+    sub [tape_left],ax
+    ret
+tape_start:
+    mov dx,0xfd39
+    xor al,al
+    out dx,al
+    dec dx
+    mov al,2
+    out dx,al
+    mov dx,0xfd00
+    out dx,al
+    ret
+tape_stop:
+    mov dx,0xfd00
+    xor al,al
+    out dx,al
+    ret
+tape_ok:
+    call tape_stop
+    mov si,tape_ok_text
+    call puts
+    mov ax,[selected]
+    call print_word
+    mov al,':'
+    call putc
+    mov ax,[tape_end]
+    sub ax,[tape_len]
+    inc ax
+    call print_word
+    mov al,'-'
+    call putc
+    mov ax,[tape_end]
+    call print_word
+    call newline
+    jmp prompt
+tape_error:
+    call tape_stop
+    mov si,tape_error_text
+    call puts
+    jmp prompt
+tape_abort:
+    mov dx,0xfd03
+    in al,dx
+    test al,0x40
+    jz .continue
+    mov dx,0xfd00
+    in al,dx
+    mov ah,al
+    inc dx
+    in al,dx
+    test ah,ah
+    jnz .continue
+    cmp al,0x1b
+    jne .continue
+    stc
+    ret
+.continue:
+    clc
+    ret
+
+; AL=zero or one. Preserve AX/BX/DX.
+tx_bit:
+    push ax
+    push bx
+    push dx
+    mov bx,424
+    test al,al
+    jz .period
+    mov bx,848
+.period:
+    mov dx,0xfd00
+    mov al,2
+    out dx,al
+    call tx_half
+    mov dx,0xfd00
+    mov al,3
+    out dx,al
+    call tx_half
+    pop dx
+    pop bx
+    pop ax
+    ret
+tx_half:
+    mov dx,0xfd3e
+    mov al,bh
+    out dx,al
+    inc dx
+    mov al,bl
+    out dx,al
+    mov dx,0xfd39
+.wait:
+    in al,dx
+    test al,4
+    jz .wait
+    ret
+tx_byte:
+    push ax
+    push bx
+    push cx
+    mov bl,al
+    xor al,al
+    call tx_bit
+    mov cx,8
+.data:
+    mov al,bl
+    and al,1
+    call tx_bit
+    shr bl,1
+    loop .data
+    mov al,1
+    call tx_bit
+    call tx_bit
+    pop cx
+    pop bx
+    pop ax
+    ret
+tx_checked:
+    add [tape_sum],al
+    jmp tx_byte
+tx_word:
+    push ax
+    mov al,ah
+    call tx_checked
+    pop ax
+    jmp tx_checked
+
+rx_sync:
+    ; Bounded search through up to about two seconds of silence.
+    push cx
+    mov cx,256
+.try:
+    call rx_arm
+    call rx_high
+    jc .retry
+    call rx_low
+    jnc .ok
+.retry:
+    call tape_abort
+    jc .bad
+    loop .try
+.bad:
+    stc
+    pop cx
+    ret
+.ok:
+    clc
+    pop cx
+    ret
+rx_arm:
+    mov dx,0xfd3e
+    mov al,0x40
+    out dx,al
+    inc dx
+    xor al,al
+    out dx,al
+    ret
+rx_high:
+    mov dx,0xfd39
+    in al,dx
+    test al,4
+    jnz rx_bad
+    mov dx,0xfd02
+    in al,dx
+    test al,0x80
+    jz rx_high
+    clc
+    ret
+rx_low:
+    mov dx,0xfd39
+    in al,dx
+    test al,4
+    jnz rx_bad
+    mov dx,0xfd02
+    in al,dx
+    test al,0x80
+    jnz rx_low
+    clc
+    ret
+rx_bad:
+    stc
+    ret
+rx_bit:
+    call rx_arm
+    call rx_high
+    jc rx_bad
+    call rx_low
+    jc rx_bad
+    mov dx,0xfd3e
+    in al,dx
+    mov ah,al
+    inc dx
+    in al,dx
+    cmp ax,0x3ef0
+    ja rx_bad
+    cmp ax,0x3600
+    jb rx_bad
+    cmp ax,0x3b08
+    ja .zero
+    mov al,1
+    clc
+    ret
+.zero:
+    xor al,al
+    ret
+rx_byte:
+    push cx
+    mov cx,1024
+.start:
+    call rx_bit
+    jc .bad
+    test al,al
+    jz .data_start
+    loop .start
+    jmp .bad
+.data_start:
+    mov byte [rxdata],0
+    mov byte [rxcount],8
+.data:
+    call rx_bit
+    jc .bad
+    shr al,1
+    rcr byte [rxdata],1
+    dec byte [rxcount]
+    jnz .data
+    call rx_bit
+    jc .bad
+    test al,al
+    jz .bad
+    call rx_bit
+    jc .bad
+    test al,al
+    jz .bad
+    mov al,[rxdata]
+    clc
+    pop cx
+    ret
+.bad:
+    stc
+    pop cx
+    ret
+rx_checked:
+    call rx_byte
+    jc .done
+    add [tape_sum],al
+    clc
+.done:
+    ret
+rx_word:
+    call rx_checked
+    jc .done
+    mov bh,al
+    call rx_checked
+    jc .done
+    mov ah,bh
+.done:
+    ret
+
+tape_magic: db 1,0x3c,'M3'
+tape_saving_text: db 'CMT SAVE...',13,10,0
+tape_loading_text: db 'CMT LOAD...',13,10,0
+tape_ok_text: db 'CMT OK ',0
+tape_error_text: db 'CMT ERROR',13,10,0
+
 getc:
     call rawkey
     test ah,ah
@@ -688,6 +1248,8 @@ help_text: db 'D [addr]     Screen dump/edit',13,10
            db 'E addr byte  Edit byte',13,10
            db 'G addr       Go',13,10
            db 'S segment    Select segment',13,10
+           db 'LOAD [addr]  CMT load',13,10
+           db 'SAVE a b     CMT save (inclusive)',13,10
            db '? or H       Help',13,10,0
 error_text: db '?',13,10,0
 screen_title: db 'MEMORY DUMP / EDIT',0

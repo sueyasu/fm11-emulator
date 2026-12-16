@@ -1,11 +1,12 @@
 # Cassette interface: CMT-1 investigation
 
-Status: CMT-1/2 complete. CMT-3 live UI/media controls and CMT/PTM3
-clock synchronization are implemented; the original F-BASIC V4.0
-byte-level transmit/receive routines pass the optional local probe.
-Full interactive BASIC commands and external tape provenance remain to
-be tested. CMT-4 will add WAV interchange. The ROM machine monitor's
-LOAD/SAVE and startup screen clearing are separate monitor enhancements.
+Status: CMT-1 through CMT-4 implemented. CMT-3 adds live UI/media
+controls and CMT/PTM3 clock synchronization, CMT-4 adds WAV interchange.
+The original F-BASIC V4.0 byte-level transmit/receive routines pass the
+optional local probe. MON-3 adds native guest machine-monitor LOAD/SAVE
+with a common checksummed format for both CPU families; see
+[monitor cassette LOAD/SAVE](rom-boot.md#monitor-cassette-loadsave-mon-3).
+Real-hardware exchange remains unverified.
 
 ## Evidence from FM-11 software
 

@@ -148,7 +148,10 @@ Commands (hexadecimal, one to four digits per operand, case insensitive):
 | `D` | Resume the last editor page, cursor and input mode (initially 2000, HEX) |
 | `E 2000 A5` | Write one byte |
 | `G 2000` | Jump to address (reset to return) |
-| `S 0100` | Select segment for D/E/G (8088/V20 only; initially 0000) |
+| `S 0100` | Select segment for D/E/G/LOAD/SAVE (8088/V20 only; initially 0000) |
+| `SAVE 2000 20FF` | Record a memory range (both endpoints inclusive) to CMT |
+| `LOAD` | Load the next monitor recording at its recorded offset |
+| `LOAD 3000` | Load the next recording at a different offset |
 | `?` or `H` | Help |
 
 The 63-character input line supports Backspace and Enter. Longer lines
@@ -187,18 +190,73 @@ The ROM8 monitor executes directly from F000:0000 in ROM and uses
 at 3F00, with interrupts disabled and keyboard input polled. ROM9
 uses 16-bit logical CPU addresses; ROM8 wraps offsets within the selected
 segment (and uses the normal 20-bit bus). ROM8 GO sets DS and ES to the
-selected segment, SS remains zero. Neither monitor protects itself or
-intercepts I/O side effects. Avoid writing its workspace, stack, vectors
-or device registers unintentionally; edits to ROM are subject to hardware
-write protection. The monitor does not implement register editing,
-breakpoints or CMT LOAD/SAVE; these are separate from the host debugger.
-CMT LOAD/SAVE commands are planned separately.
+selected segment, SS remains zero. Direct edits/dumps do not protect the monitor or intercept I/O side
+effects. Avoid writing its workspace, stack, vectors or device registers
+unintentionally; edits to ROM are subject to hardware write protection.
+Register editing and breakpoints are separate from the host debugger.
+
+### Monitor cassette LOAD/SAVE (MON-3)
+
+1. Select **File → Cassette (CMT) → Record** and specify a new T77 or WAV
+   image (existing writable images are appended to).
+2. Enter `SAVE 2000 20FF` in the monitor. Both endpoints are included.
+   The guest turns the motor off automatically when the operation finishes.
+3. Select **Play (rewind)** from the cassette menu.
+4. Enter `LOAD` to restore the range at its saved offset, or
+   `LOAD 3000` to relocate it. On 8088/V20, use `S segment` first
+   to choose the destination segment. A recording stores the 16-bit
+   offset, not the segment.
+5. `CMT OK` reports the inclusive range. `CMT ERROR` reports a timeout,
+   incorrect framing/format/checksum, unsafe range or unsuccessful write.
+   Esc can cancel between blocks (and during initial sync).
+
+Both commands work through FD00, FD02 and MC6840 timer 3, not host file
+access or an emulator-specific trap. T77 and WAV are waveform containers
+for the same serialized bytes, so guest commands are independent of
+the selected container. SAVE cannot determine whether the host has
+mounted a writable recording image; select Record mode before issuing it.
+LOAD starts at the current tape position. Multiple SAVE commands make
+sequential recordings; after rewinding, consecutive LOAD commands read
+them in order. No file names or BASIC file compatibility are implied.
+
+Addresses are hexadecimal, the range must contain 1–65535 bytes and must not
+wrap the 16-bit offset. ROM9 rejects access at FC00h and above for CMT
+and rejects loads overlapping 0400–15FF or 3E00–3EFF. ROM8 rejects
+loads crossing the 20-bit bus boundary or overlapping the workspace
+and reserved stack (1000–11FF, 3E00–3EFF physical); possible aliases
+in each 128-KiB RAM window are conservatively rejected. Use a populated,
+writable RAM range and normal monitor memory mapping. The monitor checks
+each block before writing it and reads back each byte; a failing block
+checksum leaves that block unwritten, but previously verified blocks
+remain loaded. Loading is not an all-or-nothing transaction.
+
+The tape byte framing is a start bit 0, eight data bits LSB-first,
+and two stop bits 1. Each bit is one FSK cycle: short (424 PTM ticks
+per half-cycle) for 0 and long (848 ticks) for 1. Timing approximates
+the FM-family 2400/1200 Hz modulation. The monitor-specific wire format
+is shared between CPU versions:
+
+| Field | Encoding |
+| --- | --- |
+| Initial leader | 512 logical 1 bits (unframed) |
+| Signature | 01 3C 4D 33 (01h, 3Ch, ASCII M3) |
+| Header | Start offset, length (two big-endian 16-bit values), then their 8-bit additive sum |
+| Each data block | 32 logical 1 bits, then up to 128 framed bytes and their 8-bit additive sum |
+| Trailer | 16 logical 1 bits |
+
+Data block lengths are inferred from the remaining byte count. The last
+block may contain fewer than 128 bytes. Initial synchronization waits
+are bounded to about two seconds; subsequent edge waits and byte-start
+searches are also bounded. The format is intended for monitor-to-monitor
+exchange, not for loading F-BASIC's named files.
 
 The integration tests boot the assembled monitors on all four CPU variants,
 simulate display-mailbox acknowledgment, inject keyboard data through the
 normal main-board keyboard latches, check full-page output, hexadecimal and ASCII edits, cursor movement,
 partial-byte cancellation, page navigation and memory changes, and
-exercise GO and reset. When the compatible display ROM is built, additional
+exercise GO and reset. CMT tests cover T77/WAV round trips, relocation,
+sequential records, nominal FSK stimuli, damaged blocks, empty media
+and protected ranges. When the compatible display ROM is built, additional
 tests run the actual sub CPU with deterministic scheduling and keyboard
 delivery and check the actual text VRAM. Interactive rendering with standard ROMs and original hardware
 still requires manual verification.
