@@ -192,43 +192,36 @@ digital pulse-level device. A known-good FM-11-origin T77 or WAV
 capture would be useful but is not required to begin.
 
 
-## CMT-2 usage and behavior
-
-Use a configuration file with:
+## CMT configuration and behavior
 
 ```ini
 [cmt]
 image = /path/to/tape.t77
-mode = play
+mode = auto
 ```
 
-Play mode is read-only, begins at the start of the image, and does not
-modify the file even if guest code writes FD00 bit 0. An empty image
-path means no cassette. The guest controls the motor with FD00 bit 1;
-input is low when stopped, absent or at EOF. In play mode, motor-off
-preserves the exact remaining pulse duration. A machine reset stops
-the motor without rewinding. GUI cold reset retains the position for
-the same playback image.
+Auto is the default: mount at the beginning, with one transport cursor
+for both reading and writing. New paths are created on first recording.
+The guest starts and stops the motor with FD00 bit 1. A changing FD00
+bit 0 while the motor is running signals recording; a steady output
+latch permits playback. FM-11 has no separate direction bit, so this
+is an inference, not a hardware recording-status signal.
+The first output transition switches to recording at the original
+motor-start position (including the initial output interval).
+Motor-off without output transitions never writes the image.
+Read-only files, symlinks and noncanonical WAV layouts cannot be
+automatically recorded. Back up valuable images or make them read-only
+before mounting. A reset stops the motor without rewinding.
+Old configuration mode=play retains read-only playback until remount;
+mode=record starts at the end for compatibility. New GUI mounts use auto.
 
-To create or extend a tape, use an explicit record selection:
-
-```ini
-[cmt]
-image = /path/to/new-recording.t77
-mode = record
-```
-
-Record mode appends at the end of a valid existing T77 file (or creates
-a new image on the first nonempty recording). It never overwrites
-existing tape contents at a cursor. Each new motor-on recording is
-marked with a zero-duration marker. Only a moving tape in explicitly
-selected record mode stores output pulses. Motor-off, reset, and normal
-application exit finish the current interval and save dirty data by
-atomic replacement in the same directory. I/O errors are reported;
-dirty data remain retryable while the device is alive. Do not edit or
-replace a mounted recording file from another program. Recording is
-limited to 64 MiB per T77 image. Replaying a recorded image can now be done from the File menu; headless
-users can still switch the configuration to play and restart.
+Recording replaces the corresponding time interval at the cursor,
+preserving earlier and later tape data, including partial pulses.
+If a new recording is longer than the old one, it may overwrite the
+next recording; use Wind to end for safe append. T77 recordings use
+zero-duration markers. Motor-off, reset and normal exit save dirty data
+by atomic replacement; I/O failure leaves dirty data retryable while
+the device is alive. Never edit a mounted image externally.
 
 The device is shared by all main CPUs. 6809/6309 memory cycles,
 8088/V20 I/O cycles, and Z80 FDxx mapped memory accesses route to
@@ -262,27 +255,24 @@ persistence across CPU adapters. No proprietary guest data is used.
 ## CMT-3: live transport and guest timing
 
 Use **File → Cassette (CMT)** in the SDL frontend. The menu displays
-the mounted path, mode, guest motor state, playback pulse position
-and EOF. It provides:
+the path, motor/recording status, write protection, pulse counter and EOF.
 
-* Open tape for playback (read-only).
-* Open or create tape for recording (append only, never truncate).
-* Playback (rewind): switch a recorded tape to playback at its start.
-* Record (append): reopen the mounted tape for recording at its end.
-* Rewind, Wind to end, Eject now.
+* Open or create tape: one mount for both recording and playback.
+* Rewind: return to the beginning.
+* Previous/Next recording: move to the start of the previous/next
+  detected recording. From within a recording, Previous returns to its
+  start first.
+* Wind to end: append a new recording without overwriting existing data.
+* Eject now.
 
-The guest controls the motor. Host operations require motor-off;
-stop the guest tape command (or reset) first if necessary. In
-particular select the medium and mode **before** starting guest
-LOAD/SAVE. Record selection does not create a file until nonempty
-pulses have been recorded. Rewind/end apply only to playback.
-A failed exchange retains the previous medium. Media requests are
-processed on the frontend thread with the CPU parked and main bus
-locked, before a pending hardware Reset. No Apply or Reset is
-needed for tape operations. Successful mount/eject/mode changes also
-update the staged settings so subsequent Reset cannot restore an
-older tape. Save user configuration to persist path/mode across
-application launches. Tape position itself is not saved to config.
+T77 navigation uses zero-duration recording markers. WAV has no markers:
+navigation detects the monitor's long 1200 Hz leader (not all external
+or BASIC WAV files have detectable boundaries). Monitor labels provide
+another way to select a recording, by forward search.
+Host operations require motor-off; stop the guest command or reset first.
+No Apply/Reset is needed for media operations. Failed exchange retains
+the previous medium; same-image Reset retains the cursor.
+Tape position is not persisted across application launches.
 
 ### Clock policy
 
@@ -337,6 +327,6 @@ exchange remain unverified.
 
 ## CMT-4: WAV interchange
 
-Playback detects RIFF/WAVE by content. Integer PCM (8/16/24/32-bit, mono or stereo, 8–192 kHz) is supported; stereo uses the first channel. The decoder uses peak-derived DC midpoint and hysteresis and converts transitions to cumulative 9 us pulse times. No FSK-specific decoding or noise filtering is applied. Weak/noisy or clipped real recordings may need external conditioning. Record to a new .wav path (case insensitive); output is 48 kHz mono signed 16-bit PCM at approximately -6 dBFS, with cumulative sample rounding. Existing WAV files are writable only with the canonical 44-byte PCM header and 48 kHz mono signed 16-bit samples; original samples are retained byte-for-byte. Other PCM layouts are playback-only. Each recording appends new samples and saves atomically at motor-off; T77 append behavior is unchanged. Both file types have a 64 MiB file limit. WAV output is synthesized square wave, not a model of the analog output circuit. Real hardware interchange requires validation.
+Playback detects RIFF/WAVE by content. Integer PCM (8/16/24/32-bit, mono or stereo, 8–192 kHz) is supported; stereo uses the first channel. The decoder uses peak-derived DC midpoint and hysteresis and converts transitions to cumulative 9 us pulse times. No FSK-specific decoding or noise filtering is applied. Weak/noisy or clipped real recordings may need external conditioning. Record to a new .wav path (case insensitive); output is 48 kHz mono signed 16-bit PCM at approximately -6 dBFS, with cumulative sample rounding. Existing WAV files are writable only with the canonical 44-byte PCM header and 48 kHz mono signed 16-bit samples; original samples are retained byte-for-byte. Other PCM layouts are playback-only. Automatic recording replaces samples at the selected position, preserving samples outside the overwritten interval; winding to end appends. Changes are saved atomically at motor-off. Both file types have a 64 MiB file limit. WAV output is synthesized square wave, not a model of the analog output circuit. Real hardware interchange requires validation.
 
-Interactive F-BASIC V4.0 T77 SAVE/LOAD was confirmed by the user after CMT-3, using explicit cassette selection (CAS0:). WAV interactive testing remains outstanding.
+Interactive F-BASIC V4.0 T77 SAVE/LOAD was confirmed by the user after CMT-3, using explicit cassette selection (CAS0:). Interactive WAV SAVE/LOAD was also confirmed by the user after CMT-4.

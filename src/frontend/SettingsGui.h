@@ -102,7 +102,7 @@ public:
             (request.path.empty()?fm11::i18n::translate("(empty)"):request.path);
     }
     struct CmtRequest {
-        enum class Action { Mount, Eject, Rewind, End };
+        enum class Action { Mount, Eject, Rewind, End, Previous, Next };
         Action action=Action::Mount;
         std::string path;
         bool record=false;
@@ -126,6 +126,7 @@ public:
             const bool record=!path.empty() && request.record;
             original_.cmtImage=path;
             original_.cmtRecord=record;
+            original_.cmtReadOnly=false;
             pending_.setMountedCassette(path,record,edited_);
         }
     }

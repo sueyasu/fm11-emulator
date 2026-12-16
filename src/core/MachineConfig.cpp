@@ -266,9 +266,11 @@ MachineConfig parseMachineConfigFile(const std::string& path) {
             } else if(section=="cmt") {
                 if(key=="image")cfg.cmtImage=value;
                 else if(key=="mode") {
-                    if(value=="play")cfg.cmtRecord=false;
-                    else if(value=="record")cfg.cmtRecord=true;
-                    else throw std::invalid_argument("cmt.mode must be play or record");
+                    if(value=="play" || value=="auto" || value=="record") {
+                        cfg.cmtRecord=value=="record";
+                        cfg.cmtReadOnly=value=="play";
+                    }
+                    else throw std::invalid_argument("cmt.mode must be auto, play or record");
                 } else handled=false;
             } else if(section=="rom_card") {
                 if(key=="image")cfg.romCardImage=value;
@@ -478,7 +480,7 @@ std::string serializeMachineConfig(const MachineConfig& cfg) {
        <<"\nserial_baud_sw4_8 = "<<cfg.dipSerialBaudSwitches
        <<"\ndisplay_lines = "<<cfg.dipSystemDisplayLines<<"\n\n"
        <<"[rom_card]\nimage = "<<cfg.romCardImage<<"\n\n[cmt]\nimage = "<<cfg.cmtImage
-       <<"\nmode = "<<(cfg.cmtRecord?"record":"play")<<"\n\n[floppy_2d]\n";
+       <<"\nmode = "<<(cfg.cmtRecord?"record":cfg.cmtReadOnly?"play":"auto")<<"\n\n[floppy_2d]\n";
     for(unsigned i=0;i<4;++i)out<<"drive"<<i<<" = "<<cfg.floppy2d[i]<<"\n";
     out<<"\n[floppy_2hd]\n";
     for(unsigned i=0;i<4;++i)out<<"drive"<<i<<" = "<<cfg.floppy2hd[i]<<"\n";

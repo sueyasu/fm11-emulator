@@ -149,9 +149,10 @@ Commands (hexadecimal, one to four digits per operand, case insensitive):
 | `E 2000 A5` | Write one byte |
 | `G 2000` | Jump to address (reset to return) |
 | `S 0100` | Select segment for D/E/G/LOAD/SAVE (8088/V20 only; initially 0000) |
-| `SAVE 2000 20FF` | Record a memory range (both endpoints inclusive) to CMT |
+| `SAVE 2000 20FF [@NAME]` | Record a memory range (inclusive), optionally with a label |
 | `LOAD` | Load the next monitor recording at its recorded offset |
 | `LOAD 3000` | Load the next recording at a different offset |
+| `LOAD [3000] @NAME` | Search forward for a labeled recording, optionally relocate |
 | `?` or `H` | Help |
 
 The 63-character input line supports Backspace and Enter. Longer lines
@@ -197,11 +198,12 @@ Register editing and breakpoints are separate from the host debugger.
 
 ### Monitor cassette LOAD/SAVE (MON-3)
 
-1. Select **File → Cassette (CMT) → Record** and specify a new T77 or WAV
-   image (existing writable images are appended to).
+1. Select **File → Cassette (CMT) → Open or create tape...**.
+   To append to an existing image, first select **Wind to end**.
+   SAVE at any other position overwrites the tape there.
 2. Enter `SAVE 2000 20FF` in the monitor. Both endpoints are included.
    The guest turns the motor off automatically when the operation finishes.
-3. Select **Play (rewind)** from the cassette menu.
+3. Select **Rewind** from the cassette menu.
 4. Enter `LOAD` to restore the range at its saved offset, or
    `LOAD 3000` to relocate it. On 8088/V20, use `S segment` first
    to choose the destination segment. A recording stores the 16-bit
@@ -214,10 +216,16 @@ Both commands work through FD00, FD02 and MC6840 timer 3, not host file
 access or an emulator-specific trap. T77 and WAV are waveform containers
 for the same serialized bytes, so guest commands are independent of
 the selected container. SAVE cannot determine whether the host has
-mounted a writable recording image; select Record mode before issuing it.
+mounted a writable recording image; check the transport status before issuing it.
 LOAD starts at the current tape position. Multiple SAVE commands make
 sequential recordings; after rewinding, consecutive LOAD commands read
-them in order. No file names or BASIC file compatibility are implied.
+them in order. Optional labels (1–8 ASCII letters, digits, underscore or
+hyphen, case insensitive) can be specified with `SAVE 2000 20FF @TEST`.
+`LOAD @TEST` or `LOAD 3000 @TEST` searches forward from the current
+position, skips verified nonmatching recordings without writing memory,
+and loads the first match. Rewind to search from the beginning; EOF or a
+corrupt recording reports CMT ERROR. An unnamed LOAD reads the next
+recording including labeled recordings. No BASIC file compatibility is implied.
 
 Addresses are hexadecimal, the range must contain 1–65535 bytes and must not
 wrap the 16-bit offset. ROM9 rejects access at FC00h and above for CMT
@@ -239,8 +247,8 @@ is shared between CPU versions:
 | Field | Encoding |
 | --- | --- |
 | Initial leader | 512 logical 1 bits (unframed) |
-| Signature | 01 3C 4D 33 (01h, 3Ch, ASCII M3) |
-| Header | Start offset, length (two big-endian 16-bit values), then their 8-bit additive sum |
+| Signature | 01 3C 4D 33 (M3, unnamed) or 01 3C 4D 34 (M4, labeled) |
+| Header | Start offset, length (two big-endian 16-bit values); M4 adds eight uppercase ASCII label bytes padded with spaces; then 8-bit additive sum over the entire header |
 | Each data block | 32 logical 1 bits, then up to 128 framed bytes and their 8-bit additive sum |
 | Trailer | 16 logical 1 bits |
 
@@ -255,7 +263,7 @@ simulate display-mailbox acknowledgment, inject keyboard data through the
 normal main-board keyboard latches, check full-page output, hexadecimal and ASCII edits, cursor movement,
 partial-byte cancellation, page navigation and memory changes, and
 exercise GO and reset. CMT tests cover T77/WAV round trips, relocation,
-sequential records, nominal FSK stimuli, damaged blocks, empty media
+sequential records, labeled forward search, positional overwrite, nominal M3/M4 FSK stimuli, damaged blocks, empty media
 and protected ranges. When the compatible display ROM is built, additional
 tests run the actual sub CPU with deterministic scheduling and keyboard
 delivery and check the actual text VRAM. Interactive rendering with standard ROMs and original hardware

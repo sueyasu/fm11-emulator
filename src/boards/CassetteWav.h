@@ -118,6 +118,25 @@ inline Bytes append(const Bytes& base,const Bytes& tail) {
     set32(4,std::uint32_t(b.size()-8));set32(40,std::uint32_t(b.size()-44));
     return b;
 }
+// Replace the recorded sample interval, leaving samples outside it exact.
+inline Bytes replace(const Bytes& base,const Bytes& recording,std::uint64_t start,std::uint64_t end) {
+    if(!appendable(base) || !appendable(recording) || end<start)
+        throw std::invalid_argument("invalid WAV replacement");
+    auto offset=[&](std::uint64_t ticks) {
+        return std::size_t(44+2*std::min<std::uint64_t>((ticks*54+62)/125,(base.size()-44)/2));
+    };
+    const auto first=offset(start),last=offset(end);
+    if(recording.size()-44>CassetteDevice::maxImageBytes-first-(base.size()-last))
+        throw std::length_error("WAV recording exceeds image size limit");
+    Bytes bytes(base.begin(),base.begin()+first);
+    bytes.insert(bytes.end(),recording.begin()+44,recording.end());
+    bytes.insert(bytes.end(),base.begin()+last,base.end());
+    for(unsigned j=0;j<4;++j) {
+        bytes[4+j]=BYTE((bytes.size()-8)>>(8*j));
+        bytes[40+j]=BYTE((bytes.size()-44)>>(8*j));
+    }
+    return bytes;
+}
 inline Bytes encode(const Words& words) {
     // 48 kHz mono signed 16-bit PCM, bipolar square wave, -6 dBFS.
     constexpr std::uint64_t rate=48000;

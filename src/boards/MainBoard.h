@@ -82,12 +82,14 @@ public:
     struct CassetteStatus {
         bool mounted=false, motor=false, record=false, eof=false;
         std::size_t index=0, words=0;
+        bool writable=false, previous=false, next=false;
     };
     CassetteStatus cassetteStatus() const {
         std::lock_guard<std::mutex> lock(ptmMutex_);
         return {cassette_.mounted(),cassette_.motor(),
-                cassette_.mode()==CassetteDevice::Mode::Record,cassette_.eof(),
-                cassette_.position().index,cassette_.size()};
+                cassette_.recording(),!(cassette_.motor() && cassette_.recording()) && cassette_.eof(),
+                cassette_.counter(),std::max(cassette_.size(),cassette_.counter()),
+                cassette_.writable(),cassette_.canPrevious(),cassette_.canNext()};
     }
     // Live media actions are serialized by the main-bus owner. Never
     // interrupt an active guest recording or replace a dirty image.
@@ -95,6 +97,11 @@ public:
         if(cassetteMotor())throw std::logic_error("cassette motor is on");
         finishCassette();
         mountCassette(path,mode);
+    }
+    void seekCassetteRecord(bool next) {
+        std::lock_guard<std::mutex> lock(ptmMutex_);
+        advanceRealtimePtmLocked();
+        cassette_.seekRecord(next);
     }
     void seekCassetteEnd() {
         std::lock_guard<std::mutex> lock(ptmMutex_);
