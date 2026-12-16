@@ -1,8 +1,10 @@
 # Cassette interface: CMT-1 investigation
 
-Status: CMT-1 investigation complete; CMT-2 shared pulse device, T77
-read/write and configuration are implemented. CMT-3 will add UI/media controls and guest compatibility
-verification; CMT-4 will add WAV interchange. The ROM machine monitor's
+Status: CMT-1/2 complete. CMT-3 live UI/media controls and CMT/PTM3
+clock synchronization are implemented; the original F-BASIC V4.0
+byte-level transmit/receive routines pass the optional local probe.
+Full interactive BASIC commands and external tape provenance remain to
+be tested. CMT-4 will add WAV interchange. The ROM machine monitor's
 LOAD/SAVE and startup screen clearing are separate monitor enhancements.
 
 ## Evidence from FM-11 software
@@ -224,9 +226,8 @@ application exit finish the current interval and save dirty data by
 atomic replacement in the same directory. I/O errors are reported;
 dirty data remain retryable while the device is alive. Do not edit or
 replace a mounted recording file from another program. Recording is
-limited to 64 MiB per T77 image. Replaying a recorded image requires
-switching the configuration to play and restarting for now; interactive
-play/record/rewind controls are part of CMT-3.
+limited to 64 MiB per T77 image. Replaying a recorded image can now be done from the File menu; headless
+users can still switch the configuration to play and restart.
 
 The device is shared by all main CPUs. 6809/6309 memory cycles,
 8088/V20 I/O cycles, and Z80 FDxx mapped memory accesses route to
@@ -242,9 +243,8 @@ changing the signal. A paused realtime timer also pauses the tape.
 Tape file persistence is executed after releasing the PTM lock,
 with the motor stopped and the main CPU/bus owner serializing host
 operations. There is no dedicated tape worker.
-Realtime host scheduling latency may still cause missed transitions;
-F-BASIC LOAD/SAVE timing and interoperability with existing T77
-recordings must be validated in CMT-3.
+This describes the original CMT-2 policy. CMT-3 changes the SDL clock
+policy for active tape, as described below.
 
 Tests:
 ```sh
@@ -256,3 +256,80 @@ save failure, and configuration round-trip. The machine test executes
 guest I/O on 6809/6309 and 8088/V20, verifies shared Z80 mapping,
 keyboard acknowledgment, PTM timing, pause/reset and motor-off
 persistence across CPU adapters. No proprietary guest data is used.
+
+
+## CMT-3: live transport and guest timing
+
+Use **File → Cassette (CMT)** in the SDL frontend. The menu displays
+the mounted path, mode, guest motor state, playback pulse position
+and EOF. It provides:
+
+* Open tape for playback (read-only).
+* Open or create tape for recording (append only, never truncate).
+* Playback (rewind): switch a recorded tape to playback at its start.
+* Record (append): reopen the mounted tape for recording at its end.
+* Rewind, Wind to end, Eject now.
+
+The guest controls the motor. Host operations require motor-off;
+stop the guest tape command (or reset) first if necessary. In
+particular select the medium and mode **before** starting guest
+LOAD/SAVE. Record selection does not create a file until nonempty
+pulses have been recorded. Rewind/end apply only to playback.
+A failed exchange retains the previous medium. Media requests are
+processed on the frontend thread with the CPU parked and main bus
+locked, before a pending hardware Reset. No Apply or Reset is
+needed for tape operations. Successful mount/eject/mode changes also
+update the staged settings so subsequent Reset cannot restore an
+older tape. Save user configuration to persist path/mode across
+application launches. Tape position itself is not saved to config.
+
+### Clock policy
+
+At normal SDL pacing, guest instructions are executed in batches,
+and host sleeps can be longer than a 2400 Hz half-wave. Pure wall-clock
+cassette advancement can skip edges and produce malformed recordings.
+With a mounted tape and guest motor on, SDL therefore advances CMT
+and **only PTM channel 3** by the executed guest cycles. The other two
+PTM channels continue to use wall time. The PTM worker excludes
+channel 3 from its realtime deadlines during this interval. When a
+main CPU actually waits for an interrupt, CMT/PTM3 temporarily return
+to realtime so a timer IRQ can still release the CPU; debugger pause
+stops wall-clock advancement. When the motor stops, all three PTM
+channels return to their previous realtime behavior. Headless SDL
+also uses this policy; standalone Machine clients may opt in via
+MainBoard::enableCassetteCycleTiming. The existing wholly
+deterministic Machine mode is unchanged. At accelerated CPU speeds,
+the cassette and PTM3 can run faster than real time, but their
+relative pulse timing is preserved. Arbitrary guest software using
+PTM3 for wall-clock time while playing a tape may notice the change.
+
+### F-BASIC diagnostic and remaining interactive validation
+
+The optional developer executable calls the actual byte-level
+F-BASIC V4.0 timer setup, transmit and receive routines directly in
+the emulated main CPU. It loads the routines from the user's D88 at
+runtime; no BASIC code is bundled. It runs on MC6809 and HD6309 with
+the realtime PTM/CMT policy. It checks the byte stream against
+the expected payload after leader/sync detection, first recording
+and reading back, then reading an independently generated nominal
+23/46-tick T77 waveform.
+
+Use the V4.0 image identified by SHA-256 in the Evidence section, not
+V5.0 or an arbitrary D88. This is a bounded diagnostic, not a boot or
+an emulation shortcut. With FM11_BUILD_TESTS=ON:
+
+```sh
+cmake --build build --target cassette_fbasic_probe
+./build/cassette_fbasic_probe "/path/to/F-BASIC V40.d88"
+```
+
+The probe passed for MC6809 and HD6309. The complete BASIC command
+path, including leaders, block framing/checksums, file names and
+LOAD/SAVE/MERGE behavior, still needs interactive testing with a
+booted BASIC and the GUI. Test with the standard and compatible
+ROMs, save a short program to a **new** T77, switch to Playback
+(rewind), clear the BASIC program, load it and RUN/LIST it. Repeat
+with multiple recordings on the same tape and the CPU speed set to
+1x and the normal accelerated setting. Existing FM-family T77
+interoperability beyond the nominal test waveform and real hardware
+exchange remain unverified.

@@ -161,6 +161,37 @@ public:
                     }
                 }
                 ImGui::Separator();
+                if(ImGui::BeginMenu(fm11::i18n::translate("Cassette (CMT)"))) {
+                    using Action=SettingsGui::CmtRequest::Action;
+                    const auto status=settings.cmtStatus();
+                    const auto& path=settings.applied().cmtImage;
+                    ImGui::TextWrapped("%s",path.empty()?fm11::i18n::translate("(no tape)"):path.c_str());
+                    if(status.mounted) {
+                        ImGui::TextUnformatted(fm11::i18n::translate(status.record?"Record (append)":"Playback"));
+                        ImGui::TextUnformatted(fm11::i18n::translate(status.motor?"Motor on":"Motor off"));
+                        if(!status.record) {
+                            ImGui::Text(fm11::i18n::translate("Pulse position: %zu / %zu"),status.index,status.words);
+                            if(status.eof)ImGui::TextUnformatted(fm11::i18n::translate("End of tape"));
+                        }
+                    }
+                    ImGui::Separator();
+                    if(ImGui::MenuItem(fm11::i18n::translate("Open tape for playback..."),nullptr,false,!status.motor))
+                        pendingCmtChoose_=0;
+                    if(ImGui::MenuItem(fm11::i18n::translate("Open or create tape for recording..."),nullptr,false,!status.motor))
+                        pendingCmtChoose_=1;
+                    const bool available=status.mounted && !status.motor;
+                    if(ImGui::MenuItem(fm11::i18n::translate("Playback (rewind)"),nullptr,false,available && status.record))
+                        settings.stageCmt({Action::Mount,path,false});
+                    if(ImGui::MenuItem(fm11::i18n::translate("Record (append)"),nullptr,false,available && !status.record))
+                        settings.stageCmt({Action::Mount,path,true});
+                    if(ImGui::MenuItem(fm11::i18n::translate("Rewind"),nullptr,false,available && !status.record))
+                        settings.stageCmt({Action::Rewind,{},false});
+                    if(ImGui::MenuItem(fm11::i18n::translate("Wind to end"),nullptr,false,available && !status.record))
+                        settings.stageCmt({Action::End,{},false});
+                    if(ImGui::MenuItem(fm11::i18n::translate("Eject now"),nullptr,false,available))
+                        settings.stageCmt({Action::Eject,{},false});
+                    ImGui::EndMenu();
+                }
                 if(ImGui::BeginMenu("HDD")) {
                     for(unsigned drive=0;drive<settings.applied().hddImages.size();++drive) {
                         ImGui::PushID(int(drive));
@@ -318,6 +349,16 @@ public:
             if(ImGui::Button(fm11::i18n::translate("OK")))ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
         }
+        if(const auto error=settings.takeCmtError()) {
+            cmtError_=*error;
+            ImGui::OpenPopup(fm11::i18n::translate("Cassette operation failed"));
+        }
+        if(ImGui::BeginPopupModal(fm11::i18n::translate("Cassette operation failed"),nullptr,
+                                  ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextWrapped("%s",cmtError_.c_str());
+            if(ImGui::Button(fm11::i18n::translate("OK")))ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
         if(showKeys_)ImGui::OpenPopup(fm11::i18n::translate("Keyboard shortcuts"));
         if(ImGui::BeginPopupModal(fm11::i18n::translate("Keyboard shortcuts"),&showKeys_,
                                   ImGuiWindowFlags_AlwaysAutoResize)) {
@@ -357,6 +398,15 @@ public:
                 current,[&settings,channel,drive](const std::string& path) {
                     settings.stageFddPath(channel,drive,path);
                 },"Floppy images (D88 / D77 / RAW){.d88,.D88,.d77,.D77,.raw,.RAW,.img,.IMG,.dsk,.DSK,.2d,.2D,.2hd,.2HD,.bin,.BIN},All files{.*}");
+        }
+        if(pendingCmtChoose_>=0) {
+            const bool record=pendingCmtChoose_==1;
+            pendingCmtChoose_=-1;
+            if(filePicker_)filePicker_->open(window_,
+                fm11::i18n::translate(record?"Open or create tape for recording...":"Open tape for playback..."),
+                settings.applied().cmtImage,[&settings,record](const std::string& path) {
+                    settings.stageCmt({SettingsGui::CmtRequest::Action::Mount,path,record});
+                },"Tape images{.t77,.T77},All files{.*}");
         }
         if(pendingHdd_>=0) {
             const unsigned drive=static_cast<unsigned>(pendingHdd_);
@@ -419,6 +469,8 @@ private:
     std::string fontStatus_;
     bool showAbout_=false,showKeys_=false;
     bool continuousFrames_=false;
+    int pendingCmtChoose_=-1;
+    std::string cmtError_;
     FilePickerGui* filePicker_=nullptr;
     int pendingChoose_=-1,pendingEject_=-1;
     int pendingHdd_=-1,pendingHddEject_=-1;

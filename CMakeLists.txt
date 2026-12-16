@@ -495,6 +495,10 @@ if(FM11_BUILD_TESTS)
     add_executable(machine_cassette tests/machine_cassette.cpp)
     target_link_libraries(machine_cassette PRIVATE fm11_core)
     add_test(NAME machine_cassette COMMAND machine_cassette)
+    # Optional local diagnostic: requires a user-supplied F-BASIC V4.0
+    # disk, therefore is never registered as a default CTest.
+    add_executable(cassette_fbasic_probe tests/cassette_fbasic_probe.cpp)
+    target_link_libraries(cassette_fbasic_probe PRIVATE fm11_core)
     add_executable(rom_boot_card tests/rom_boot_card.cpp)
     target_include_directories(rom_boot_card PRIVATE src/boards)
     add_test(NAME rom_boot_card COMMAND rom_boot_card)

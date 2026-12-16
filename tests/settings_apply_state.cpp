@@ -141,6 +141,24 @@ int main() {
        state.applied().hddImages[0]!="replacement.hdd")return 29;
     try {state.stageHdd("bad.img",editor,4);return 30;}
     catch(const std::out_of_range&) {}
+    // CMT live changes survive pending Apply, cancel and Reset without
+    // applying unrelated editor changes.
+    editor.ramKiB=384;
+    state.apply(editor);
+    state.setMountedCassette("tape.t77",true,editor);
+    if(!state.hasPendingReset() || !state.applied().cmtRecord ||
+       state.applied().cmtImage!="tape.t77" || state.applied().ramKiB!=384)return 38;
+    editor.ramKiB=768;
+    state.setMountedCassette("tape.t77",false,editor);
+    if(editor.ramKiB!=768 || state.applied().cmtRecord || editor.cmtRecord)return 39;
+    state.discardEdits(editor);
+    if(editor.ramKiB!=384 || editor.cmtImage!="tape.t77")return 40;
+    try {state.setMountedCassette("",true,editor);return 41;}
+    catch(const std::invalid_argument&) {}
+    if(state.applied().cmtImage!="tape.t77")return 42;
+    state.setMountedCassette("",false,editor);
+    if(!editor.cmtImage.empty() || !state.applied().cmtImage.empty() ||
+       !state.hasPendingReset())return 43;
     // Reset-and-run must not inherit an inspection pause from the old CPU.
     for(bool prior:{false,true}) {
         if(guiResetPausedAfter(prior,true))return 25;

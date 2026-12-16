@@ -920,16 +920,18 @@ bool Machine::executeRealtimeOneLocked(bool allowIdleHint)
     if(disksRunning_ && diskWorkPending_)advanceRealtimeDisksLocked();
     prepareMainCpuInterrupts();
     if(mainCpuWaitingLocked()) {
+        mainBoard_->setCassetteCpuParked(true);
         lastExecutionCycles_=0;
         return false;
     }
+    mainBoard_->setCassetteCpuParked(false);
     // Consume once, even if disabled or debugging. IRQs were sampled
     // above; a pending IRQ takes precedence over a scheduling hint.
     if(activeExecution_.kind==ExecutionKind::Main8088) {
         auto& cpu=static_cast<Main8088Board::Core&>(*activeExecution_.core);
         if(cpu.takeIdleHint() && mainIdleHintEnabled_ && allowIdleHint &&
            ptmRunning_ && !ptmPaused_ && displayCpuThreadEnabled() &&
-           !diskWorkPending_) {
+           !diskWorkPending_ && !mainBoard_->cassetteCycleActive()) {
             lastExecutionCycles_=0;
             return false;
         }
@@ -947,6 +949,7 @@ void Machine::executeOne(bool ptmIrqSyncedBefore)
         activeExecution_.main8088->bus().refreshSystemIrq();
     else if(serialRunning_ && activeExecution_.kind==ExecutionKind::Main6809)
         activeExecution_.main6809->syncSerialIrq();
+    mainBoard_->setCassetteCpuParked(false);
     executePreparedOne(ptmIrqSyncedBefore);
 }
 
@@ -969,7 +972,7 @@ void Machine::executePreparedOne(bool ptmIrqSyncedBefore)
     case ExecutionKind::Main6809:
         if(lastExecutionCycles_ && execution.main6809->cpuClockHz()) {
             const auto hz=execution.main6809->cpuClockHz();
-            if(!realtimePtmEnabled())
+            if(!realtimePtmEnabled() || mainBoard_->cassetteCycleActive())
                 mainBoard_->advanceCpuCycles(lastExecutionCycles_,hz);
             // Realtime workers own these clocks; do not enter the
             // deterministic helpers just to reject the call.
@@ -987,7 +990,7 @@ void Machine::executePreparedOne(bool ptmIrqSyncedBefore)
             // instruction for correct SYNC/CWAI and IRQ acceptance.
             // Avoid doing the same aggregation twice on that path.
             // Deterministic time advancement still needs post-step sync.
-            if(!ptmIrqSyncedBefore || !realtimePtmEnabled())
+            if(!ptmIrqSyncedBefore || !realtimePtmEnabled() || mainBoard_->cassetteCycleActive())
                 execution.main6809->syncPtmIrq();
         }
         break;
@@ -996,7 +999,7 @@ void Machine::executePreparedOne(bool ptmIrqSyncedBefore)
         const auto hz=execution.kind==ExecutionKind::MainZ80
             ?clockZ80Hz_:clock8088Hz_;
         if(lastExecutionCycles_ && hz) {
-            if(!realtimePtmEnabled())
+            if(!realtimePtmEnabled() || mainBoard_->cassetteCycleActive())
                 mainBoard_->advanceCpuCycles(lastExecutionCycles_,hz);
             // Realtime workers own these clocks; do not enter the
             // deterministic helpers just to reject the call.

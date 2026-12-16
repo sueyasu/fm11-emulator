@@ -744,6 +744,7 @@ int main(int argc,char** argv) {
             serial->startReadiness(notify);
             machine->systemBoard().usartDevice()->setHostOutputObserver(notify);
         }
+        machine->systemBoard().enableCassetteCycleTiming();
         if(machine->boardCount())machine->startRealtimePtm(startPaused);
         if(config.serialClocked)machine->startRealtimeSerial(startPaused);
         if(config.floppyTimed || config.hddTimed)
@@ -1213,9 +1214,10 @@ int main(int argc,char** argv) {
             if(settingsGui) {
                 const bool resetRequested=settingsGui->takeResetRequest();
                 const auto requests=settingsGui->takeFddRequests();
+                const auto tape=settingsGui->takeCmtRequest();
                 const bool hasFddRequests=std::any_of(requests.begin(),requests.end(),
                     [](const auto& request){return request.has_value();});
-                if(resetRequested || hasFddRequests) {
+                if(resetRequested || hasFddRequests || tape) {
                     redrawRequested=true;
                     const bool restorePaused=paused;
                     paused=true;
@@ -1253,6 +1255,38 @@ int main(int argc,char** argv) {
                             exchangeFailed=true;
                         }
                         settingsGui->finishFddRequest(*request,error);
+                    }
+                    if(tape) {
+                        std::string error;
+                        try {
+                            if(testKanji)throw std::runtime_error("cassette unavailable in display test mode");
+                            auto bus=machine->lockMainBus();
+                            auto& board=machine->systemBoard();
+                            using Action=SettingsGui::CmtRequest::Action;
+                            switch(tape->action) {
+                            case Action::Mount:
+                                board.exchangeCassette(tape->path,tape->record?
+                                    CassetteDevice::Mode::Record:CassetteDevice::Mode::Play);
+                                config.cmtImage=tape->path;
+                                config.cmtRecord=tape->record;
+                                break;
+                            case Action::Eject:
+                                board.exchangeCassette({},CassetteDevice::Mode::Play);
+                                config.cmtImage.clear();
+                                config.cmtRecord=false;
+                                break;
+                            case Action::Rewind:
+                                board.seekCassette({});
+                                break;
+                            case Action::End:
+                                board.seekCassetteEnd();
+                                break;
+                            }
+                        } catch(const std::exception& e) {
+                            error=e.what();
+                            exchangeFailed=true;
+                        }
+                        settingsGui->finishCmtRequest(*tape,error);
                     }
                     if(resetRequested && !exchangeFailed) {
                         runGuiReset(restorePaused);
@@ -1414,6 +1448,7 @@ int main(int argc,char** argv) {
 #endif
                                        );
 #ifdef FM11_SETTINGS_GUI
+                settingsGui->setCmtStatus(machine->systemBoard().cassetteStatus());
                 mainMenuGui->render(*settingsGui,paused,running,ui.aspect,ui.scale,ui.maxScale());
 #endif
                 SDL_GL_SwapWindow(ui.window);
@@ -1500,6 +1535,7 @@ int main(int argc,char** argv) {
                 if(SDL_RenderDrawRect(ui.renderer,&border)!=0)
                     throw std::runtime_error(SDL_GetError());
 #ifdef FM11_SETTINGS_GUI
+                settingsGui->setCmtStatus(machine->systemBoard().cassetteStatus());
                 mainMenuGui->render(*settingsGui,paused,running,ui.aspect,ui.scale,ui.maxScale());
 #endif
                 SDL_RenderPresent(ui.renderer);

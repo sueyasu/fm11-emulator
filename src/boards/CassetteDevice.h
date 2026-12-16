@@ -28,6 +28,7 @@ public:
     Mode mode() const noexcept {return mode_;}
     const std::string& path() const noexcept {return path_;}
     Position position() const noexcept {return position_;}
+    std::size_t size() const noexcept {return words_.size();}
     bool eof() const noexcept {return position_.index>=words_.size();}
     void setMode(Mode mode);
     void seek(Position position);

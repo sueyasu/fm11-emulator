@@ -438,3 +438,49 @@ msgstr "ROMブートカードイメージ"
 
 msgid "8088 option ROM"
 msgstr "8088オプションROM"
+
+msgid "Cassette (CMT)"
+msgstr "カセット (CMT)"
+
+msgid "(no tape)"
+msgstr "（テープなし）"
+
+msgid "Record (append)"
+msgstr "録音（追記）"
+
+msgid "Playback"
+msgstr "再生"
+
+msgid "Motor on"
+msgstr "モーター ON"
+
+msgid "Motor off"
+msgstr "モーター OFF"
+
+#, c-format
+msgid "Pulse position: %zu / %zu"
+msgstr "パルス位置: %zu / %zu"
+
+msgid "End of tape"
+msgstr "テープ終端"
+
+msgid "Open tape for playback..."
+msgstr "再生用テープを開く..."
+
+msgid "Open or create tape for recording..."
+msgstr "録音用テープを開く／作成..."
+
+msgid "Playback (rewind)"
+msgstr "再生（巻き戻し）"
+
+msgid "Rewind"
+msgstr "巻き戻し"
+
+msgid "Wind to end"
+msgstr "テープ終端へ"
+
+msgid "Cassette operation failed"
+msgstr "カセット操作に失敗しました"
+
+msgid "Cassette operation failed: "
+msgstr "カセット操作に失敗しました: "

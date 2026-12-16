@@ -77,6 +77,50 @@ public:
         if(cassette_.motor() || cassette_.dirty())
             throw std::logic_error("stop and flush cassette before mounting");
         cassette_=std::move(candidate);
+        updateCassetteCycleActiveLocked();
+    }
+    struct CassetteStatus {
+        bool mounted=false, motor=false, record=false, eof=false;
+        std::size_t index=0, words=0;
+    };
+    CassetteStatus cassetteStatus() const {
+        std::lock_guard<std::mutex> lock(ptmMutex_);
+        return {cassette_.mounted(),cassette_.motor(),
+                cassette_.mode()==CassetteDevice::Mode::Record,cassette_.eof(),
+                cassette_.position().index,cassette_.size()};
+    }
+    // Live media actions are serialized by the main-bus owner. Never
+    // interrupt an active guest recording or replace a dirty image.
+    void exchangeCassette(const std::string& path,CassetteDevice::Mode mode) {
+        if(cassetteMotor())throw std::logic_error("cassette motor is on");
+        finishCassette();
+        mountCassette(path,mode);
+    }
+    void seekCassetteEnd() {
+        std::lock_guard<std::mutex> lock(ptmMutex_);
+        advanceRealtimePtmLocked();
+        cassette_.seek({cassette_.size(),0});
+    }
+    // SDL CPU execution is burst-paced: host sleeps can exceed a CMT
+    // half-wave. Use guest time for cassette + PTM3 during motor-on,
+    // while PTM1/2 remain realtime. Standalone realtime clients can
+    // keep the original elapsed-time behavior.
+    void enableCassetteCycleTiming(bool enabled=true) {
+        std::lock_guard<std::mutex> lock(ptmMutex_);
+        advanceRealtimePtmLocked();
+        cassetteCycleTiming_=enabled;
+        updateCassetteCycleActiveLocked();
+    }
+    bool cassetteCycleActive() const noexcept {
+        return cassetteCycleActive_.load(std::memory_order_acquire);
+    }
+    void setCassetteCpuParked(bool parked) {
+        if(!cassetteCycleActive())return;
+        std::lock_guard<std::mutex> lock(ptmMutex_);
+        if(cassetteCpuParked_==parked)return;
+        advanceRealtimePtmLocked();
+        cassetteCpuParked_=parked;
+        if(ptmWakeObserver_)ptmWakeObserver_();
     }
     CassetteDevice::Position cassettePosition() {
         std::lock_guard<std::mutex> lock(ptmMutex_);
@@ -99,6 +143,7 @@ public:
             std::lock_guard<std::mutex> lock(ptmMutex_);
             advanceRealtimePtmLocked();
             cassette_.stopMotor();
+            updateCassetteCycleActiveLocked();
         }
         cassette_.flush();
     }
@@ -268,7 +313,7 @@ public:
         if(!realtimePtmEnabled() || realtimePtmPaused_)
             return Clock::time_point::max();
         advanceRealtimePtmLocked();
-        const auto ns=ptm_->nextIrqEventNanoseconds();
+        const auto ns=ptm_->nextIrqEventNanoseconds(UINT64_MAX,realtimePtmMaskLocked());
         if(ns==UINT64_MAX)return Clock::time_point::max();
         // Anchor to the time at which counters were actually sampled.
         return realtimePtmLast_+std::chrono::ceil<Clock::duration>(
@@ -284,11 +329,11 @@ public:
         // A read can acknowledge a pending IRQ and thereby create a new
         // deadline. Compare after catch-up, under the same lock as the
         // scheduler; notify only if the next IRQ expiry actually changes.
-        const auto before=ptm_->nextIrqEventNanoseconds();
+        const auto before=ptm_->nextIrqEventNanoseconds(UINT64_MAX,realtimePtmMaskLocked());
         const BYTE value=ptm_->read(reg);
         updatePtmIrqLocked();
         if(realtimePtmEnabled() && !realtimePtmPaused_ && ptmWakeObserver_ &&
-           ptm_->nextIrqEventNanoseconds()!=before)
+           ptm_->nextIrqEventNanoseconds(UINT64_MAX,realtimePtmMaskLocked())!=before)
             ptmWakeObserver_();
         return value;
     }
@@ -332,8 +377,10 @@ public:
     }
     void advanceCpuCycles(std::uint64_t cycles,std::uint64_t hz) {
         std::lock_guard<std::mutex> lock(ptmMutex_);
-        if(realtimePtmEnabled())return;
-        ptm_->advanceElapsed(cycles,hz);
+        if(realtimePtmEnabled()) {
+            if(!cassetteCycleActive() || cassetteCpuParked_)return;
+            ptm_->advanceElapsed(cycles,hz,4);
+        } else ptm_->advanceElapsed(cycles,hz);
         cassette_.advanceElapsed(cycles,hz);
         updatePtmIrqLocked();
     }
@@ -460,7 +507,9 @@ public:
             {
                 std::lock_guard<std::mutex> lock(ptmMutex_);
                 advanceRealtimePtmLocked();
-                cassette_.writeControl(value);
+                try {cassette_.writeControl(value);}
+                catch(...) {updateCassetteCycleActiveLocked();throw;}
+                updateCassetteCycleActiveLocked();
             }
             if(!(value&2))cassette_.flush();
             return true;
@@ -585,10 +634,23 @@ private:
             now-realtimePtmLast_).count();
         if(ns<=0)return;
         realtimePtmLast_=now;
-        ptm_->advanceElapsed(static_cast<std::uint64_t>(ns),1000000000ULL);
-        cassette_.advanceElapsed(static_cast<std::uint64_t>(ns),1000000000ULL);
+        ptm_->advanceElapsed(static_cast<std::uint64_t>(ns),1000000000ULL,realtimePtmMaskLocked());
+        if(realtimePtmMaskLocked()&4)
+            cassette_.advanceElapsed(static_cast<std::uint64_t>(ns),1000000000ULL);
         updatePtmIrqLocked();
     }
+    unsigned realtimePtmMaskLocked() const noexcept {
+        return cassetteCycleActive() && !cassetteCpuParked_?3u:7u;
+    }
+    void updateCassetteCycleActiveLocked() {
+        const bool active=cassetteCycleTiming_ && cassette_.mounted() && cassette_.motor();
+        if(cassetteCycleActive_.exchange(active,std::memory_order_acq_rel)!=active) {
+            cassetteCpuParked_=false;
+            if(ptmWakeObserver_)ptmWakeObserver_();
+        }
+    }
+    bool cassetteCycleTiming_=false,cassetteCpuParked_=false;
+    std::atomic<bool> cassetteCycleActive_{false};
     CassetteDevice cassette_;
     RomBootCard romBootCard_;
     const std::shared_ptr<FloppyDevice> floppy_=std::make_shared<FloppyDevice>();

@@ -1,6 +1,7 @@
 #pragma once
 #ifdef FM11_SETTINGS_GUI
 #include "MachineConfig.h"
+#include "MainBoard.h"
 #include "PendingMachineSettings.h"
 #include <SDL.h>
 #include "imgui.h"
@@ -100,6 +101,41 @@ public:
             " FDD"+std::to_string(request.drive)+": "+
             (request.path.empty()?fm11::i18n::translate("(empty)"):request.path);
     }
+    struct CmtRequest {
+        enum class Action { Mount, Eject, Rewind, End };
+        Action action=Action::Mount;
+        std::string path;
+        bool record=false;
+    };
+    void stageCmt(CmtRequest request) {pendingCmt_=std::move(request);}
+    std::optional<CmtRequest> takeCmtRequest() {
+        auto request=std::move(pendingCmt_);
+        pendingCmt_.reset();
+        return request;
+    }
+    void finishCmtRequest(const CmtRequest& request,const std::string& error) {
+        if(!error.empty()) {
+            status_=std::string(fm11::i18n::translate("Cassette operation failed: "))+error;
+            cmtError_=status_;
+            std::cerr<<status_<<"\n";
+            return;
+        }
+        if(request.action==CmtRequest::Action::Mount ||
+           request.action==CmtRequest::Action::Eject) {
+            const auto path=request.action==CmtRequest::Action::Eject?std::string{}:request.path;
+            const bool record=!path.empty() && request.record;
+            original_.cmtImage=path;
+            original_.cmtRecord=record;
+            pending_.setMountedCassette(path,record,edited_);
+        }
+    }
+    std::optional<std::string> takeCmtError() {
+        auto error=std::move(cmtError_);
+        cmtError_.reset();
+        return error;
+    }
+    void setCmtStatus(MainBoard::CassetteStatus status) {cmtStatus_=status;}
+    MainBoard::CassetteStatus cmtStatus() const {return cmtStatus_;}
     void setDisplayScale(double scale) {
         original_.displayScale=scale;
         pending_.setDisplayScale(scale,edited_);
@@ -446,6 +482,9 @@ private:
     // Keep the latest request independently for each physical drive.
     std::array<std::optional<FddRequest>,8> pendingFdd_{};
     std::optional<std::string> fddError_;
+    std::optional<CmtRequest> pendingCmt_;
+    std::optional<std::string> cmtError_;
+    MainBoard::CassetteStatus cmtStatus_;
     bool resetRequested_=false;
     std::optional<std::string> resetError_;
 };
