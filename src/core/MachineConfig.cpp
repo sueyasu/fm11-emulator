@@ -171,7 +171,7 @@ MachineConfig parseMachineConfigFile(const std::string& path) {
                 if(section!="main" && section!="main_cpu" && section!="main_6809" &&
                    section!="main_8088" && section!="optional_cpu" &&
                    section!="display_cpu" && section!="floppy_2d" &&
-                   section!="floppy_2hd" && section!="hdd" && section!="rom_card" &&
+                   section!="floppy_2hd" && section!="hdd" && section!="rom_card" && section!="cmt" &&
                    section!="boot" && section!="DIPSW" &&
                    section!="display" && section!="memory" && section!="serial" && section!="floppy" && section!="frontend")
                     throw std::invalid_argument("unknown section ["+section+"]");
@@ -263,6 +263,13 @@ MachineConfig parseMachineConfigFile(const std::string& path) {
                     else throw std::invalid_argument("optional_cpu.type must be none or z80");
                 } else if(key=="clock_hz")cfg.z80ClockHz=clockHz(value);
                 else handled=false;
+            } else if(section=="cmt") {
+                if(key=="image")cfg.cmtImage=value;
+                else if(key=="mode") {
+                    if(value=="play")cfg.cmtRecord=false;
+                    else if(value=="record")cfg.cmtRecord=true;
+                    else throw std::invalid_argument("cmt.mode must be play or record");
+                } else handled=false;
             } else if(section=="rom_card") {
                 if(key=="image")cfg.romCardImage=value;
                 else handled=false;
@@ -364,6 +371,8 @@ MachineConfig parseMachineConfigFile(const std::string& path) {
         throw std::runtime_error(path+": selected main 6809 card not installed");
     if(cfg.mainSelected==MachineConfig::MainSelection::Cpu8088 && !cfg.main8088Installed)
         throw std::runtime_error(path+": selected main 8088 card not installed");
+    if(cfg.cmtImage.empty() && cfg.cmtRecord)
+        throw std::invalid_argument("cmt.mode=record requires cmt.image");
     return cfg;
 }
 MachineConfig loadMachineConfig(const std::string& explicitPath) {
@@ -419,8 +428,10 @@ std::string serializeMachineConfig(const MachineConfig& cfg) {
         return value;
     };
     for(const auto& name:{cfg.main6809Rom,cfg.main8088Rom,cfg.main8088OptionRom,cfg.displayRom,
-                          cfg.ankRom,cfg.kanjiRom,cfg.kanji2Rom,cfg.serial0,cfg.romCardImage})
+                          cfg.ankRom,cfg.kanjiRom,cfg.kanji2Rom,cfg.serial0,cfg.romCardImage,cfg.cmtImage})
         validPath(name);
+    if(cfg.cmtImage.empty() && cfg.cmtRecord)
+        throw std::invalid_argument("cmt.mode=record requires cmt.image");
     for(const auto& path:cfg.floppy2d)validPath(path);
     for(const auto& path:cfg.floppy2hd)validPath(path);
     for(const auto& path:cfg.hddImages)validPath(path);
@@ -466,7 +477,8 @@ std::string serializeMachineConfig(const MachineConfig& cfg) {
        <<"\nserial_mode = "<<(cfg.dipSerialMode==MachineConfig::SerialMode::Async?"async":"sync")
        <<"\nserial_baud_sw4_8 = "<<cfg.dipSerialBaudSwitches
        <<"\ndisplay_lines = "<<cfg.dipSystemDisplayLines<<"\n\n"
-       <<"[rom_card]\nimage = "<<cfg.romCardImage<<"\n\n[floppy_2d]\n";
+       <<"[rom_card]\nimage = "<<cfg.romCardImage<<"\n\n[cmt]\nimage = "<<cfg.cmtImage
+       <<"\nmode = "<<(cfg.cmtRecord?"record":"play")<<"\n\n[floppy_2d]\n";
     for(unsigned i=0;i<4;++i)out<<"drive"<<i<<" = "<<cfg.floppy2d[i]<<"\n";
     out<<"\n[floppy_2hd]\n";
     for(unsigned i=0;i<4;++i)out<<"drive"<<i<<" = "<<cfg.floppy2hd[i]<<"\n";

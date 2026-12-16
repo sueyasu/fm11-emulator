@@ -98,3 +98,8 @@ font_size = 19
 ja_font_family = auto
 ja_font_style = auto
 ja_font_size = 19
+
+# Cassette tape (T77). Play is read-only; record explicitly appends.
+[cmt]
+image =
+mode = play

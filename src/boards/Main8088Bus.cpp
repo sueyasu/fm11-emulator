@@ -341,6 +341,12 @@ BYTE Main8088Bus::readIoUnobserved(WORD port) const
         const_cast<Main8088Bus*>(this)->refreshSystemIrq();
         return value;
     }
+    if(port==0xfd02 && mainBoard_) {
+        BYTE value=0;
+        mainBoard_->readIo(port,value);
+        const BYTE other=systemReader_?systemReader_(port):0xff;
+        return BYTE((other&0x7f)|(value&0x80));
+    }
     if(((port==0xfd04 || port==0xfd05 || port==0xfd06 || port==0xfd07 ||
          port==0xfd23 || (port>=0xfd20 && port<=0xfd22)) ||
         (port>=0xfd38 && port<=0xfd3f)) && mainBoard_) {
@@ -464,7 +470,7 @@ void Main8088Bus::writeIoUnobserved(WORD port,BYTE value)
     if(port>=0xfc80 && port<=0xfcff && mainBoard_)
         mainBoard_->writeDisplayShared(port-0xfc80,value);
     else if(port>=0xfc00 && port<=0xfcff) cardIoRam_[port&0xff]=value;
-    else if(((port==0xfd02 || port==0xfd03 || port==0xfd04 || port==0xfd05 ||
+    else if(((port==0xfd00 || port==0xfd02 || port==0xfd03 || port==0xfd04 || port==0xfd05 ||
               port==0xfd06 || port==0xfd07 || port==0xfda0 ||
               (port>=0xfd20 && port<=0xfd22)) ||
              (port>=0xfd38 && port<=0xfd3f) ||

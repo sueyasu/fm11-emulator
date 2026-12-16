@@ -1,8 +1,7 @@
 # Cassette interface: CMT-1 investigation
 
-Status: hardware/software investigation and design, not an implemented
-device yet. CMT-2 will implement the shared cassette device and T77
-read/write; CMT-3 will add UI/media controls and guest compatibility
+Status: CMT-1 investigation complete; CMT-2 shared pulse device, T77
+read/write and configuration are implemented. CMT-3 will add UI/media controls and guest compatibility
 verification; CMT-4 will add WAV interchange. The ROM machine monitor's
 LOAD/SAVE and startup screen clearing are separate monitor enhancements.
 
@@ -188,3 +187,72 @@ and T77 marker/transport conventions; timing stability under
 host scheduling delays. These do not block implementing CMT-2's
 digital pulse-level device. A known-good FM-11-origin T77 or WAV
 capture would be useful but is not required to begin.
+
+
+## CMT-2 usage and behavior
+
+Use a configuration file with:
+
+```ini
+[cmt]
+image = /path/to/tape.t77
+mode = play
+```
+
+Play mode is read-only, begins at the start of the image, and does not
+modify the file even if guest code writes FD00 bit 0. An empty image
+path means no cassette. The guest controls the motor with FD00 bit 1;
+input is low when stopped, absent or at EOF. In play mode, motor-off
+preserves the exact remaining pulse duration. A machine reset stops
+the motor without rewinding. GUI cold reset retains the position for
+the same playback image.
+
+To create or extend a tape, use an explicit record selection:
+
+```ini
+[cmt]
+image = /path/to/new-recording.t77
+mode = record
+```
+
+Record mode appends at the end of a valid existing T77 file (or creates
+a new image on the first nonempty recording). It never overwrites
+existing tape contents at a cursor. Each new motor-on recording is
+marked with a zero-duration marker. Only a moving tape in explicitly
+selected record mode stores output pulses. Motor-off, reset, and normal
+application exit finish the current interval and save dirty data by
+atomic replacement in the same directory. I/O errors are reported;
+dirty data remain retryable while the device is alive. Do not edit or
+replace a mounted recording file from another program. Recording is
+limited to 64 MiB per T77 image. Replaying a recorded image requires
+switching the configuration to play and restarting for now; interactive
+play/record/rewind controls are part of CMT-3.
+
+The device is shared by all main CPUs. 6809/6309 memory cycles,
+8088/V20 I/O cycles, and Z80 FDxx mapped memory accesses route to
+the same device. FD00 reads/FD01 keyboard acknowledgment and FD02
+IRQ-mask writes are unchanged; adapters retain their previous lower
+seven status bits when reading FD02. New code models only the CMT
+signal, not the printer port.
+
+PTM and CMT advance together under the PTM synchronization lock:
+guest cycles in deterministic mode, steady-clock elapsed time in
+realtime mode. CMT accesses catch up realtime before consulting or
+changing the signal. A paused realtime timer also pauses the tape.
+Tape file persistence is executed after releasing the PTM lock,
+with the motor stopped and the main CPU/bus owner serializing host
+operations. There is no dedicated tape worker.
+Realtime host scheduling latency may still cause missed transitions;
+F-BASIC LOAD/SAVE timing and interoperability with existing T77
+recordings must be validated in CMT-3.
+
+Tests:
+```sh
+ctest --test-dir build -R 'cassette_device|machine_cassette' --output-on-failure
+```
+The device test checks independent expected bytes, malformed images,
+time conversion, motor/EOF/seek, recording and append, readonly and
+save failure, and configuration round-trip. The machine test executes
+guest I/O on 6809/6309 and 8088/V20, verifies shared Z80 mapping,
+keyboard acknowledgment, PTM timing, pause/reset and motor-off
+persistence across CPU adapters. No proprietary guest data is used.

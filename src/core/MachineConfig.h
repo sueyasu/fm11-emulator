@@ -57,6 +57,8 @@ struct MachineConfig {
     // Empty paths mean no medium mounted. 2D accepts raw 320 KiB or D88;
     // 2HD accepts raw 77x2x26x256 or 77x2x8x1024, and native D88.
     // Drive indices are physical 0..3.
+    std::string cmtImage; // empty = no cassette mounted
+    bool cmtRecord=false; // explicit append recording, otherwise read-only play
     std::string romCardImage; // nonempty installs BASIC ROM instead of the 2D FDC
     std::array<std::string,4> floppy2d{};
     std::array<std::string,4> floppy2hd{};

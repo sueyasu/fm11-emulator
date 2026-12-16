@@ -1,6 +1,7 @@
 #pragma once
 #include "FloppyDevice.h"
 #include "RomBootCard.h"
+#include "CassetteDevice.h"
 #include "MdcHddDevice.h"
 #include "Usart8251.h"
 #include "BeeperDevice.h"
@@ -67,6 +68,40 @@ public:
     // Shared BASIC/FDD slot, independent of FD23 boot selection.
     RomBootCard& romBootCard() noexcept {return romBootCard_;}
     const RomBootCard& romBootCard() const noexcept {return romBootCard_;}
+    // Host operations require the main bus owner (or stopped main CPU).
+    // The PTM worker can only advance moving tape under ptmMutex_.
+    void mountCassette(const std::string& path,CassetteDevice::Mode mode) {
+        auto candidate=CassetteDevice::open(path,mode);
+        std::lock_guard<std::mutex> lock(ptmMutex_);
+        advanceRealtimePtmLocked();
+        if(cassette_.motor() || cassette_.dirty())
+            throw std::logic_error("stop and flush cassette before mounting");
+        cassette_=std::move(candidate);
+    }
+    CassetteDevice::Position cassettePosition() {
+        std::lock_guard<std::mutex> lock(ptmMutex_);
+        advanceRealtimePtmLocked();
+        return cassette_.position();
+    }
+    void seekCassette(CassetteDevice::Position position) {
+        std::lock_guard<std::mutex> lock(ptmMutex_);
+        advanceRealtimePtmLocked();
+        cassette_.seek(position);
+    }
+    bool cassetteMotor() const {
+        std::lock_guard<std::mutex> lock(ptmMutex_);
+        return cassette_.motor();
+    }
+    // No file system operations under ptmMutex_: after motor-off the
+    // timer worker cannot mutate the tape while the main owner flushes.
+    void finishCassette() {
+        {
+            std::lock_guard<std::mutex> lock(ptmMutex_);
+            advanceRealtimePtmLocked();
+            cassette_.stopMotor();
+        }
+        cassette_.flush();
+    }
     std::shared_ptr<FloppyDevice> floppyDevice() const { return floppy_; }
     std::shared_ptr<MdcHddDevice> hddDevice() const { return hdd_; }
     std::shared_ptr<Usart8251> usartDevice() const {return usart_;}
@@ -114,6 +149,7 @@ public:
     // System reset is distinct from resetting an individual CPU card.
     // Disk media remain mounted; only any in-flight transfer is aborted.
     void reset() {
+        finishCassette();
         resetEvents();
         resetSubCpuControl();
         {auto lock=lockDisplay();displayCpu_.resetCpu();}
@@ -203,6 +239,7 @@ public:
     }
     void stopRealtimePtm() {
         std::lock_guard<std::mutex> lock(ptmMutex_);
+        advanceRealtimePtmLocked();
         realtimePtmPaused_=false;
         realtimePtm_.store(false,std::memory_order_release);
     }
@@ -290,12 +327,14 @@ public:
         std::lock_guard<std::mutex> lock(ptmMutex_);
         if(realtimePtmEnabled())return;
         ptm_->advanceElapsed(nanoseconds,1000000000ULL);
+        cassette_.advanceElapsed(nanoseconds,1000000000ULL);
         updatePtmIrqLocked();
     }
     void advanceCpuCycles(std::uint64_t cycles,std::uint64_t hz) {
         std::lock_guard<std::mutex> lock(ptmMutex_);
         if(realtimePtmEnabled())return;
         ptm_->advanceElapsed(cycles,hz);
+        cassette_.advanceElapsed(cycles,hz);
         updatePtmIrqLocked();
     }
     void resetTimebase() {
@@ -380,6 +419,14 @@ public:
             display_.processKeyCode();
             return true;
         }
+        if(reg==0x02) {
+            std::lock_guard<std::mutex> lock(ptmMutex_);
+            advanceRealtimePtmLocked();
+            // Only the cassette bit is defined here; CPU adapters combine
+            // this with their existing lower status bits.
+            value=cassette_.input()?0x80:0;
+            return true;
+        }
         if(reg==0x23) {value=bootDip_;return true;}
         if(reg==0x03) {value=mainIrqStatus();return true;}
         if(reg==0x05) {value=subCpuStatus();return true;}
@@ -409,6 +456,15 @@ public:
         catchUpDiskAccess(address);
         const unsigned reg=address&0xff;
         if(reg>=0xc0 && reg<=0xc3) {hdd_->write(reg,value);return true;}
+        if(reg==0x00) {
+            {
+                std::lock_guard<std::mutex> lock(ptmMutex_);
+                advanceRealtimePtmLocked();
+                cassette_.writeControl(value);
+            }
+            if(!(value&2))cassette_.flush();
+            return true;
+        }
         if(reg==0x02) {
             // Serialize destination changes with delivery and acknowledgment.
             auto lock=lockDisplay();
@@ -530,8 +586,10 @@ private:
         if(ns<=0)return;
         realtimePtmLast_=now;
         ptm_->advanceElapsed(static_cast<std::uint64_t>(ns),1000000000ULL);
+        cassette_.advanceElapsed(static_cast<std::uint64_t>(ns),1000000000ULL);
         updatePtmIrqLocked();
     }
+    CassetteDevice cassette_;
     RomBootCard romBootCard_;
     const std::shared_ptr<FloppyDevice> floppy_=std::make_shared<FloppyDevice>();
     const std::shared_ptr<MdcHddDevice> hdd_=std::make_shared<MdcHddDevice>();
