@@ -10,6 +10,16 @@ pending equ $1447
 rownum  equ $1448
 editstream equ $1449
 cache   equ $1500
+tape_addr equ $1460
+tape_len equ $1462
+tape_end equ $1464
+tape_left equ $1466
+tape_dest equ $1468
+relocate equ $146a
+tape_sum equ $146b
+chunk equ $146c
+rxdata equ $146d
+rxcount equ $146e
 
         org $0400
         lbra load_rest
@@ -54,6 +64,10 @@ prompt
         lbeq edit
         cmpa #'G
         lbeq go
+        cmpa #'L
+        lbeq load_command
+        cmpa #'S
+        lbeq save_command
         cmpa #'H
         lbeq help
         lda -1,x
@@ -460,6 +474,476 @@ go
         ldx target
         jmp ,x
 
+* MON-3: private monitor tape format, using native FM-family FSK.
+* Commands LOAD [addr], SAVE start end (inclusive), hex operands.
+save_command
+        lda ,x+
+        anda #$df
+        cmpa #'A
+        lbne error
+        lda ,x+
+        anda #$df
+        cmpa #'V
+        lbne error
+        lda ,x+
+        anda #$df
+        cmpa #'E
+        lbne error
+        lda ,x
+        cmpa #$20
+        lbne error
+        lbsr hex16
+        lbcs error
+        std tape_addr
+        lda ,x
+        cmpa #$20
+        lbne error
+        lbsr hex16
+        lbcs error
+        subd tape_addr
+        lbcs error
+        addd #1
+        lbeq error
+        std tape_len
+        lbsr skip_spaces
+        tsta
+        lbne error
+        lbsr tape_range
+        lbcs error
+        ldx #tape_saving_text
+        lbsr puts
+        lbsr tape_start
+        ldu #512
+save_leader
+        lda #1
+        lbsr tx_bit
+        leau -1,u
+        cmpu #0
+        bne save_leader
+        ldx #tape_magic
+        ldb #4
+save_magic
+        lda ,x+
+        lbsr tx_byte
+        decb
+        bne save_magic
+        clr tape_sum
+        ldx #tape_addr
+        ldb #4
+save_header
+        lda ,x+
+        lbsr tx_checked
+        decb
+        bne save_header
+        lda tape_sum
+        lbsr tx_byte
+        ldd tape_len
+        std tape_left
+        ldx tape_addr
+save_block
+        lbsr tape_abort
+        lbcs tape_error
+        lbsr tape_chunk
+        ldu #32
+save_gap
+        lda #1
+        lbsr tx_bit
+        leau -1,u
+        cmpu #0
+        bne save_gap
+        clr tape_sum
+        ldb chunk
+save_data
+        lda ,x+
+        lbsr tx_checked
+        decb
+        bne save_data
+        lda tape_sum
+        lbsr tx_byte
+        lbsr tape_advance
+        lbne save_block
+        ldu #16
+save_trailer
+        lda #1
+        lbsr tx_bit
+        leau -1,u
+        cmpu #0
+        bne save_trailer
+        lbra tape_ok
+
+load_command
+        lda ,x+
+        anda #$df
+        cmpa #'O
+        lbne error
+        lda ,x+
+        anda #$df
+        cmpa #'A
+        lbne error
+        lda ,x+
+        anda #$df
+        cmpa #'D
+        lbne error
+        clr relocate
+        lda ,x
+        lbeq load_start
+        cmpa #$20
+        lbne error
+        lbsr skip_spaces
+        tsta
+        lbeq load_start
+        lbsr hex16
+        lbcs error
+        std tape_dest
+        inc relocate
+        lbsr skip_spaces
+        tsta
+        lbne error
+load_start
+        ldx #tape_loading_text
+        lbsr puts
+        lbsr tape_start
+        lbsr rx_sync
+        lbcs tape_error
+        ldx #tape_magic
+        ldb #4
+load_magic
+        lbsr rx_byte
+        lbcs tape_error
+        cmpa ,x+
+        lbne tape_error
+        decb
+        bne load_magic
+        clr tape_sum
+        ldx #tape_addr
+        ldb #4
+load_header
+        lbsr rx_checked
+        lbcs tape_error
+        sta ,x+
+        decb
+        bne load_header
+        lbsr rx_byte
+        lbcs tape_error
+        cmpa tape_sum
+        lbne tape_error
+        tst relocate
+        beq load_range
+        ldd tape_dest
+        std tape_addr
+load_range
+        lbsr tape_range
+        lbcs tape_error
+* Do not let a tape overwrite the running monitor or its stack.
+        ldd tape_addr
+        cmpd #$15ff
+        bhi load_stack
+        ldd tape_end
+        cmpd #$0400
+        lbhs tape_error
+load_stack
+        ldd tape_addr
+        cmpd #$3eff
+        bhi load_valid
+        ldd tape_end
+        cmpd #$3e00
+        lbhs tape_error
+load_valid
+        ldd tape_len
+        std tape_left
+load_block
+        lbsr tape_abort
+        lbcs tape_error
+        lbsr tape_chunk
+        lbsr rx_sync
+        lbcs tape_error
+        clr tape_sum
+        ldx #cache
+        ldb chunk
+load_data
+        lbsr rx_checked
+        lbcs tape_error
+        sta ,x+
+        decb
+        bne load_data
+        lbsr rx_byte
+        lbcs tape_error
+        cmpa tape_sum
+        lbne tape_error
+* Only commit this block after its checksum is verified.
+        ldx #cache
+        ldy tape_addr
+        ldb chunk
+load_copy
+        lda ,x+
+        sta ,y
+        cmpa ,y+
+        lbne tape_error
+        decb
+        bne load_copy
+        sty tape_addr
+        lbsr tape_advance
+        lbne load_block
+        lbra tape_ok
+
+tape_range
+        ldd tape_len
+        beq tape_bad_range
+        subd #1
+        addd tape_addr
+        bcs tape_bad_range
+        cmpd #$fc00
+        bhs tape_bad_range
+        std tape_end
+        andcc #$fe
+        rts
+tape_bad_range
+        orcc #1
+        rts
+tape_chunk
+        ldd tape_left
+        cmpd #128
+        bls chunk_store
+        ldb #128
+chunk_store
+        stb chunk
+        rts
+tape_advance
+        ldd tape_left
+        subb chunk
+        sbca #0
+        std tape_left
+        rts
+tape_start
+* CR2 selects timer 3 at FD38; internal 1.94 MHz, no IRQ.
+        clr >$fd39
+        lda #2
+        sta >$fd38
+        sta >$fd00
+        rts
+tape_stop
+        clr >$fd00
+        rts
+tape_ok
+        lbsr tape_stop
+        ldx #tape_ok_text
+        lbsr puts
+        ldd tape_end
+        subd tape_len
+        addd #1
+        lbsr print_word
+        lda #'-
+        lbsr putc
+        ldd tape_end
+        lbsr print_word
+        lbsr newline
+        lbra prompt
+tape_error
+        lbsr tape_stop
+        ldx #tape_error_text
+        lbsr puts
+        lbra prompt
+tape_abort
+        lda >$fd03
+        bita #$40
+        beq tape_continue
+        lda >$fd00
+        ldb >$fd01
+        tsta
+        bne tape_continue
+        cmpb #$1b
+        bne tape_continue
+        orcc #1
+        rts
+tape_continue
+        andcc #$fe
+        rts
+
+* One bit = one cycle, short 424 ticks for 0, long 848 for 1.
+* Low half then high half. Preserve registers for block loop.
+tx_bit
+        pshs d
+        tsta
+        bne tx_long
+        ldd #424
+        bra tx_period
+tx_long
+        ldd #848
+tx_period
+        pshs d
+        lda #2
+        sta >$fd00
+        ldd ,s
+        std >$fd3e
+tx_wait_low
+        lda >$fd39
+        bita #4
+        beq tx_wait_low
+        lda #3
+        sta >$fd00
+        ldd ,s++
+        std >$fd3e
+tx_wait_high
+        lda >$fd39
+        bita #4
+        beq tx_wait_high
+        puls d,pc
+tx_byte
+        pshs d,u
+        tfr a,b
+        clra
+        lbsr tx_bit
+        ldu #8
+tx_data_bit
+        tfr b,a
+        anda #1
+        lbsr tx_bit
+        lsrb
+        leau -1,u
+        cmpu #0
+        bne tx_data_bit
+        lda #1
+        lbsr tx_bit
+        lbsr tx_bit
+        puls d,u,pc
+tx_checked
+        pshs a
+        adda tape_sum
+        sta tape_sum
+        puls a
+        lbra tx_byte
+
+* RX reads complete falling-edge-to-falling-edge periods. All waits
+* are bounded by timer 3 expiration; byte starts are bounded as well.
+rx_sync
+* Tolerate up to about two seconds of leading silence, but never
+* wait forever on absent media. Once synchronized, individual
+* bit edge waits remain short and bounded.
+        pshs u
+        ldu #256
+rx_sync_try
+        lbsr rx_arm
+        lbsr rx_high
+        bcs rx_sync_retry
+        lbsr rx_low
+        bcc rx_sync_ok
+rx_sync_retry
+        lbsr tape_abort
+        bcs rx_sync_fail
+        leau -1,u
+        cmpu #0
+        bne rx_sync_try
+rx_sync_fail
+        orcc #1
+        puls u,pc
+rx_sync_ok
+        andcc #$fe
+        puls u,pc
+rx_arm
+        ldd #$4000
+        std >$fd3e
+        rts
+rx_high
+        lda >$fd39
+        bita #4
+        bne rx_bad
+        lda >$fd02
+        bpl rx_high
+        andcc #$fe
+        rts
+rx_low
+        lda >$fd39
+        bita #4
+        bne rx_bad
+        lda >$fd02
+        bmi rx_low
+        andcc #$fe
+        rts
+rx_bit
+        lbsr rx_arm
+        lbsr rx_high
+        bcs rx_bad
+        lbsr rx_low
+        bcs rx_bad
+        ldd >$fd3e
+        cmpd #$3ef0
+        bhi rx_bad
+        cmpd #$3600
+        blo rx_bad
+        cmpd #$3b08
+        bhi rx_zero
+        lda #1
+        andcc #$fe
+        rts
+rx_zero
+        clra
+        rts
+rx_bad
+        orcc #1
+        rts
+rx_byte
+        pshs b,u
+        ldu #1024
+rx_start_bit
+        lbsr rx_bit
+        bcs rx_byte_bad
+        tsta
+        beq rx_data_start
+        leau -1,u
+        cmpu #0
+        bne rx_start_bit
+        bra rx_byte_bad
+rx_data_start
+        clr rxdata
+        lda #8
+        sta rxcount
+rx_data_bit
+        lbsr rx_bit
+        bcs rx_byte_bad
+        lsra
+        ror rxdata
+        dec rxcount
+        bne rx_data_bit
+        lbsr rx_bit
+        bcs rx_byte_bad
+        tsta
+        beq rx_byte_bad
+        lbsr rx_bit
+        bcs rx_byte_bad
+        tsta
+        beq rx_byte_bad
+        lda rxdata
+        andcc #$fe
+        puls b,u,pc
+rx_byte_bad
+        orcc #1
+        puls b,u,pc
+rx_checked
+        lbsr rx_byte
+        bcs rx_checked_done
+        pshs a
+        adda tape_sum
+        sta tape_sum
+        puls a
+        andcc #$fe
+rx_checked_done
+        rts
+
+tape_magic
+        fcb 1,$3c,'M,'3
+tape_saving_text
+        fcc "CMT SAVE..."
+        fcb 13,10,0
+tape_loading_text
+        fcc "CMT LOAD..."
+        fcb 13,10,0
+tape_ok_text
+        fcc "CMT OK "
+        fcb 0
+tape_error_text
+        fcc "CMT ERROR"
+        fcb 13,10,0
+
 * Read ordinary keyboard characters; ignore non-character keys.
 getc
         lbsr rawkey
@@ -663,6 +1147,10 @@ help_text
         fcc "E addr byte  Edit byte"
         fcb 13,10
         fcc "G addr       Go"
+        fcb 13,10
+        fcc "LOAD [addr]  CMT load"
+        fcb 13,10
+        fcc "SAVE a b     CMT save (inclusive)"
         fcb 13,10
         fcc "? or H       Help"
         fcb 13,10,0
