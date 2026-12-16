@@ -266,5 +266,9 @@ exercise GO and reset. CMT tests cover T77/WAV round trips, relocation,
 sequential records, labeled forward search, positional overwrite, nominal M3/M4 FSK stimuli, damaged blocks, empty media
 and protected ranges. When the compatible display ROM is built, additional
 tests run the actual sub CPU with deterministic scheduling and keyboard
-delivery and check the actual text VRAM. Interactive rendering with standard ROMs and original hardware
+delivery and check the actual text VRAM, with a short labeled SAVE/LOAD
+round trip in each of T77 and WAV. The exhaustive CMT matrix (including
+negative and timeout cases) runs in the mailbox tests for every main CPU
+variant, avoiding redundant execution of the display ROM during long tape
+operations. Interactive rendering with standard ROMs and original hardware
 still requires manual verification.
