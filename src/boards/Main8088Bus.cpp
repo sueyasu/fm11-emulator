@@ -2,6 +2,7 @@
 #include <utility>
 #include <stdexcept>
 #include <algorithm>
+#include <fstream>
 
 Main8088Bus::Main8088Bus():memory_(std::make_shared<std::vector<BYTE>>(kMemorySize,0)) {}
 
@@ -202,6 +203,27 @@ void Main8088Bus::loadBootRom(const Rom& rom)
     bootRom_=rom;
 }
 
+void Main8088Bus::installOptionRom(std::vector<BYTE> image)
+{
+    if(image.size()<kOptionRomMinSize || image.size()>kOptionRomMaxSize)
+        throw std::invalid_argument("8088 option ROM image must be 512 bytes to 64 KiB");
+    optionRom_=std::move(image);
+}
+
+void Main8088Bus::loadOptionRomFile(const std::string& path)
+{
+    std::ifstream file(path,std::ios::binary|std::ios::ate);
+    if(!file)throw std::runtime_error("cannot open 8088 option ROM: "+path);
+    const auto size=file.tellg();
+    if(size<std::streamoff(kOptionRomMinSize) || size>std::streamoff(kOptionRomMaxSize))
+        throw std::runtime_error("invalid 8088 option ROM image size: "+path);
+    std::vector<BYTE> image(static_cast<std::size_t>(size));
+    file.seekg(0);
+    if(!file.read(reinterpret_cast<char*>(image.data()),static_cast<std::streamsize>(image.size())))
+        throw std::runtime_error("cannot read 8088 option ROM: "+path);
+    installOptionRom(std::move(image));
+}
+
 void Main8088Bus::setRamKiB(std::size_t kib)
 {
     if(kib<128 || kib>1024 || kib%128!=0)
@@ -219,8 +241,12 @@ BYTE Main8088Bus::readMemory(std::uint32_t address) const
 BYTE Main8088Bus::readMemoryUnobserved(std::uint32_t address) const
 {
     address &= 0xfffff;
-    return !conformanceRam_ && address >= kRomBase
-        ? bootRom_[address-kRomBase] : (*memory_)[decodedRamAddress(address)];
+    if(!conformanceRam_ && address>=kRomBase)return bootRom_[address-kRomBase];
+    if(optionRomSelected(address)) {
+        const auto offset=address-kOptionRomBase;
+        return offset<optionRom_.size()?optionRom_[offset]:BYTE(0xff);
+    }
+    return (*memory_)[decodedRamAddress(address)];
 }
 
 void Main8088Bus::writeMemory(std::uint32_t address, BYTE value)
@@ -231,6 +257,9 @@ void Main8088Bus::writeMemory(std::uint32_t address, BYTE value)
 
 void Main8088Bus::writeMemoryUnobserved(std::uint32_t address, BYTE value)
 {
+    // The jumper routes the entire option-ROM aperture away from system RAM.
+    // Preserve the existing reset-ROM write behavior outside that aperture.
+    if(optionRomSelected(address&0xfffff))return;
     (*memory_)[decodedRamAddress(address)]=value;
 }
 

@@ -15,12 +15,15 @@
 #include <utility>
 
 // Hardware-facing bus for the optional FM-11 8088 CPU card.
-// The bus maps a 20-bit memory space, a top 4-KiB boot ROM and a 16-bit I/O space.
+// The bus maps a 20-bit memory space, a top 4-KiB boot ROM, an optional ROM overlay and a 16-bit I/O space.
 class Main8088Bus : public X86Bus {
 public:
     static constexpr std::size_t kMemorySize = 0x100000;
     static constexpr std::uint32_t kRomBase = 0xff000;
     static constexpr std::size_t kRomSize = 0x1000;
+    static constexpr std::uint32_t kOptionRomBase = 0xf0000;
+    static constexpr std::size_t kOptionRomMaxSize = 0x10000;
+    static constexpr std::size_t kOptionRomMinSize = 512;
     using Rom = std::array<BYTE,kRomSize>;
     using IoReader = std::function<BYTE(WORD)>;
     using IoWriter = std::function<void(WORD,BYTE)>;
@@ -29,6 +32,12 @@ public:
     void reset();
     void loadBootRom(const Rom& rom);
     void loadBootRomFile(const std::string& path) {loadBootRom(RomFiles::load<kRomSize>(path));}
+    // Installing an image models the J1 jumper selecting option ROM instead of RAM.
+    // Install/remove only while the guest is stopped; reset preserves the image.
+    void installOptionRom(std::vector<BYTE> image);
+    void loadOptionRomFile(const std::string& path);
+    void removeOptionRom() noexcept {optionRom_.clear();}
+    bool optionRomInstalled() const noexcept {return !optionRom_.empty();}
     void setMainBoard(std::shared_ptr<MainBoard> board) {
         mainBoard_=std::move(board);
         setFloppyDevice(mainBoard_->floppyDevice());
@@ -107,6 +116,11 @@ private:
     }
     bool conformanceRam_=false;
     Rom bootRom_{};
+    std::vector<BYTE> optionRom_;
+    bool optionRomSelected(std::uint32_t address) const noexcept {
+        return !conformanceRam_ && optionRomInstalled() &&
+            address>=kOptionRomBase && address<kRomBase;
+    }
     // CPU-card SRAM backing the FCxx I/O window.
     std::array<BYTE,0x100> cardIoRam_{};
     BYTE systemIrqPrevious_=0;

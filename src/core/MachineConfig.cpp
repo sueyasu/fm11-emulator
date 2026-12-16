@@ -254,6 +254,7 @@ MachineConfig parseMachineConfigFile(const std::string& path) {
                     else throw std::invalid_argument("main_8088.cpu must be 8088 or v20");
                 } else if(key=="clock_hz")cfg.main8088ClockHz=clockHz(value);
                 else if(key=="rom")cfg.main8088Rom=value;
+                else if(key=="option_rom")cfg.main8088OptionRom=value;
                 else handled=false;
             } else if(section=="optional_cpu") {
                 if(key=="type") {
@@ -417,7 +418,7 @@ std::string serializeMachineConfig(const MachineConfig& cfg) {
             throw std::invalid_argument("path has leading/trailing whitespace");
         return value;
     };
-    for(const auto& name:{cfg.main6809Rom,cfg.main8088Rom,cfg.displayRom,
+    for(const auto& name:{cfg.main6809Rom,cfg.main8088Rom,cfg.main8088OptionRom,cfg.displayRom,
                           cfg.ankRom,cfg.kanjiRom,cfg.kanji2Rom,cfg.serial0,cfg.romCardImage})
         validPath(name);
     for(const auto& path:cfg.floppy2d)validPath(path);
@@ -437,7 +438,8 @@ std::string serializeMachineConfig(const MachineConfig& cfg) {
        <<"[main_8088]\ninstalled = "<<boolean(cfg.main8088Installed)
        <<"\ncpu = "<<(cfg.main8088Cpu==CpuType::NECV20?"v20":"8088")
        <<"\nclock_hz = "<<cfg.main8088ClockHz
-       <<"\nrom = "<<cfg.main8088Rom<<"\n\n"
+       <<"\nrom = "<<cfg.main8088Rom
+       <<"\noption_rom = "<<cfg.main8088OptionRom<<"\n\n"
        <<"[optional_cpu]\ntype = "<<(cfg.z80Installed?"z80":"none")
        <<"\nclock_hz = "<<cfg.z80ClockHz<<"\n\n"
        <<"[display_cpu]\ncpu = "<<(cfg.displayCpu==CpuType::HD6309?"6309":"6809")
