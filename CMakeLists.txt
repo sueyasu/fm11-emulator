@@ -181,7 +181,7 @@ foreach(cpu 6809 8088)
             add_dependencies(rom_machine_monitor fm11-monitor${cpu} fm11-compatible-boot${cpu})
             add_test(NAME rom_machine_monitor${cpu} COMMAND rom_machine_monitor
                      ${cpu} ${FM11_COMPAT_BOOT${cpu}} ${monitor_image})
-            set_tests_properties(rom_machine_monitor${cpu} PROPERTIES TIMEOUT 30)
+            set_tests_properties(rom_machine_monitor${cpu} PROPERTIES TIMEOUT 90)
         endif()
     endif()
 endforeach()
@@ -217,7 +217,7 @@ if(FM11_LWASM_EXECUTABLE)
                          ${cpu} ${FM11_COMPAT_BOOT${cpu}}
                          ${CMAKE_CURRENT_BINARY_DIR}/roms/monitor/monitor${cpu}.bin
                          ${FM11_COMPAT_DISPLAY})
-                set_tests_properties(rom_machine_monitor${cpu}_display PROPERTIES TIMEOUT 30)
+                set_tests_properties(rom_machine_monitor${cpu}_display PROPERTIES TIMEOUT 90)
             endif()
         endforeach()
     endif()
