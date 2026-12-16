@@ -19,6 +19,7 @@ cellindex equ 0x1047
 mode equ 0x1048
 pending equ 0x1049
 rownum equ 0x104a
+editstream equ 0x104b
 cache equ 0x1100
 
     jmp short start
@@ -258,9 +259,12 @@ hex_coordinates:
 hex_position:
     call hex_coordinates
     jmp position
-ascii_position:
+ascii_coordinates:
     call cell_coordinates
     add al,60
+    ret
+ascii_position:
+    call ascii_coordinates
     jmp position
 cursor_pos:
     cmp byte [mode],0
@@ -271,23 +275,91 @@ cursor_pos:
     inc al
 .first:
     jmp position
+; One native counted output (03h) updates both representations.
 draw_cell:
     call cell_address
-    call hex_position
+    mov byte [editstream],0x12
+    mov byte [editstream+5],0x12
+    call hex_coordinates
+    mov [editstream+1],ax
+    call ascii_coordinates
+    mov [editstream+6],ax
     mov al,[cache+bx]
-    call print_byte
-    call ascii_position
+    shr al,1
+    shr al,1
+    shr al,1
+    shr al,1
+    call hex_digit
+    mov [editstream+3],al
     mov al,[cache+bx]
-    jmp print_ascii
-print_ascii:
+    and al,15
+    call hex_digit
+    mov [editstream+4],al
+    mov al,[cache+bx]
+    call ascii_char
+    mov [editstream+8],al
+    jmp put_editstream
+ascii_char:
     cmp al,0x20
     jb .dot
     cmp al,0x7e
-    jbe .print
+    jbe .done
 .dot:
     mov al,'.'
-.print:
+.done:
+    ret
+print_ascii:
+    call ascii_char
     jmp putc
+
+; Native command 03h: count at +3, data at +4. No continuation.
+put_editstream:
+    push ax
+    push dx
+    push cx
+    push si
+    mov dx,0xfd05
+.ready:
+    in al,dx
+    test al,0x80
+    jnz .ready
+    mov al,0x80
+    out dx,al
+.halt:
+    in al,dx
+    test al,0x80
+    jz .halt
+    mov dx,0xfc80
+    xor al,al
+    out dx,al
+    inc dx
+    out dx,al
+    inc dx
+    mov al,3
+    out dx,al
+    inc dx
+    mov al,9
+    out dx,al
+    inc dx
+    mov si,editstream
+    mov cx,9
+.copy:
+    lodsb
+    out dx,al
+    inc dx
+    loop .copy
+    mov dx,0xfd05
+    xor al,al
+    out dx,al
+.done:
+    in al,dx
+    test al,0x80
+    jnz .done
+    pop si
+    pop cx
+    pop dx
+    pop ax
+    ret
 
 draw_page:
     mov al,0x0c
@@ -601,12 +673,15 @@ print_byte:
     pop ax
     ret
 print_nibble:
+    call hex_digit
+    jmp putc
+hex_digit:
     add al,'0'
     cmp al,'9'
     jbe .digit
     add al,7
 .digit:
-    jmp putc
+    ret
 banner: db 'FM-11 Machine Monitor (8088/V20)',13,10,0
 prompt_text: db '> ',0
 help_text: db 'D [addr]     Screen dump/edit',13,10

@@ -8,6 +8,7 @@ cellindex   equ $1445
 mode    equ $1446
 pending equ $1447
 rownum  equ $1448
+editstream equ $1449
 cache   equ $1500
 
         org $0400
@@ -250,16 +251,22 @@ cell_coordinates
         adda #2
         andb #15
         rts
-hex_position
+hex_coordinates
         lbsr cell_coordinates
         pshs b
         lslb
         addb ,s+
         addb #6
+        rts
+hex_position
+        lbsr hex_coordinates
         lbra position
-ascii_position
+ascii_coordinates
         lbsr cell_coordinates
         addb #55
+        rts
+ascii_position
+        lbsr ascii_coordinates
         lbra position
 cursor_pos
         tst mode
@@ -277,25 +284,83 @@ cursor_pos
 cursor_first
         puls a
         lbra position
+* Redraw both representations in one native counted output (03h).
+* Keeping the cursor arguments and characters in the same request
+* avoids exposing an incomplete edit to the display CPU.
 draw_cell
-        lbsr hex_position
+        lda #$12
+        sta editstream
+        sta editstream+5
+        lbsr hex_coordinates
+        stb editstream+1
+        sta editstream+2
+        lbsr ascii_coordinates
+        stb editstream+6
+        sta editstream+7
         ldx #cache
         ldb cellindex
         abx
         lda ,x
-        lbsr print_byte
-        lbsr ascii_position
+        lsra
+        lsra
+        lsra
+        lsra
+        lbsr hex_digit
+        sta editstream+3
         lda ,x
-        lbra print_ascii
-print_ascii
+        anda #15
+        lbsr hex_digit
+        sta editstream+4
+        lda ,x
+        lbsr ascii_char
+        sta editstream+8
+        lbra put_editstream
+ascii_char
         cmpa #$20
         blo ascii_dot
         cmpa #$7e
-        bls ascii_print
+        bls ascii_char_done
 ascii_dot
         lda #'.
-ascii_print
+ascii_char_done
+        rts
+print_ascii
+        lbsr ascii_char
         lbra putc
+
+* Native command 03h: count at +3, data at +4. No continuation.
+put_editstream
+        pshs a,b,x,y
+edit_ready
+        lda >$fd05
+        bita #$80
+        bne edit_ready
+        lda #$80
+        sta >$fd05
+edit_halt
+        lda >$fd05
+        bita #$80
+        beq edit_halt
+        clr >$fc80
+        clr >$fc81
+        lda #3
+        sta >$fc82
+        lda #9
+        sta >$fc83
+        ldx #editstream
+        ldy #$fc84
+        ldb #9
+edit_out_loop
+        lda ,x+
+        sta ,y+
+        decb
+        bne edit_out_loop
+        clr >$fd05
+edit_out_done
+        lda >$fd05
+        bita #$80
+        bne edit_out_done
+        puls a,b,x,y,pc
 
 draw_page
         lda #$0c
@@ -576,12 +641,15 @@ print_byte
         puls a
         anda #15
 print_nibble
+        lbsr hex_digit
+        lbra putc
+hex_digit
         adda #'0
         cmpa #'9
-        lbls print_digit
+        bls digit_done
         adda #7
-print_digit
-        lbra putc
+digit_done
+        rts
 
 banner
         fcc "FM-11 Machine Monitor (6809/6309)"
