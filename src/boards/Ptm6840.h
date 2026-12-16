@@ -72,7 +72,7 @@ public:
     }
     // Elapsed time expressed as units of 1/denominator seconds.
     // Split before multiplying; retain sub-tick phase across clock domains.
-    void advanceElapsed(std::uint64_t units,std::uint64_t denominator) {
+    void advanceElapsed(std::uint64_t units,std::uint64_t denominator,unsigned mask=7) {
         if(!denominator || denominator>phaseUnit)
             throw std::invalid_argument("invalid PTM time denominator");
         const auto whole=units/denominator;
@@ -80,6 +80,7 @@ public:
         if(whole>UINT64_MAX/internalHz)
             throw std::overflow_error("PTM time interval too large");
         for(unsigned i=0;i<channels.size();++i) {
+            if(!(mask&(1u<<i)))continue;
             const auto hz=clockHz(i);
             const auto scaled=remainder*hz;
             const auto fraction=(scaled%denominator)*phaseUnit/denominator;
@@ -168,11 +169,12 @@ public:
     }
     // Schedule only expiries that can assert a new IRQ. A status-read
     // acknowledgement re-arms a continuous timer's next deadline.
-    std::uint64_t nextIrqEventNanoseconds(std::uint64_t phase=UINT64_MAX) const {
+    std::uint64_t nextIrqEventNanoseconds(std::uint64_t phase=UINT64_MAX,unsigned mask=7) const {
         std::uint64_t soonest=UINT64_MAX;
         for(unsigned i=0;i<channels.size();++i) {
             const auto& ch=channels[i];
             const auto bit=static_cast<BYTE>(1u<<i);
+            if(!(mask&bit))continue;
             if(!ch.running || !ch.counter || !(ch.control&0x40))continue;
             if((status&bit) && !(acknowledgedChannels&bit))continue;
             const auto ns=channelDeadline(i,phase);

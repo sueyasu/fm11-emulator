@@ -86,6 +86,13 @@ public:
         form[drive]=path;
     }
 
+    void setMountedCassette(const std::string& path,bool record,MachineConfig& edited) {
+        if(path.empty() && record)
+            throw std::invalid_argument("record mode requires a T77 image");
+        applied_.cmtImage=edited.cmtImage=path;
+        applied_.cmtRecord=edited.cmtRecord=record;
+    }
+
 private:
     MachineConfig applied_;
     bool pendingReset_=false;

@@ -121,5 +121,54 @@ int main() {
     std::ifstream file(rec,std::ios::binary);
     const std::vector<BYTE> bytes{std::istreambuf_iterator<char>(file),{}};
     if(CassetteDevice::decode(bytes)!=std::vector<WORD>{0,0x8001,1})return 12;
+    // Live exchange must preserve the old medium on invalid input or
+    // while the guest motor is on. Record -> play rewinds; append does
+    // not overwrite prior pulses.
+    s.exchangeCassette(rec,CassetteDevice::Mode::Play);
+    auto status=s.cassetteStatus();
+    if(!status.mounted || status.record || status.index!=1 || status.words!=3)return 13;
+    s.seekCassetteEnd();
+    if(!s.cassetteStatus().eof)return 14;
+    s.seekCassette({});
+    try {s.exchangeCassette(dir.path+"/missing.t77",CassetteDevice::Mode::Play);return 15;}
+    catch(const std::exception&) {}
+    if(s.cassetteStatus().index!=1 || s.cassetteStatus().words!=3)return 16;
+    b.writeCpu(0xfd00,2);
+    try {s.exchangeCassette({},CassetteDevice::Mode::Play);return 17;}
+    catch(const std::logic_error&) {}
+    b.writeCpu(0xfd00,0);
+    s.exchangeCassette({},CassetteDevice::Mode::Play);
+    if(s.cassetteStatus().mounted)return 18;
+
+    // The SDL clock policy: host sleeps must not skip tape pulses or
+    // expire PTM3, but PTM1 and PTM2 continue to use wall time.
+    s.exchangeCassette(path,CassetteDevice::Mode::Play);
+    s.enableCassetteCycleTiming();
+    s.startRealtimePtm();
+    b.writeCpu(0xfd39,2); // CR2 selects timer 3 on FD38.
+    b.writeCpu(0xfd38,0x22);
+    b.writeCpu(0xfd3e,0x06);b.writeCpu(0xfd3f,0xd2);
+    b.writeCpu(0xfd3c,0);b.writeCpu(0xfd3d,10);
+    b.writeCpu(0xfd00,2);
+    // Reload timer 3 after motor-on to remove pre-motor wall-time phase.
+    b.writeCpu(0xfd3e,0x06);b.writeCpu(0xfd3f,0xd2);
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    if(!s.cassetteCycleActive() || !(b.readCpu(0xfd02)&0x80) ||
+       s.cassettePosition().remainingNs!=900000)return 19;
+    const auto flags=b.readCpu(0xfd39);
+    if(!(flags&2) || (flags&4))return 20;
+    s.advanceCpuCycles(899,1000000);
+    if(!(b.readCpu(0xfd02)&0x80) || (b.readCpu(0xfd39)&4))return 21;
+    s.advanceCpuCycles(1,1000000);
+    if((b.readCpu(0xfd02)&0x80) || !(b.readCpu(0xfd39)&4))return 22;
+    // Guest SYNC/HLT must still be able to receive a timer IRQ, even
+    // while the motor is on. Parked mode advances from wall time.
+    s.setCassetteCpuParked(true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(3));
+    s.setCassetteCpuParked(false);
+    if(s.cassettePosition().index<3)return 23;
+    b.writeCpu(0xfd00,0);
+    if(s.cassetteCycleActive())return 24;
+    s.stopRealtimePtm();
     return 0;
 }
