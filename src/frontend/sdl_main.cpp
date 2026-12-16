@@ -473,6 +473,12 @@ int main(int argc,char** argv) {
         machine->setDisplayIdleMode(config.displayIdle);
         machine->setMainIdleHintEnabled(config.mainIdleHint);
         machine->reset();
+        if(!testKanji && !config.cmtImage.empty()) {
+            machine->systemBoard().mountCassette(config.cmtImage,
+                config.cmtRecord?CassetteDevice::Mode::Record:CassetteDevice::Mode::Play);
+            std::cerr<<"Mounted CMT ("<<(config.cmtRecord?"record":"play")
+                     <<"): "<<config.cmtImage<<"\n";
+        }
         if(testKanji) {
             machine->loadKanjiRomFile(fm11::resolveRom(kanjiPath,"kanji.bin"));
             if(!kanji2Path.empty())machine->loadKanji2RomFile(fm11::resolveRom(kanji2Path,"kanji2.bin"));
@@ -884,7 +890,13 @@ int main(int argc,char** argv) {
             }
             monitorProbe.store(nullptr,std::memory_order_release);
         };
-        OnScopeExit workerCleanup{stopWorkers};
+        OnScopeExit workerCleanup{[&]() noexcept {
+            stopWorkers();
+            try {if(machine)machine->systemBoard().finishCassette();}
+            catch(const std::exception& e) {
+                std::cerr<<"fm11-sdl: cassette flush failed: "<<e.what()<<"\n";
+            }
+        }};
         if(monitorEnabled) {
             // Install hooks and initial breakpoints before starting any worker.
             monitor=std::make_unique<DebugMonitor>(*machine,[&](bool stop) {
@@ -924,6 +936,8 @@ int main(int argc,char** argv) {
                 applyPauseState();
                 if(!imageSync.syncPending())
                     throw std::runtime_error("host disk image synchronization failed");
+                machine->systemBoard().finishCassette();
+                const auto oldTapePosition=machine->systemBoard().cassettePosition();
 
                 if(testKanji) {
                     // The ROM gallery is not a running guest machine.
@@ -996,6 +1010,9 @@ int main(int argc,char** argv) {
                         floppyPath.clear();
                         machine=std::make_unique<Machine>();
                         configureMachine(false);
+                        if(!config.cmtImage.empty() && !config.cmtRecord &&
+                           !oldConfig.cmtRecord && config.cmtImage==oldConfig.cmtImage)
+                            machine->systemBoard().seekCassette(oldTapePosition);
                         if(apply)configureSerial();
                         // Without a configuration change preserve the host
                         // serial endpoint (in particular the existing PTY).
@@ -1564,6 +1581,7 @@ int main(int argc,char** argv) {
         // The worker probes retain a non-owning monitor pointer. Stop
         // every worker before destroying the monitor to avoid use-after-free.
         stopWorkers();
+        machine->systemBoard().finishCassette();
         monitorInput.reset();
         monitor.reset();
         // No whole-image rewrite on exit. Ensure all immediately pwrite'd

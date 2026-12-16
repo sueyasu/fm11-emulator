@@ -696,6 +696,12 @@ BYTE Main6809Board::readIoUnobserved(WORD address)
         }
         return readPtm(reg);
     }
+    case 0x02: {
+        BYTE cmt=0;
+        if(mainBoard_ && mainBoard_->readIo(address,cmt))
+            return BYTE((ioRegisters_[reg]&0x7f)|(cmt&0x80));
+        return ioRegisters_[reg];
+    }
     case 0x00: case 0x01: {
         BYTE value=ioRegisters_[reg];
         if(mainBoard_ && mainBoard_->readIo(address,value)) {
@@ -983,6 +989,10 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
         break;
     case 0x20: case 0x21: case 0x22:
         // SUB EVENT is read-only on the main bus.
+        break;
+    case 0x00:
+        if(mainBoard_)mainBoard_->writeIo(address,value);
+        else ioRegisters_[reg]=value;
         break;
     case 0x02:
         ioOutputLatch_[0x02] = value;

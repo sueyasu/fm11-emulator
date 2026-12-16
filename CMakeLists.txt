@@ -44,6 +44,7 @@ message(STATUS "FM-11 regression tests and diagnostic executables: ${FM11_BUILD_
 
 add_library(fm11_core STATIC
     src/core/Machine.cpp
+    src/boards/CassetteDevice.cpp
     src/core/MachineConfig.cpp
     src/core/Z80Core.cpp
     src/core/X86Core.cpp
@@ -488,6 +489,12 @@ if(FM11_BUILD_TESTS)
     add_executable(machine_dipsw_config tests/machine_dipsw_config.cpp)
     target_link_libraries(machine_dipsw_config PRIVATE fm11_core)
     add_test(NAME machine_dipsw_config COMMAND machine_dipsw_config)
+    add_executable(cassette_device tests/cassette_device.cpp)
+    target_link_libraries(cassette_device PRIVATE fm11_core)
+    add_test(NAME cassette_device COMMAND cassette_device)
+    add_executable(machine_cassette tests/machine_cassette.cpp)
+    target_link_libraries(machine_cassette PRIVATE fm11_core)
+    add_test(NAME machine_cassette COMMAND machine_cassette)
     add_executable(rom_boot_card tests/rom_boot_card.cpp)
     target_include_directories(rom_boot_card PRIVATE src/boards)
     add_test(NAME rom_boot_card COMMAND rom_boot_card)

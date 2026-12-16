@@ -59,7 +59,7 @@ BYTE MainZ80Board::readIo(WORD address) const
         return mainBoard_->displaySubsystem().readShared(address-0xfc80);
     BYTE value=0;
     if(address>=0xfd00 && address<=0xfdff &&
-       mainBoard_->readIo(address,value))return value;
+       mainBoard_->readIo(address,value))return address==0xfd02?BYTE(0x7f|(value&0x80)):value;
     return 0xff;
 }
 
