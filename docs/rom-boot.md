@@ -32,8 +32,10 @@ ROM-1A models the observed sequential read protocol: writing 01 to
 FD1F starts at image offset zero, each read advances one byte, and
 a machine reset resets the position. Other read registers return FF
 and other writes do nothing. At EOF reads return FF without wrapping.
-The accepted 512-byte to 1-MiB image range is a host-side validation
-policy, not a verified physical ROM capacity. Address-counter width,
+The accepted 512-byte to 64-KiB image range covers the reported ST
+BASIC configuration (7 MBM2764 chips, 56 KiB) and 8088 option ROM
+configuration (2 MB83256 chips, 64 KiB), while permitting small test
+and monitor images. The limit does not imply a verified address map. Address-counter width,
 other command values, banking, electrical open-bus behavior, and actual
 ROM BASIC layout remain unverified. No original BASIC data is included.
 Native 8088 ROM boot (ROM8) and the compatible bootstrap are later work.

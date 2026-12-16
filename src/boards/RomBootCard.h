@@ -14,11 +14,11 @@
 class RomBootCard {
 public:
     static constexpr std::size_t minImageSize=512;
-    static constexpr std::size_t maxImageSize=1024*1024; // host safety limit
+    static constexpr std::size_t maxImageSize=64*1024; // 56 KiB ST BASIC / 64 KiB option ROM
 
     void install(std::vector<std::uint8_t> image) {
         if(image.size()<minImageSize || image.size()>maxImageSize)
-            throw std::invalid_argument("ROM card image must be 512 bytes to 1 MiB");
+            throw std::invalid_argument("ROM card image must be 512 bytes to 64 KiB");
         image_=std::move(image);
         reset();
     }
