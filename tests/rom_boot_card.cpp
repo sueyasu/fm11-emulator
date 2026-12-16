@@ -39,5 +39,34 @@ int main() {
     std::remove(path);
     try {card.loadFile(path);return 13;}
     catch(const std::runtime_error&) {}
+    static_assert(RomBootCard::maxImageSize==65536);
+    for(std::size_t size:{std::size_t(512),std::size_t(56*1024),std::size_t(64*1024)}) {
+        std::vector<std::uint8_t> data(size,0x6b);
+        data.front()=0x12;
+        data.back()=0x34;
+        card.install(data);
+        for(auto expected:data)
+            if(!card.readIo(0xfd1f,value) || value!=expected)return 14;
+        if(!card.readIo(0xfd1f,value) || value!=0xff)return 15;
+        {
+            std::ofstream file(path,std::ios::binary|std::ios::trunc);
+            if(!file.write(reinterpret_cast<const char*>(data.data()),data.size()))return 16;
+        }
+        card.loadFile(path);
+        for(auto expected:data)
+            if(!card.readIo(0xfd1f,value) || value!=expected)return 17;
+        if(!card.readIo(0xfd1f,value) || value!=0xff)return 18;
+    }
+    card.reset();
+    try {card.install(std::vector<std::uint8_t>(65537));return 19;}
+    catch(const std::invalid_argument&) {}
+    {
+        std::vector<std::uint8_t> tooBig(65537);
+        std::ofstream file(path,std::ios::binary|std::ios::trunc);
+        if(!file.write(reinterpret_cast<const char*>(tooBig.data()),tooBig.size()))return 20;
+    }
+    try {card.loadFile(path);return 21;}
+    catch(const std::runtime_error&) {}
+    if(!card.readIo(0xfd1f,value) || value!=0x12)return 22;
     return 0;
 }
