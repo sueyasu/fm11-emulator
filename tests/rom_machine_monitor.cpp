@@ -302,6 +302,45 @@ bool exerciseTape(Console& c,bool x86,unsigned base,Read read,Write write) {
     board.exchangeCassette("",CassetteDevice::Mode::Play);
     return true;
 }
+// The real display ROM tests primarily verify keyboard delivery, mailbox
+// handshakes, cursor state and VRAM. Keep a native CMT round trip on both
+// containers to catch integration/timing regressions, but do not repeat the
+// long pulse-level matrix from exerciseTape (including timeout/error paths)
+// while executing every sub-CPU instruction. The mailbox tests still run the
+// complete matrix on all four main CPU personalities.
+template<class Read,class Write>
+bool exerciseDisplayTape(Console& c,unsigned base,Read read,Write write) {
+    TapeDir dir;
+    auto& board=c.machine.systemBoard();
+    const auto source=base+0x200, dest=base+0x600;
+    const std::vector<BYTE> data={0xa5,0x00,0x5a,0xff,0x01,0x80,0x42,0x7e};
+    auto command=[&](const std::string& line) {
+        return c.command(line,"CMT OK") && !board.cassetteMotor();
+    };
+    for(const auto* name:{"display.t77","display.wav"}) {
+        const auto path=(dir.path/name).string();
+        board.exchangeCassette(path,CassetteDevice::Mode::Auto);
+        for(unsigned i=0;i<data.size();++i)write(source+i,data[i]);
+        if(!command("SAVE 2200 2207 @SCREEN") ||
+           !std::filesystem::exists(path) ||
+           std::filesystem::file_size(path)<=44)return false;
+        board.seekCassette({});
+        for(unsigned i=0;i<data.size();++i) {
+            write(source+i,0);
+            write(dest+i,0);
+        }
+        if(!command("LOAD 2600 @screen"))return false;
+        for(unsigned i=0;i<data.size();++i) {
+            if(read(dest+i)!=data[i] || read(source+i)!=0) {
+                std::cerr<<"Display CMT round trip mismatch for "<<name
+                         <<" at byte "<<i<<"\n";
+                return false;
+            }
+        }
+    }
+    board.exchangeCassette("",CassetteDevice::Mode::Play);
+    return true;
+}
 template<class Read,class Write,class Pc>
 bool exercise(Machine& machine,bool x86,bool realDisplay,Read read,Write write,Pc pc) {
     Console console{machine,realDisplay};
@@ -385,7 +424,9 @@ bool exercise(Machine& machine,bool x86,bool realDisplay,Read read,Write write,P
     if(!console.command("D 10000","\r\n?\r\n"))return false;
     if(!console.command("E 2000 z\b3c") || read(base)!=0x3c)return false;
     if(x86 && !console.command("S 10000","\r\n?\r\n"))return false;
-    if(!exerciseTape(console,x86,base,read,write))return false;
+    if(realDisplay) {
+        if(!exerciseDisplayTape(console,base,read,write))return false;
+    } else if(!exerciseTape(console,x86,base,read,write))return false;
     if(!console.command(x86?"E 2000 EB":"E 2000 20"))return false;
     if(!console.command("E 2001 FE"))return false;
     console.type("G 2000");
