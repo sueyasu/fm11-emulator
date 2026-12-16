@@ -3,10 +3,23 @@
 bits 16
 cpu 8086
 org 0
+; On 8088 a conditional jump is short only. Use an inverse
+; condition over a near jump for nonlocal editor branches.
+%macro long_jcc 2
+    %1 %%skip
+    jmp near %2
+%%skip:
+%endmacro
 linebuf equ 0x1000
 target equ 0x1040
 selected equ 0x1042
 databyte equ 0x1044
+page equ 0x1045
+cellindex equ 0x1047
+mode equ 0x1048
+pending equ 0x1049
+rownum equ 0x104a
+cache equ 0x1100
 
     jmp short start
     nop
@@ -20,9 +33,14 @@ start:
     mov es,ax
     cld
     mov [selected],ax
+    mov word [page],0x2000
+    mov [cellindex],al
+    mov [mode],al
     mov dx,0xfd02
     mov al,0x80
     out dx,al
+    mov al,0x0c
+    call putc
     mov si,banner
     call puts
 prompt:
@@ -63,33 +81,281 @@ help:
     mov si,help_text
     call puts
     jmp prompt
+; Screen: rows 2..17, hex column 11, ASCII column 60.
 dump:
-    call hex16
-    jc error
-    mov [target],ax
     call skip_spaces
     test al,al
-    jnz error
+    long_jcc jnz, screen
+    call hex16
+    long_jcc jnc, dump_bad
+    push ax
+    call skip_spaces
+    test al,al
+    pop ax
+    long_jcc jz, dump_bad
+    mov [page],ax
+    mov byte [cellindex],0
+    mov byte [mode],0
+    jmp screen
+dump_bad:
+    jmp error
+screen:
+    mov byte [pending],0xff
     mov ax,[selected]
     mov es,ax
+    call draw_page
+screen_wait:
+    call cursor_pos
+    call rawkey
+    test ah,ah
+    long_jcc jz, screen_special
+    cmp al,0x1b
+    long_jcc jne, screen_exit
+    cmp al,9
+    long_jcc jne, screen_tab
+    cmp byte [mode],0
+    long_jcc je, ascii_input
+    call nibble
+    long_jcc jnc, screen_wait
+    cmp byte [pending],0xff
+    long_jcc je, second_digit
+    shl al,1
+    shl al,1
+    shl al,1
+    shl al,1
+    mov [pending],al
+    call hex_position
+    mov al,[pending]
+    shr al,1
+    shr al,1
+    shr al,1
+    shr al,1
+    call print_nibble
+    jmp screen_wait
+second_digit:
+    or al,[pending]
+    jmp screen_write
+ascii_input:
+    cmp al,0x20
+    long_jcc jae, screen_wait
+    cmp al,0x7e
+    long_jcc jbe, screen_wait
+screen_write:
+    call cell_address
+    mov [es:di],al
+    mov al,[es:di]
+    mov [cache+bx],al
+    mov byte [pending],0xff
+    call draw_cell
+    jmp screen_right
+screen_special:
+    cmp ah,1
+    long_jcc je, screen_wait
+    cmp al,0x15
+    long_jcc jne, screen_home
+    cmp al,0x16
+    long_jcc jne, screen_up
+    cmp al,0x17
+    long_jcc jne, screen_down
+    cmp al,0x18
+    long_jcc jne, screen_left
+    cmp al,0x19
+    long_jcc jne, screen_right
+    cmp al,0x36
+    long_jcc jne, screen_pgup
+    cmp al,0x37
+    long_jcc jne, screen_pgdn
+    jmp screen_wait
+screen_home:
+    call cancel_digit
+    mov byte [cellindex],0
+    jmp screen_wait
+screen_up:
+    mov al,16
+    jmp move_back
+screen_left:
+    mov al,1
+move_back:
+    push ax
+    call cancel_digit
+    pop ax
+    sub [cellindex],al
+    long_jcc jnc, page_back
+    jmp screen_wait
+screen_down:
+    mov al,16
+    jmp move_forward
+screen_right:
+    mov al,1
+move_forward:
+    push ax
+    call cancel_digit
+    pop ax
+    add [cellindex],al
+    long_jcc jnc, page_forward
+    jmp screen_wait
+screen_pgup:
+    call cancel_digit
+page_back:
+    sub word [page],0x100
+    jmp screen
+screen_pgdn:
+    call cancel_digit
+page_forward:
+    add word [page],0x100
+    jmp screen
+screen_tab:
+    call cancel_digit
+    xor byte [mode],1
+    call draw_mode
+    jmp screen_wait
+screen_exit:
+    call cancel_digit
+    mov al,0x0c
+    call putc
+    jmp prompt
+cancel_digit:
+    cmp byte [pending],0xff
+    je .done
+    mov byte [pending],0xff
+    call draw_cell
+.done:
+    ret
+
+; DI=target offset, BX=zero extended page index. Preserve AX.
+cell_address:
+    xor bx,bx
+    mov bl,[cellindex]
+    mov di,[page]
+    add di,bx
+    ret
+; AH=row, AL=column. Native absolute cursor control.
+position:
+    push ax
+    mov al,0x12
+    call putc
+    pop ax
+    call putc
+    mov al,ah
+    jmp putc
+cell_coordinates:
+    mov al,[cellindex]
+    mov ah,al
+    and al,15
+    shr ah,1
+    shr ah,1
+    shr ah,1
+    shr ah,1
+    add ah,2
+    ret
+hex_coordinates:
+    call cell_coordinates
+    mov dl,al
+    shl al,1
+    add al,dl
+    add al,11
+    ret
+hex_position:
+    call hex_coordinates
+    jmp position
+ascii_position:
+    call cell_coordinates
+    add al,60
+    jmp position
+cursor_pos:
+    cmp byte [mode],0
+    long_jcc je, ascii_position
+    call hex_coordinates
+    cmp byte [pending],0xff
+    je .first
+    inc al
+.first:
+    jmp position
+draw_cell:
+    call cell_address
+    call hex_position
+    mov al,[cache+bx]
+    call print_byte
+    call ascii_position
+    mov al,[cache+bx]
+    jmp print_ascii
+print_ascii:
+    cmp al,0x20
+    jb .dot
+    cmp al,0x7e
+    jbe .print
+.dot:
+    mov al,'.'
+.print:
+    jmp putc
+
+draw_page:
+    mov al,0x0c
+    call putc
+    xor ax,ax
+    call position
+    mov si,screen_title
+    call puts
+    mov di,[page]
+    mov bx,cache
+    mov byte [rownum],0
+.row:
+    mov ah,[rownum]
+    add ah,2
+    xor al,al
+    call position
+    mov ax,[selected]
     call print_word
     mov al,':'
     call putc
-    mov ax,[target]
+    mov ax,di
     call print_word
-    mov di,ax
     mov al,':'
     call putc
-    mov cx,16
-.dump_loop:
     mov al,' '
     call putc
+    mov cx,16
+.hex:
     mov al,[es:di]
     inc di
+    mov [bx],al
+    inc bx
     call print_byte
-    loop .dump_loop
-    call newline
-    jmp prompt
+    mov al,' '
+    call putc
+    loop .hex
+    mov al,'|'
+    call putc
+    sub bx,16
+    mov cx,16
+.ascii:
+    mov al,[bx]
+    inc bx
+    call print_ascii
+    loop .ascii
+    mov al,'|'
+    call putc
+    inc byte [rownum]
+    cmp byte [rownum],16
+    jne .row
+    mov ax,20*256
+    call position
+    mov si,screen_keys
+    call puts
+    mov ax,21*256
+    call position
+    mov si,screen_keys2
+    call puts
+draw_mode:
+    mov ax,19*256
+    call position
+    mov si,mode_hex
+    cmp byte [mode],0
+    je .print
+    mov si,mode_ascii
+.print:
+    jmp puts
+
 edit:
     call hex16
     jc .bad
@@ -141,6 +407,11 @@ set_segment:
     jmp error
 
 getc:
+    call rawkey
+    test ah,ah
+    jnz getc
+    ret
+rawkey:
     push dx
 .wait:
     mov dx,0xfd03
@@ -152,8 +423,6 @@ getc:
     mov ah,al
     inc dx
     in al,dx
-    test ah,ah
-    jnz .wait
     pop dx
     ret
 
@@ -340,10 +609,15 @@ print_nibble:
     jmp putc
 banner: db 'FM-11 Machine Monitor (8088/V20)',13,10,0
 prompt_text: db '> ',0
-help_text: db 'D addr       Dump 16 bytes',13,10
+help_text: db 'D [addr]     Screen dump/edit',13,10
            db 'E addr byte  Edit byte',13,10
            db 'G addr       Go',13,10
            db 'S segment    Select segment',13,10
            db '? or H       Help',13,10,0
 error_text: db '?',13,10,0
-times 2048-($-$$) db 0xff
+screen_title: db 'MEMORY DUMP / EDIT',0
+screen_keys: db 'Arrows: Move  PgUp/PgDn: Page  Home: First byte',0
+screen_keys2: db 'Tab: HEX/ASCII  Esc: Exit',0
+mode_hex: db 'Mode: HEX (2 digits) ',0
+mode_ascii: db 'Mode: ASCII          ',0
+times 4096-($-$$) db 0xff

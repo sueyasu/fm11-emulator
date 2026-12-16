@@ -128,7 +128,7 @@ cmake --build build
 ctest --test-dir build -R rom_machine_monitor --output-on-failure
 ```
 
-The 2-KiB images are generated at `build/roms/monitor/monitor6809.bin`
+The 4-KiB images are generated at `build/roms/monitor/monitor6809.bin`
 and `build/roms/monitor/monitor8088.bin` respectively. Installed packages
 place them in `/usr/share/fm11emu/roms/monitor/` (relative to the install
 prefix). These are guest ROM images, not replacements for the reset ROM
@@ -144,7 +144,8 @@ Commands (hexadecimal, one to four digits per operand, case insensitive):
 
 | Command | Function |
 | --- | --- |
-| `D 2000` | Display 16 consecutive bytes starting at 2000 |
+| `D 2000` | Open the 256-byte screen editor starting at 2000 |
+| `D` | Resume the last editor page, cursor and input mode (initially 2000, HEX) |
 | `E 2000 A5` | Write one byte |
 | `G 2000` | Jump to address (reset to return) |
 | `S 0100` | Select segment for D/E/G (8088/V20 only; initially 0000) |
@@ -153,29 +154,51 @@ Commands (hexadecimal, one to four digits per operand, case insensitive):
 The 63-character input line supports Backspace and Enter. Longer lines
 are rejected. Malformed
 commands print `?`; invalid operands are rejected before a write.
-Example: enter `E 2000 A5`, then `D 2000` to verify the first byte.
+The monitor clears the IPL screen when it starts. The screen editor
+uses an 80-column, 25-row text console and shows 16 rows of 16 bytes
+with hexadecimal and printable ASCII (20h–7Eh; other bytes appear as
+a dot). On ROM8 the selected segment is included on every line.
+
+| Key | Screen editor action |
+| --- | --- |
+| Arrow keys | Move one byte horizontally or 16 bytes vertically; cross page boundaries |
+| Page Up / Page Down | Move backward / forward by 256 bytes, preserving the cursor index |
+| Home | Select the first byte on the current page |
+| Tab | Toggle HEX / ASCII editing |
+| Two hex digits | Write one byte and advance in HEX mode |
+| Printable character | Write its ASCII value and advance in ASCII mode |
+| Esc | Return to the monitor prompt |
+
+An explicit D address starts in HEX mode. The first hex digit is shown
+but not written until the second digit is entered. Navigation, Tab or Esc
+cancels a partial byte. Both representations are updated after a write
+from the actual read-back value. Page changes reread memory; ordinary
+cursor moves do not. Addresses wrap at the 16-bit boundary; ROM8 retains
+the selected segment. Example: enter `E 2000 A5`, then `D 2000` to
+verify the first byte, or edit directly and press Esc to return.
 For execution, enter `E 2000 20`, `E 2001 FE` (6809), or
 `E 2000 EB`, `E 2001 FE` (8088), then `G 2000` to run a self-loop.
 Reset to return.
 
 The ROM9 monitor reads the remainder of the ROM stream after the initial
-512-byte IPL, using RAM 0400-0BFF for code and 0C00-0C42 for workspace.
+512-byte IPL, using RAM 0400-13FF for code and 1400-15FF for workspace.
 The ROM8 monitor executes directly from F000:0000 in ROM and uses
-0000:1000-1044 for workspace. Both use a downward-growing stack initially
+0000:1000-11FF for workspace. Both use a downward-growing stack initially
 at 3F00, with interrupts disabled and keyboard input polled. ROM9
 uses 16-bit logical CPU addresses; ROM8 wraps offsets within the selected
 segment (and uses the normal 20-bit bus). ROM8 GO sets DS and ES to the
 selected segment, SS remains zero. Neither monitor protects itself or
 intercepts I/O side effects. Avoid writing its workspace, stack, vectors
 or device registers unintentionally; edits to ROM are subject to hardware
-write protection. The initial version does not implement register editing,
+write protection. The monitor does not implement register editing,
 breakpoints or CMT LOAD/SAVE; these are separate from the host debugger.
-CMT commands will be added after the cassette interface is supported.
+CMT LOAD/SAVE commands are planned separately.
 
 The integration tests boot the assembled monitors on all four CPU variants,
 simulate display-mailbox acknowledgment, inject keyboard data through the
-normal main-board keyboard latches, check output and memory changes, and
+normal main-board keyboard latches, check full-page output, hexadecimal and ASCII edits, cursor movement,
+partial-byte cancellation, page navigation and memory changes, and
 exercise GO and reset. When the compatible display ROM is built, additional
 tests run the actual sub CPU with deterministic scheduling and keyboard
-delivery. Interactive rendering with standard ROMs and original hardware
+delivery and check the actual text VRAM. Interactive rendering with standard ROMs and original hardware
 still requires manual verification.

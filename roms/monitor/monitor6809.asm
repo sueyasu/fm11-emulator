@@ -1,8 +1,14 @@
 * FM-11 ROM9 machine-language monitor (6809 / 6309).
 * SPDX-License-Identifier: MIT
-linebuf equ $0c00
-target  equ $0c40
-databyte equ $0c42
+linebuf equ $1400
+target  equ $1440
+databyte equ $1442
+page    equ $1443
+cellindex   equ $1445
+mode    equ $1446
+pending equ $1447
+rownum  equ $1448
+cache   equ $1500
 
         org $0400
         lbra load_rest
@@ -14,7 +20,7 @@ load_rest
 load_loop
         lda >$fd1f
         sta ,x+
-        cmpx #$0c00
+        cmpx #$1400
         lblo load_loop
         jmp monitor
         fill $ff,$0600-*
@@ -22,6 +28,12 @@ load_loop
 monitor
         lda #$80
         sta >$fd02             * route keyboard to the main CPU
+        ldd #$2000
+        std page
+        clr cellindex
+        clr mode
+        lda #$0c
+        lbsr putc
         ldx #banner
         lbsr puts
 prompt
@@ -58,29 +70,301 @@ error
         lbsr puts
         lbra prompt
 
+* Screen layout: 16 rows, 16 bytes; row 2..17, hex column 6,
+* ASCII column 55. Page and cellindex survive exiting the editor.
 dump
-        lbsr hex16
-        lbcs error
-        std target
         lbsr skip_spaces
         tsta
+        lbeq screen
+        lbsr hex16
+        lbcs error
+        pshs d
+        lbsr skip_spaces
+        tsta
+        puls d
         lbne error
-        ldd target
+        std page
+        clr cellindex
+        clr mode
+screen
+        lda #$ff
+        sta pending
+        lbsr draw_page
+screen_wait
+        lbsr cursor_pos
+        lbsr rawkey
+        tsta
+        lbne screen_special
+        tfr b,a
+        cmpa #$1b
+        lbeq screen_exit
+        cmpa #9
+        lbeq screen_tab
+        tst mode
+        lbne ascii_input
+        lbsr nibble
+        lbcs screen_wait
+        ldb pending
+        cmpb #$ff
+        lbne second_digit
+        lsla
+        lsla
+        lsla
+        lsla
+        sta pending
+        lbsr hex_position
+        lda pending
+        lsra
+        lsra
+        lsra
+        lsra
+        lbsr print_nibble
+        lbra screen_wait
+second_digit
+        ora pending
+        lbra screen_write
+ascii_input
+        cmpa #$20
+        lblo screen_wait
+        cmpa #$7e
+        lbhi screen_wait
+screen_write
+        pshs a
+        lbsr cell_address
+        puls a
+        sta ,x
+        lda ,x                 * read back (ROM/write protection)
+        ldx #cache
+        ldb cellindex
+        abx
+        sta ,x
+        lda #$ff
+        sta pending
+        lbsr draw_cell
+        lbra screen_right
+screen_special
+        cmpa #1
+        lbne screen_wait
+        cmpb #$15
+        lbeq screen_home
+        cmpb #$16
+        lbeq screen_up
+        cmpb #$17
+        lbeq screen_down
+        cmpb #$18
+        lbeq screen_left
+        cmpb #$19
+        lbeq screen_right
+        cmpb #$36
+        lbeq screen_pgup
+        cmpb #$37
+        lbeq screen_pgdn
+        lbra screen_wait
+screen_home
+        lbsr cancel_digit
+        clr cellindex
+        lbra screen_wait
+screen_up
+        lda #$f0
+        lbra move_back
+screen_left
+        lda #$ff
+move_back
+        pshs a
+        lbsr cancel_digit
+        puls a
+        adda cellindex
+        sta cellindex
+        lbcc page_back
+        lbra screen_wait
+screen_down
+        lda #16
+        lbra move_forward
+screen_right
+        lda #1
+move_forward
+        pshs a
+        lbsr cancel_digit
+        puls a
+        adda cellindex
+        sta cellindex
+        lbcs page_forward
+        lbra screen_wait
+screen_pgup
+        lbsr cancel_digit
+page_back
+        dec page
+        lbra screen
+screen_pgdn
+        lbsr cancel_digit
+page_forward
+        inc page
+        lbra screen
+screen_tab
+        lbsr cancel_digit
+        lda mode
+        eora #1
+        sta mode
+        lbsr draw_mode
+        lbra screen_wait
+screen_exit
+        lbsr cancel_digit
+        lda #$0c
+        lbsr putc
+        lbra prompt
+
+* pending = FF for no first digit, otherwise high nibble shifted left.
+* Restore the displayed byte from cache on cancellation.
+cancel_digit
+        lda pending
+        cmpa #$ff
+        lbeq cancel_done
+        lda #$ff
+        sta pending
+        lbsr draw_cell
+cancel_done
+        rts
+cell_address
+        ldx page
+        ldb cellindex
+        abx
+        rts
+* A=row, B=column, zero based. Native absolute cursor control.
+position
+        pshs a
+        lda #$12
+        lbsr putc
+        tfr b,a
+        lbsr putc
+        puls a
+        lbra putc
+* A=row, B=within-row byte cellindex
+cell_coordinates
+        lda cellindex
+        tfr a,b
+        anda #$f0
+        lsra
+        lsra
+        lsra
+        lsra
+        adda #2
+        andb #15
+        rts
+hex_position
+        lbsr cell_coordinates
+        pshs b
+        lslb
+        addb ,s+
+        addb #6
+        lbra position
+ascii_position
+        lbsr cell_coordinates
+        addb #55
+        lbra position
+cursor_pos
+        tst mode
+        lbne ascii_position
+        lbsr cell_coordinates
+        pshs b
+        lslb
+        addb ,s+
+        addb #6
+        pshs a
+        lda pending
+        cmpa #$ff
+        beq cursor_first
+        incb
+cursor_first
+        puls a
+        lbra position
+draw_cell
+        lbsr hex_position
+        ldx #cache
+        ldb cellindex
+        abx
+        lda ,x
+        lbsr print_byte
+        lbsr ascii_position
+        lda ,x
+        lbra print_ascii
+print_ascii
+        cmpa #$20
+        blo ascii_dot
+        cmpa #$7e
+        bls ascii_print
+ascii_dot
+        lda #'.
+ascii_print
+        lbra putc
+
+draw_page
+        lda #$0c
+        lbsr putc
+        clra
+        clrb
+        lbsr position
+        ldx #screen_title
+        lbsr puts
+        ldx page
+        ldy #cache
+        clr rownum
+draw_row
+        lda rownum
+        adda #2
+        clrb
+        lbsr position
+        tfr x,d
         lbsr print_word
         lda #':
         lbsr putc
-        ldx target
-        ldu #16
-dump_loop
         lda #$20
         lbsr putc
+        ldu #16
+draw_hex
         lda ,x+
+        sta ,y+
         lbsr print_byte
+        lda #$20
+        lbsr putc
         leau -1,u
         cmpu #0
-        lbne dump_loop
-        lbsr newline
-        lbra prompt
+        bne draw_hex
+        lda #'|
+        lbsr putc
+        leay -16,y
+        ldu #16
+draw_ascii
+        lda ,y+
+        lbsr print_ascii
+        leau -1,u
+        cmpu #0
+        bne draw_ascii
+        lda #'|
+        lbsr putc
+        inc rownum
+        lda rownum
+        cmpa #16
+        lbne draw_row
+        lda #20
+        clrb
+        lbsr position
+        ldx #screen_keys
+        lbsr puts
+        lda #21
+        clrb
+        lbsr position
+        ldx #screen_keys2
+        lbsr puts
+draw_mode
+        lda #19
+        clrb
+        lbsr position
+        ldx #mode_hex
+        tst mode
+        beq mode_print
+        ldx #mode_ascii
+mode_print
+        lbra puts
 
 edit
         lbsr hex16
@@ -113,14 +397,17 @@ go
 
 * Read ordinary keyboard characters; ignore non-character keys.
 getc
+        lbsr rawkey
+        tsta
+        bne getc
+        tfr b,a
+        rts
+rawkey
         lda >$fd03
         bita #$40
-        lbeq getc
+        beq rawkey
         lda >$fd00
-        pshs a
-        lda >$fd01
-        tst ,s+
-        lbne getc
+        ldb >$fd01
         rts
 
 * Character output via native sub-CPU mailbox; preserve registers.
@@ -303,7 +590,7 @@ prompt_text
         fcc "> "
         fcb 0
 help_text
-        fcc "D addr       Dump 16 bytes"
+        fcc "D [addr]     Screen dump/edit"
         fcb 13,10
         fcc "E addr byte  Edit byte"
         fcb 13,10
@@ -314,5 +601,20 @@ help_text
 error_text
         fcc "?"
         fcb 13,10,0
-        fill $ff,$0c00-*
+screen_title
+        fcc "MEMORY DUMP / EDIT"
+        fcb 0
+screen_keys
+        fcc "Arrows: Move  PgUp/PgDn: Page  Home: First byte"
+        fcb 0
+screen_keys2
+        fcc "Tab: HEX/ASCII  Esc: Exit"
+        fcb 0
+mode_hex
+        fcc "Mode: HEX (2 digits) "
+        fcb 0
+mode_ascii
+        fcc "Mode: ASCII          "
+        fcb 0
+        fill $ff,$1400-*
         end
