@@ -31,14 +31,16 @@ int main() {
        cfg.dipSerialBaudSwitches!=26 || cfg.dipSystemDisplayLines!=200 ||
        cfg.boot2dFdd || !cfg.boot2hdFdd || !cfg.bootHdd)return 1;
     // Drive switches affect FD23; unrelated settings do not.
-    if(cfg.bootDip()!=0x3c || cfg.displayHeight!=400)return 2;
+    if(cfg.bootDip()!=0x34 || cfg.displayHeight!=400)return 2;
     auto defaults=parse("");
-    if(defaults.dipBootDrive!=0 || defaults.dipBootBubble || defaults.dipBootRom ||
+    if(!defaults.romCardImage.empty() || defaults.dipBootDrive!=0 || defaults.dipBootBubble || defaults.dipBootRom ||
        defaults.dipSerialBaudSwitches!=0 ||
        defaults.dipSystemDisplayLines!=400 || defaults.bootDip()!=0x9f)return 3;
     for(unsigned n=0;n<4;++n) {
         auto drive=parse("boot_drive="+std::to_string(n)+"\n");
         if(drive.bootDip()!=0x9f-n)return 6;
+        auto rom=parse("rom_boot=true\nboot_drive="+std::to_string(n)+"\n");
+        if(rom.bootDip()!=0x97-n)return 7;
     }
     for(unsigned n=0;n<32;++n) {
         if(parse("serial_baud_sw4_8="+std::to_string(n)+"\n").dipSerialBaudSwitches!=n)return 4;
@@ -51,5 +53,11 @@ int main() {
       "serial_baud_sw4_8=999999999999999999999\n",
       "display_lines=300\n","system_sw3=false\n","printer_sw4=true\n"};
     for(const char* s:invalid)if(!rejected(s))return 5;
+    auto card=parse("rom_boot=true\n[rom_card]\nimage=test.rom\n");
+    if(card.romCardImage!="test.rom" || card.bootDip()!=0x97)return 8;
+    {std::ofstream file(path);file<<serializeMachineConfig(card);}
+    auto saved=parseMachineConfigFile(path);
+    if(saved.romCardImage!=card.romCardImage || saved.bootDip()!=card.bootDip())return 10;
+    if(!rejected("[rom_card]\nunknown=true\n"))return 9;
     return 0;
 }

@@ -56,6 +56,7 @@ struct MachineConfig {
     // Empty paths mean no medium mounted. 2D accepts raw 320 KiB or D88;
     // 2HD accepts raw 77x2x26x256 or 77x2x8x1024, and native D88.
     // Drive indices are physical 0..3.
+    std::string romCardImage; // nonempty installs BASIC ROM instead of the 2D FDC
     std::array<std::string,4> floppy2d{};
     std::array<std::string,4> floppy2hd{};
     std::array<std::string,4> hddImages{};
@@ -73,7 +74,7 @@ struct MachineConfig {
     // BootLoader SW1-2 are active-low in FD23 bits 0-1.
     unsigned dipBootDrive=0;
     bool dipBootBubble=false; // SW5 (not implemented)
-    bool dipBootRom=false; // SW4, FM-11ST ROM card (not implemented)
+    bool dipBootRom=false; // SW4, ROM boot (active low)
     enum class SerialCd { Ignore, CdAndDsr };
     enum class SerialMode { Async, Sync };
     SerialCd dipSerialCd=SerialCd::Ignore; // Communication SW2
@@ -81,7 +82,7 @@ struct MachineConfig {
     unsigned dipSerialBaudSwitches=0; // SW4..8, decimal 0..31 (x=1, o=0)
     unsigned dipSystemDisplayLines=400; // System Select SW1
     std::uint8_t bootDip() const {
-        return static_cast<std::uint8_t>(0x1c | ((~dipBootDrive)&3u) |
+        return static_cast<std::uint8_t>(0x14 | ((~dipBootDrive)&3u) | (dipBootRom?0:0x08) |
             (boot2dFdd?0:0x20) |
             (boot2hdFdd?0:0x40) |
             (bootHdd?0:0x80));

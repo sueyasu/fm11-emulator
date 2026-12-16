@@ -1,5 +1,6 @@
 #pragma once
 #include "FloppyDevice.h"
+#include "RomBootCard.h"
 #include "MdcHddDevice.h"
 #include "Usart8251.h"
 #include "BeeperDevice.h"
@@ -63,6 +64,9 @@ public:
     // Default 9Fh enables 2D/2HD boot.
     void setBootDip(BYTE value) {bootDip_=value;}
     BYTE bootDip() const {return bootDip_;}
+    // Shared BASIC/FDD slot, independent of FD23 boot selection.
+    RomBootCard& romBootCard() noexcept {return romBootCard_;}
+    const RomBootCard& romBootCard() const noexcept {return romBootCard_;}
     std::shared_ptr<FloppyDevice> floppyDevice() const { return floppy_; }
     std::shared_ptr<MdcHddDevice> hddDevice() const { return hdd_; }
     std::shared_ptr<Usart8251> usartDevice() const {return usart_;}
@@ -126,6 +130,7 @@ public:
             realtimePtmLast_=std::chrono::steady_clock::now();
             if(realtimePtmEnabled() && ptmWakeObserver_)ptmWakeObserver_();
         }
+        romBootCard_.reset();
         floppy_->resetRegisters();
         hdd_->reset();
     }
@@ -353,7 +358,7 @@ public:
         diskAccessObserver_=std::move(observer);
     }
     void catchUpDiskAccess(std::uint16_t address) const {
-        if(!diskAccessObserver_ || (address&0xff00)!=0xfd00)return;
+        if(!diskAccessObserver_ || (address&0xff00)!=0xfd00 || romBootCard_.claims(address))return;
         const auto reg=address&0xff;
         if((reg>=0x18 && reg<=0x1f) || (reg>=0x30 && reg<=0x37) ||
            (reg>=0xc0 && reg<=0xc3))diskAccessObserver_();
@@ -361,6 +366,7 @@ public:
     // Common system I/O aperture, decoded after CPU-card bus translation.
     // The physical PTM, USART and FDC parameter registers live here.
     bool readIo(std::uint16_t address, BYTE& value) {
+        if(romBootCard_.readIo(address,value))return true;
         catchUpDiskAccess(address);
         const unsigned reg=address&0xff;
         if(reg>=0xc0 && reg<=0xc3) {value=hdd_->read(reg);return true;}
@@ -399,6 +405,7 @@ public:
         return false;
     }
     bool writeIo(std::uint16_t address,BYTE value) {
+        if(romBootCard_.writeIo(address,value))return true;
         catchUpDiskAccess(address);
         const unsigned reg=address&0xff;
         if(reg>=0xc0 && reg<=0xc3) {hdd_->write(reg,value);return true;}
@@ -525,6 +532,7 @@ private:
         ptm_->advanceElapsed(static_cast<std::uint64_t>(ns),1000000000ULL);
         updatePtmIrqLocked();
     }
+    RomBootCard romBootCard_;
     const std::shared_ptr<FloppyDevice> floppy_=std::make_shared<FloppyDevice>();
     const std::shared_ptr<MdcHddDevice> hdd_=std::make_shared<MdcHddDevice>();
     const std::shared_ptr<Usart8251> usart_=std::make_shared<Usart8251>();

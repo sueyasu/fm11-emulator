@@ -676,6 +676,8 @@ BYTE Main6809Board::readIoUnobserved(WORD address)
 
     const BYTE reg = static_cast<BYTE>(address & 0x00ff);
     ++ioReadCounts_[reg];
+    BYTE romValue=0xff;
+    if(mainBoard_ && mainBoard_->romBootCard().readIo(address,romValue))return romValue;
     switch (reg) {
     case 0xc0: case 0xc1: case 0xc2: case 0xc3: {
         BYTE value=ioRegisters_[reg];
@@ -933,6 +935,7 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
     const BYTE reg = static_cast<BYTE>(address & 0x00ff);
     ++ioWriteCounts_[reg];
     lastIoWrites_[reg]=value;
+    if(mainBoard_ && mainBoard_->romBootCard().writeIo(address,value))return;
     switch (reg) {
     case 0xc0: case 0xc1: case 0xc2: case 0xc3:
         ioRegisters_[reg]=value;

@@ -260,6 +260,8 @@ BYTE Main8088Bus::readIoUnobserved(WORD port) const
     // Do not expose the card's PIC/DMA registers in this isolated mode.
     if(conformanceRam_)return 0xff;
     const_cast<Main8088Bus*>(this)->refreshSystemIrq();
+    BYTE romValue=0xff;
+    if(mainBoard_ && mainBoard_->romBootCard().readIo(port,romValue))return romValue;
     if(port>=0x10 && port<=0x23)return readDma(port);
     if(port==0x00)return picReadIsr_?picInService_:picRequest_;
     if(port==0x01)return picMask_;
@@ -369,6 +371,7 @@ void Main8088Bus::writeIoUnobserved(WORD port,BYTE value)
     // Do not mutate simulated FM-11 peripheral state in CPU-only tests.
     if(conformanceRam_)return;
     refreshSystemIrq();
+    if(mainBoard_ && mainBoard_->romBootCard().writeIo(port,value))return;
     if(port>=0x10 && port<=0x23){writeDma(port,value);return;}
     if(port==0x00) {
         if(value&0x10) {
