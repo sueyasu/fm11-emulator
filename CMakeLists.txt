@@ -137,6 +137,22 @@ else()
     message(STATUS "lwasm not found: compatible 6809/6309 boot ROM build disabled")
 endif()
 
+# ROM-1C integration with whichever compatible bootstrap is built.
+if(FM11_BUILD_TESTS AND (FM11_NASM_EXECUTABLE OR FM11_LWASM_EXECUTABLE))
+    add_executable(compatible_rom_boot tests/compatible_rom_boot.cpp)
+    target_link_libraries(compatible_rom_boot PRIVATE fm11_core)
+    if(FM11_LWASM_EXECUTABLE)
+        add_dependencies(compatible_rom_boot fm11-compatible-boot6809)
+        add_test(NAME compatible_rom_boot6809 COMMAND compatible_rom_boot 6809 ${FM11_COMPAT_BOOT6809})
+        set_tests_properties(compatible_rom_boot6809 PROPERTIES TIMEOUT 30)
+    endif()
+    if(FM11_NASM_EXECUTABLE)
+        add_dependencies(compatible_rom_boot fm11-compatible-boot8088)
+        add_test(NAME compatible_rom_boot8088 COMMAND compatible_rom_boot 8088 ${FM11_COMPAT_BOOT8088})
+        set_tests_properties(compatible_rom_boot8088 PROPERTIES TIMEOUT 30)
+    endif()
+endif()
+
 # Independent minimal Display Sub System ROM.
 if(FM11_LWASM_EXECUTABLE)
     set(FM11_COMPAT_DISPLAY ${CMAKE_CURRENT_BINARY_DIR}/roms/compatible/display6809.bin)

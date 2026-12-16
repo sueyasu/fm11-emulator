@@ -1,4 +1,4 @@
-# ROM boot (ROM-1A / ROM-1B)
+# ROM boot (ROM-1A / ROM-1B / ROM-1C)
 
 ## 6809 ROM card (ROM9)
 
@@ -23,8 +23,7 @@ HDD = false
 image = /path/to/card.bin
 ```
 
-Select an original 6809 motherboard boot ROM. The bundled compatible
-boot ROM does not yet implement ROM boot. Eject all 2D disks before
+Select either the bundled compatible or an original 6809 boot ROM. Eject all 2D disks before
 installing the ROM card; simultaneous 2D mounting is rejected.
 2HD and HDD remain independent. An empty image path removes the card
 when hardware settings are applied. The ROM DIP switch and installation
@@ -40,7 +39,9 @@ configuration (2 MB83256 chips, 64 KiB), while permitting small test
 and monitor images. The limit does not imply a verified address map. Address-counter width,
 other command values, banking, electrical open-bus behavior, and actual
 ROM BASIC layout remain unverified. No original BASIC data is included.
-The compatible bootstrap is later work.
+The compatible 6809 bootstrap checks ROM9 after disk boot attempts,
+sets FFEA to 08 (no drive number), and enters the 512-byte IPL at 0400h.
+The stream position stays at offset 512 for subsequent guest reads.
 
 Tests use a synthetic image, not a copy of proprietary firmware.
 ```sh
@@ -74,7 +75,7 @@ The option ROM is local to the 8088/V20 card, independent of the
 [main_8088]
 installed = true
 cpu = 8088
-rom = /path/to/standard-boot8088.bin
+rom = builtin
 option_rom = /path/to/option.bin
 
 [DIPSW]
@@ -86,8 +87,8 @@ HDD = false
 ```
 
 An empty option_rom restores RAM (J1 open). Installation is independent
-of the ROM boot DIP; image changes take effect on Apply/Reset. The
-bundled compatible 8088 bootstrap still does not boot from ROM.
+of the ROM boot DIP; image changes take effect on Apply/Reset. The bundled compatible 8088 bootstrap supports the same ROM8 signature
+and direct entry, after enabled disk media.
 The 64-KiB chip capacity and 60-KiB visible aperture are distinct;
 unverified details (physical empty-socket bus value, ROM chip order,
 and whether the hidden final 4 KiB can ever be accessed by another
@@ -102,3 +103,18 @@ bitmap verified):
 ```
 ./build/main8088_option_rom /path/to/standard-boot8088.bin
 ```
+
+## Compatible boot ROMs (ROM-1C)
+
+Both bundled boot ROMs try enabled media in order HDD, 2HD, 2D, ROM.
+ROM boot uses normal guest I/O or memory cycles, not emulator HLE.
+An absent image or invalid signature falls through to the existing
+no-media CWAI/HLT wait. The ROM DIP is independent of installation.
+The compatible ROM8 entry preserves the RAM bitmap in AX, ES=F000,
+DS=SS=0 and uses the compatible reset stack at 0F80h. Both ROM paths
+use the existing display-handoff and PTM-restore routines. No original
+BASIC or other application ROM data is included.
+
+The compatible_rom_boot6809 and compatible_rom_boot8088 tests execute
+synthetic images using the assembled compatible firmware and verify the
+handoff, failed-signature wait, DIP gating and priority against disks.

@@ -1,6 +1,6 @@
 * FM-11 MC6809 / HD6309 compatible reset ROM, independent MIT implementation.
 * ROM $5000-$5FFF; final word is copied to reset vector $FFFE.
-* Boot DIP FD23 active low: HDD (7), 2HD (6), 2D (5), drive (1:0).
+* Boot DIP FD23 active low: HDD (7), 2HD (6), 2D (5), ROM (3), drive (1:0).
 * Load exactly 512 bytes to $0400 and enter in native 6809 mode.
 * No memory test or bubble memory boot.
         org     $5000
@@ -57,11 +57,20 @@ no_hdd  bita    #$40
         lbcc    enter_2hd
         lbsr    boot_failed
 no_2hd  bita    #$20
-        bne     no_media
+        bne     try_rom
         leay    msg_2d,pcr
         lbsr    boot_attempt
         lbsr    boot_2d
         lbcc    enter_2d
+        lbsr    boot_failed
+try_rom
+        lda     >$FD23          * 2D boot can clobber A
+        bita    #8
+        bne     no_media
+        leay    msg_rom,pcr
+        lbsr    boot_message
+        lbsr    boot_rom
+        bcc     enter_rom
         lbsr    boot_failed
 no_media
         leay    msg_no_media,pcr
@@ -71,6 +80,10 @@ no_media
         lbsr    boot_timer_restore
 stop    cwai    #$FF
         bra     stop
+enter_rom
+        lda     #8              * stock ROM IPL medium, no drive number
+        sta     >$FFEA
+        bra     enter_loaded
 enter_hdd
         lda     #$80
         bra     enter_ipl
@@ -86,6 +99,7 @@ enter_ipl
         anda    #3
         ora     ,s+
         sta     >$FFEA
+enter_loaded
         leay    msg_ok,pcr
         lbsr    boot_message
 * The stock ROM clears the subsystem's three 16-byte asynchronous
@@ -265,6 +279,9 @@ msg_2hd
 msg_2d
         fcc     "Booting from 2D FDD"
         fcb     0
+msg_rom
+        fcc     "Booting from ROM... "
+        fcb     0
 msg_dots
         fcc     "... "
         fcb     0
@@ -278,6 +295,28 @@ msg_no_media
         fcb     13,10
         fcc     "No bootable media."
         fcb     13,10,0
+
+* ROM9: the card streams bytes through FD1F, starting at offset zero.
+* Transfer exactly one 512-byte IPL; leave the counter at the next byte.
+boot_rom
+        lda     #1
+        sta     >$FD1F
+        ldx     #$0400
+rom_read
+        lda     >$FD1F
+        sta     ,x+
+        cmpx    #$0600
+        bne     rom_read
+        ldd     >$0403
+        cmpd    #$524F          * RO
+        bne     rom_bad
+        ldd     >$0405
+        cmpd    #$4D39          * M9
+        bne     rom_bad
+        andcc   #$FE
+        rts
+rom_bad orcc    #1
+        rts
 
 * Type I RESTORE; Y=FDC command/status address.
 restore

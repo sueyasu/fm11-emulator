@@ -1,7 +1,7 @@
 # FM-11 EX: both main CPU cards fitted; DIP selects which one boots.
 
 # Boot ROM device search switches (FD23, active-low).
-# Enabled devices are tried in hardware priority: HDD, 2HD, 2D, then ROM (standard ROM; bubble unsupported).
+# Enabled devices are tried in hardware priority: HDD, 2HD, 2D, then ROM (bubble unsupported).
 # This affects boot eligibility, not whether media are mounted.
 [DIPSW]
 main_cpu = 6809
@@ -10,7 +10,7 @@ main_cpu = 6809
 HDD = false
 boot_drive = 0          # BootLoader SW1-2: physical unit 0..3 for all boot media
 bubble = false          # BootLoader SW5 (128 KiB bubble, not implemented)
-rom_boot = false        # BootLoader SW4 (standard boot ROM only)
+rom_boot = false        # BootLoader SW4 (ROM boot)
 serial_cd = ignore      # Communication SW2: ignore | cd_dsr (RX gating)
 serial_mode = async     # Communication SW3: async | sync (no physical sync)
 serial_baud_sw4_8 = 4    # Communication SW4-8: 00100 (ooxoo), ASYNC 4800 baud

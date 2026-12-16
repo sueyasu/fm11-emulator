@@ -307,8 +307,8 @@ msgstr "起動ドライブ"
 msgid "Bubble boot (not implemented)"
 msgstr "バブルメモリから起動（未実装）"
 
-msgid "ROM boot (standard ROM)"
-msgstr "ROM起動（標準ROM）"
+msgid "ROM boot"
+msgstr "ROM起動"
 
 msgid "Require CD/DSR"
 msgstr "CD/DSR を要求"
