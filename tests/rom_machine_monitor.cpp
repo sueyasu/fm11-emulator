@@ -4,6 +4,7 @@
 #include "RomFiles.h"
 #include <fstream>
 #include <iostream>
+#include <iomanip>
 #include <iterator>
 #include <memory>
 #include <string>
@@ -21,8 +22,14 @@ struct Console {
         machine.executeOne();
         bool halted=machine.displayHalted();
         if(wasHalted && !halted) {
-            if(machine.displaySharedByte(2)==0x12)
+            const auto cmd=machine.displaySharedByte(2);
+            if(cmd==0x12)
                 output+=char(machine.displaySharedByte(3));
+            else if(cmd==0x03) {
+                const unsigned count=machine.displaySharedByte(3);
+                for(unsigned i=0;i<count && i<124;++i)
+                    output+=char(machine.displaySharedByte(4+i));
+            }
             if(!realDisplay)machine.writeDisplayMemory(0xafe0,1);
         }
         wasHalted=halted;
@@ -45,21 +52,64 @@ struct Console {
     static std::string pos(unsigned row,unsigned col) {
         return {char(0x12),char(col),char(row)};
     }
-    bool key(unsigned code,unsigned row,unsigned col) {
+    bool cursorReady(unsigned row,unsigned col) {
+        // Observe completion, not an arbitrary number of main CPU steps.
+        for(unsigned i=0;i<200000;++i) {
+            if(!(machine.mainFd05Status()&0x80) &&
+               (!realDisplay || machine.displaySharedByte(2)==0)) {
+                if(realDisplay) {
+                    const auto& display=machine.displaySubsystem();
+                    const auto expected=(display.textStartAddress()+2*(80*row+col))&0xfff;
+                    const auto actual=display.textCursor().offset;
+                    if(actual!=expected) {
+                        std::cerr<<"Cursor mismatch at "<<row<<":"<<col
+                                 <<" expected offset "<<expected<<" got "<<actual<<"\n";
+                        dumpOutput();
+                        return false;
+                    }
+                }
+                return true;
+            }
+            step();
+        }
+        std::cerr<<"Display did not complete cursor command\n";
+        dumpOutput();
+        return false;
+    }
+    void dumpOutput() const {
+        std::cerr<<"Mailbox output (hex): ";
+        const auto first=output.size()>160?output.size()-160:0;
+        for(std::size_t i=first;i<output.size();++i)
+            std::cerr<<std::hex<<std::setw(2)<<std::setfill('0')
+                     <<unsigned(static_cast<unsigned char>(output[i]))<<" ";
+        std::cerr<<std::dec<<std::setfill(' ')<<"\n";
+    }
+    bool key(unsigned code,unsigned row,unsigned col,const std::string& redraw="") {
         output.clear();
         machine.enqueueDisplayKeyCode(code);
-        if(!until(pos(row,col)))return false;
-        // The mailbox trace is captured at release, before the display CPU
-        // necessarily finishes the final cursor command.
-        for(unsigned i=0;i<2000;++i)step();
+        if(!until(pos(row,col)) || !cursorReady(row,col))return false;
+        if(!redraw.empty() && output!=redraw+pos(row,col)) {
+            std::cerr<<"Unexpected redraw for key "<<code<<"\n";
+            dumpOutput();
+            return false;
+        }
         return true;
     }
     bool screenText(unsigned row,unsigned col,const std::string& expected) {
         if(!realDisplay)return true;
+        const auto start=machine.displaySubsystem().textStartAddress();
         for(unsigned i=0;i<expected.size();++i) {
-            if(machine.displayMemory(0x8000+2*(80*row+col+i))!=
-               static_cast<unsigned char>(expected[i])) {
-                std::cerr<<"Screen mismatch at "<<row<<":"<<col+i<<" expected "<<expected<<"\n";
+            const auto actual=machine.displayMemory(0x8000+((start+2*(80*row+col+i))&0xfff));
+            if(actual!=static_cast<unsigned char>(expected[i])) {
+                std::cerr<<"Screen mismatch at "<<row<<":"<<col+i<<" expected "<<expected
+                         <<" got byte 0x"<<std::hex<<unsigned(actual)<<std::dec<<"\n";
+                std::cerr<<"Actual row: ";
+                for(unsigned c=0;c<80;++c) {
+                    const auto byte=machine.displayMemory(0x8000+((start+2*(80*row+c))&0xfff));
+                    std::cerr<<char(byte>=32 && byte<=126?byte:'.');
+                }
+                std::cerr<<"\n";
+                dumpOutput();
                 return false;
             }
         }
@@ -100,7 +150,7 @@ bool exercise(Machine& machine,bool x86,bool realDisplay,Read read,Pc pc) {
        console.output.find("|.ZA.")==std::string::npos ||
        console.output.find(x86?"0100:20F0: ":"20F0: ")==std::string::npos)
         return false;
-    for(unsigned i=0;i<2000;++i)console.step();
+    if(!console.cursorReady(2,hexcol))return false;
     if(!console.screenText(2,0,prefix+"A5 5A 41 00 ") ||
        !console.screenText(2,asciicol,".ZA.") ||
        !console.screenText(17,0,x86?"0100:20F0: ":"20F0: "))return false;
@@ -111,11 +161,11 @@ bool exercise(Machine& machine,bool x86,bool realDisplay,Read read,Pc pc) {
     if(!console.key(0x0119,2,hexcol+3) || read(base)!=0xa5 ||
        !console.screenText(2,hexcol,"A5"))return false;
     if(!console.key('4',2,hexcol+4) || read(base+1)!=0x5a ||
-       !console.key('2',2,hexcol+6) || read(base+1)!=0x42 ||
+       !console.key('2',2,hexcol+6,Console::pos(2,hexcol+3)+"42"+Console::pos(2,asciicol+1)+"B") || read(base+1)!=0x42 ||
        !console.screenText(2,hexcol+3,"42") ||
        !console.screenText(2,asciicol+1,"B"))return false;
     if(!console.key(9,2,asciicol+2) ||
-       !console.key('x',2,asciicol+3) || read(base+2)!='x' ||
+       !console.key('x',2,asciicol+3,Console::pos(2,hexcol+6)+"78"+Console::pos(2,asciicol+2)+"x") || read(base+2)!='x' ||
        !console.screenText(2,hexcol+6,"78") ||
        !console.screenText(2,asciicol,".Bx."))return false;
     // Home and arrows; page keys preserve the current byte index.
@@ -134,7 +184,7 @@ bool exercise(Machine& machine,bool x86,bool realDisplay,Read read,Pc pc) {
     // D without an argument resumes both page and cursor.
     console.output.clear();
     console.type("D");
-    if(!console.until(Console::pos(2,asciicol+1)))return false;
+    if(!console.until(Console::pos(2,asciicol+1)) || !console.cursorReady(2,asciicol+1))return false;
     if(!console.key(9,2,hexcol+3) ||
        !console.key('A',2,hexcol+4))return false;
     console.output.clear();
@@ -145,7 +195,8 @@ bool exercise(Machine& machine,bool x86,bool realDisplay,Read read,Pc pc) {
     console.output.clear();
     console.type("D FFFF");
     if(!console.until(Console::pos(2,hexcol)) ||
-       console.output.find(x86?"0100:000F: ":"000F: ")==std::string::npos)return false;
+       console.output.find(x86?"0100:000F: ":"000F: ")==std::string::npos ||
+       !console.cursorReady(2,hexcol))return false;
     if(!console.key(0x0118,17,hexcol+45) ||
        !console.screenText(2,0,x86?"0100:FEFF: ":"FEFF: ") ||
        !console.key(0x0119,2,hexcol) ||
