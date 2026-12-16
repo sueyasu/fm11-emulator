@@ -51,6 +51,9 @@ private:
     std::vector<WORD> words_;
     Mode mode_=Mode::Stop;
     Position position_;
+    bool wav_=false;
+    std::vector<BYTE> wavBase_;
+    std::size_t wavSavedWords_=0;
     bool motor_=false,output_=false,dirty_=false,markPending_=false;
     std::uint64_t elapsedNs_=0,quantizationNs_=0,phase_=0,phaseHz_=0;
 };

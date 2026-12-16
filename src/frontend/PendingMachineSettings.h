@@ -88,7 +88,7 @@ public:
 
     void setMountedCassette(const std::string& path,bool record,MachineConfig& edited) {
         if(path.empty() && record)
-            throw std::invalid_argument("record mode requires a T77 image");
+            throw std::invalid_argument("record mode requires a cassette image");
         applied_.cmtImage=edited.cmtImage=path;
         applied_.cmtRecord=edited.cmtRecord=record;
     }
