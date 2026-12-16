@@ -1,4 +1,6 @@
 #include "CassetteDevice.h"
+#include "CassetteWav.h"
+#include <cctype>
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
@@ -77,27 +79,37 @@ std::vector<BYTE> CassetteDevice::encode(const std::vector<WORD>& words) {
 CassetteDevice CassetteDevice::open(const std::string& path,Mode mode) {
     CassetteDevice device;
     if(path.empty()) {
-        if(mode==Mode::Record)throw std::invalid_argument("record mode requires a T77 image path");
+        if(mode==Mode::Record)throw std::invalid_argument("record mode requires a cassette image path");
         return device;
     }
+    auto ext=std::filesystem::path(path).extension().string();
+    for(auto& ch:ext)ch=char(std::tolower(static_cast<unsigned char>(ch)));
+    device.wav_=ext==".wav";
     struct stat st{};
     const bool exists=::lstat(path.c_str(),&st)==0;
     if(!exists && errno!=ENOENT)ioError("stat cassette image");
     if(exists) {
         if(mode==Mode::Record && !S_ISREG(st.st_mode))
-            throw std::invalid_argument("record mode requires a regular T77 image");
+            throw std::invalid_argument("record mode requires a regular cassette image");
         if(!std::filesystem::is_regular_file(path))
             throw std::invalid_argument("cassette image must be a regular file");
         std::ifstream f(path,std::ios::binary|std::ios::ate);
         if(!f)throw std::runtime_error("cannot open cassette image: "+path);
         const auto size=f.tellg();
         if(size<0 || size>static_cast<std::streamoff>(maxImageBytes))
-            throw std::length_error("T77 image too large");
+            throw std::length_error("cassette image too large");
         std::vector<BYTE> bytes(static_cast<std::size_t>(size));
         f.seekg(0);
         if(!f.read(reinterpret_cast<char*>(bytes.data()),size))
             throw std::runtime_error("cannot read cassette image: "+path);
-        device.words_=decode(bytes);
+        device.wav_=cassette_wav::isWave(bytes);
+        device.words_=device.wav_?cassette_wav::decode(bytes):decode(bytes);
+        if(device.wav_ && mode==Mode::Record) {
+            if(!cassette_wav::appendable(bytes))
+                throw std::invalid_argument("WAV append requires standard 48 kHz mono 16-bit PCM; select a new WAV path");
+            device.wavBase_=std::move(bytes);
+            device.wavSavedWords_=device.words_.size();
+        }
     } else if(mode!=Mode::Record) {
         throw std::runtime_error("cassette image not found: "+path);
     }
@@ -213,6 +225,13 @@ void CassetteDevice::writeControl(BYTE value) {
 void CassetteDevice::flush() {
     if(!dirty_)return;
     if(motor_)throw std::logic_error("stop cassette before flushing");
-    saveAtomic(path_,encode(words_));
+    if(wav_) {
+        const std::vector<WORD> pending(words_.begin()+wavSavedWords_,words_.end());
+        auto bytes=cassette_wav::encode(pending);
+        if(!wavBase_.empty())bytes=cassette_wav::append(wavBase_,bytes);
+        saveAtomic(path_,bytes);
+        wavBase_=std::move(bytes);
+        wavSavedWords_=words_.size();
+    } else saveAtomic(path_,encode(words_));
     dirty_=false;
 }

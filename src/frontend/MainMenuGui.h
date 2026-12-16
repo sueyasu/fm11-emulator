@@ -406,7 +406,7 @@ public:
                 fm11::i18n::translate(record?"Open or create tape for recording...":"Open tape for playback..."),
                 settings.applied().cmtImage,[&settings,record](const std::string& path) {
                     settings.stageCmt({SettingsGui::CmtRequest::Action::Mount,path,record});
-                },"Tape images{.t77,.T77},All files{.*}");
+                },"Tape images (T77 / WAV){.t77,.T77,.wav,.WAV},All files{.*}");
         }
         if(pendingHdd_>=0) {
             const unsigned drive=static_cast<unsigned>(pendingHdd_);

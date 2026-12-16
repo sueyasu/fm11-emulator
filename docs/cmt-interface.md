@@ -333,3 +333,9 @@ with multiple recordings on the same tape and the CPU speed set to
 1x and the normal accelerated setting. Existing FM-family T77
 interoperability beyond the nominal test waveform and real hardware
 exchange remain unverified.
+
+## CMT-4: WAV interchange
+
+Playback detects RIFF/WAVE by content. Integer PCM (8/16/24/32-bit, mono or stereo, 8–192 kHz) is supported; stereo uses the first channel. The decoder uses peak-derived DC midpoint and hysteresis and converts transitions to cumulative 9 us pulse times. No FSK-specific decoding or noise filtering is applied. Weak/noisy or clipped real recordings may need external conditioning. Record to a new .wav path (case insensitive); output is 48 kHz mono signed 16-bit PCM at approximately -6 dBFS, with cumulative sample rounding. Existing WAV files are writable only with the canonical 44-byte PCM header and 48 kHz mono signed 16-bit samples; original samples are retained byte-for-byte. Other PCM layouts are playback-only. Each recording appends new samples and saves atomically at motor-off; T77 append behavior is unchanged. Both file types have a 64 MiB file limit. WAV output is synthesized square wave, not a model of the analog output circuit. Real hardware interchange requires validation.
+
+Interactive F-BASIC V4.0 T77 SAVE/LOAD was confirmed by the user after CMT-3, using explicit cassette selection (CAS0:). WAV interactive testing remains outstanding.
