@@ -475,9 +475,9 @@ int main(int argc,char** argv) {
         machine->reset();
         if(!testKanji && !config.cmtImage.empty()) {
             machine->systemBoard().mountCassette(config.cmtImage,
-                config.cmtRecord?CassetteDevice::Mode::Record:CassetteDevice::Mode::Play);
-            std::cerr<<"Mounted CMT ("<<(config.cmtRecord?"record":"play")
-                     <<"): "<<config.cmtImage<<"\n";
+                config.cmtReadOnly?CassetteDevice::Mode::Play:CassetteDevice::Mode::Auto);
+            if(config.cmtRecord)machine->systemBoard().seekCassetteEnd();
+            std::cerr<<"Mounted CMT: "<<config.cmtImage<<"\n";
         }
         if(testKanji) {
             machine->loadKanjiRomFile(fm11::resolveRom(kanjiPath,"kanji.bin"));
@@ -1011,8 +1011,7 @@ int main(int argc,char** argv) {
                         floppyPath.clear();
                         machine=std::make_unique<Machine>();
                         configureMachine(false);
-                        if(!config.cmtImage.empty() && !config.cmtRecord &&
-                           !oldConfig.cmtRecord && config.cmtImage==oldConfig.cmtImage)
+                        if(!config.cmtImage.empty() && config.cmtImage==oldConfig.cmtImage)
                             machine->systemBoard().seekCassette(oldTapePosition);
                         if(apply)configureSerial();
                         // Without a configuration change preserve the host
@@ -1265,18 +1264,23 @@ int main(int argc,char** argv) {
                             using Action=SettingsGui::CmtRequest::Action;
                             switch(tape->action) {
                             case Action::Mount:
-                                board.exchangeCassette(tape->path,tape->record?
-                                    CassetteDevice::Mode::Record:CassetteDevice::Mode::Play);
+                                board.exchangeCassette(tape->path,CassetteDevice::Mode::Auto);
                                 config.cmtImage=tape->path;
-                                config.cmtRecord=tape->record;
+                                config.cmtRecord=config.cmtReadOnly=false;
                                 break;
                             case Action::Eject:
                                 board.exchangeCassette({},CassetteDevice::Mode::Play);
                                 config.cmtImage.clear();
-                                config.cmtRecord=false;
+                                config.cmtRecord=config.cmtReadOnly=false;
                                 break;
                             case Action::Rewind:
                                 board.seekCassette({});
+                                break;
+                            case Action::Previous:
+                                board.seekCassetteRecord(false);
+                                break;
+                            case Action::Next:
+                                board.seekCassetteRecord(true);
                                 break;
                             case Action::End:
                                 board.seekCassetteEnd();

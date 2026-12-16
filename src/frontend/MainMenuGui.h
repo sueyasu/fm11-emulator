@@ -167,26 +167,23 @@ public:
                     const auto& path=settings.applied().cmtImage;
                     ImGui::TextWrapped("%s",path.empty()?fm11::i18n::translate("(no tape)"):path.c_str());
                     if(status.mounted) {
-                        ImGui::TextUnformatted(fm11::i18n::translate(status.record?"Record (append)":"Playback"));
-                        ImGui::TextUnformatted(fm11::i18n::translate(status.motor?"Motor on":"Motor off"));
-                        if(!status.record) {
-                            ImGui::Text(fm11::i18n::translate("Pulse position: %zu / %zu"),status.index,status.words);
-                            if(status.eof)ImGui::TextUnformatted(fm11::i18n::translate("End of tape"));
-                        }
+                        ImGui::TextUnformatted(fm11::i18n::translate(status.motor?
+                            (status.record?"Recording":"Playback"):"Motor off"));
+                        if(!status.writable)ImGui::TextUnformatted(fm11::i18n::translate("Read-only"));
+                        ImGui::Text(fm11::i18n::translate("Pulse position: %zu / %zu"),status.index,status.words);
+                        if(status.eof)ImGui::TextUnformatted(fm11::i18n::translate("End of tape"));
                     }
                     ImGui::Separator();
-                    if(ImGui::MenuItem(fm11::i18n::translate("Open tape for playback..."),nullptr,false,!status.motor))
+                    if(ImGui::MenuItem(fm11::i18n::translate("Open or create tape..."),nullptr,false,!status.motor))
                         pendingCmtChoose_=0;
-                    if(ImGui::MenuItem(fm11::i18n::translate("Open or create tape for recording..."),nullptr,false,!status.motor))
-                        pendingCmtChoose_=1;
                     const bool available=status.mounted && !status.motor;
-                    if(ImGui::MenuItem(fm11::i18n::translate("Playback (rewind)"),nullptr,false,available && status.record))
-                        settings.stageCmt({Action::Mount,path,false});
-                    if(ImGui::MenuItem(fm11::i18n::translate("Record (append)"),nullptr,false,available && !status.record))
-                        settings.stageCmt({Action::Mount,path,true});
-                    if(ImGui::MenuItem(fm11::i18n::translate("Rewind"),nullptr,false,available && !status.record))
+                    if(ImGui::MenuItem(fm11::i18n::translate("Rewind"),nullptr,false,available))
                         settings.stageCmt({Action::Rewind,{},false});
-                    if(ImGui::MenuItem(fm11::i18n::translate("Wind to end"),nullptr,false,available && !status.record))
+                    if(ImGui::MenuItem(fm11::i18n::translate("Previous recording"),nullptr,false,available && status.previous))
+                        settings.stageCmt({Action::Previous,{},false});
+                    if(ImGui::MenuItem(fm11::i18n::translate("Next recording"),nullptr,false,available && status.next))
+                        settings.stageCmt({Action::Next,{},false});
+                    if(ImGui::MenuItem(fm11::i18n::translate("Wind to end"),nullptr,false,available))
                         settings.stageCmt({Action::End,{},false});
                     if(ImGui::MenuItem(fm11::i18n::translate("Eject now"),nullptr,false,available))
                         settings.stageCmt({Action::Eject,{},false});
@@ -400,12 +397,11 @@ public:
                 },"Floppy images (D88 / D77 / RAW){.d88,.D88,.d77,.D77,.raw,.RAW,.img,.IMG,.dsk,.DSK,.2d,.2D,.2hd,.2HD,.bin,.BIN},All files{.*}");
         }
         if(pendingCmtChoose_>=0) {
-            const bool record=pendingCmtChoose_==1;
             pendingCmtChoose_=-1;
             if(filePicker_)filePicker_->open(window_,
-                fm11::i18n::translate(record?"Open or create tape for recording...":"Open tape for playback..."),
-                settings.applied().cmtImage,[&settings,record](const std::string& path) {
-                    settings.stageCmt({SettingsGui::CmtRequest::Action::Mount,path,record});
+                fm11::i18n::translate("Open or create tape..."),
+                settings.applied().cmtImage,[&settings](const std::string& path) {
+                    settings.stageCmt({SettingsGui::CmtRequest::Action::Mount,path,false});
                 },"Tape images (T77 / WAV){.t77,.T77,.wav,.WAV},All files{.*}");
         }
         if(pendingHdd_>=0) {

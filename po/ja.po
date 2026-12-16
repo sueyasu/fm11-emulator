@@ -484,3 +484,19 @@ msgstr "カセット操作に失敗しました"
 
 msgid "Cassette operation failed: "
 msgstr "カセット操作に失敗しました: "
+
+
+msgid "Open or create tape..."
+msgstr "テープを開く／作成..."
+
+msgid "Recording"
+msgstr "録音中"
+
+msgid "Read-only"
+msgstr "書き込み禁止"
+
+msgid "Previous recording"
+msgstr "前のデータの先頭へ"
+
+msgid "Next recording"
+msgstr "次のデータの先頭へ"

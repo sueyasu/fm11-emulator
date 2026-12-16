@@ -160,5 +160,64 @@ int main() {
     const auto twice=get(output);
     if(twice.size()!=extended.size()+40 ||
        !std::equal(extended.begin()+44,extended.end(),twice.begin()+44))return 34;
+    cfg.cmtRecord=false;
+    {std::ofstream f(config);f<<serializeMachineConfig(cfg);}
+    auto autoConfig=parseMachineConfigFile(config);
+    if(autoConfig.cmtRecord || autoConfig.cmtReadOnly)return 47;
+    {std::ofstream f(config);f<<"[cmt]\nmode = play\nimage = "<<target<<"\n";}
+    auto legacyPlay=parseMachineConfigFile(config);
+    if(!legacyPlay.cmtReadOnly || legacyPlay.cmtRecord)return 48;
+    // Unified transport: LOAD (motor only) is nondestructive, SAVE
+    // starts at the motor-start cursor, not the speculative read cursor.
+    for(const auto* ext:{".t77",".wav"}) {
+        const auto path=dir.path+"/auto"+ext;
+        auto tape=CassetteDevice::open(path,Mode::Auto);
+        auto save=[&](unsigned halfwaves) {
+            tape.writeControl(2);
+            for(unsigned i=0;i<halfwaves;++i) {
+                tape.advanceElapsed(414,1000000);
+                if(i+1<halfwaves)tape.writeControl(i%2?2:3);
+            }
+            tape.stopMotor();tape.flush();
+        };
+        save(1024);
+        // separate the two leaders with short pulses
+        tape.writeControl(2);tape.advanceElapsed(207,1000000);
+        tape.writeControl(3);tape.advanceElapsed(207,1000000);
+        tape.stopMotor();tape.flush();
+        save(1024);
+        if(!tape.eof() || !tape.writable())return 35;
+        auto after=get(path);
+        tape.rewind();tape.writeControl(2);tape.advanceElapsed(1000,1000000);
+        tape.stopMotor();tape.flush();
+        if(get(path)!=after)return 36;
+        tape.rewind();
+        if(!tape.canNext())return 37;
+        tape.seekRecord(true);
+        if(!tape.canPrevious())return 38;
+        tape.seekRecord(false);
+        auto begin=tape.position();
+        tape.rewind();
+        if(tape.position().index!=begin.index)return 39;
+        tape.writeControl(2);tape.advanceElapsed(90,1000000);
+        tape.writeControl(3);tape.advanceElapsed(90,1000000);
+        tape.stopMotor();tape.flush();
+        if(tape.eof() || get(path)==after)return 40;
+        // Unrecorded suffix and total tape duration are retained.
+        auto reopened=CassetteDevice::open(path,Mode::Auto);
+        if(!reopened.canNext())return 41;
+        const auto changed=get(path);
+        if(changed.size()!=after.size() && std::string(ext)==".wav")return 42;
+        if(std::string(ext)==".wav" &&
+           !std::equal(after.end()-4096,after.end(),changed.end()-4096))return 43;
+        if(std::string(ext)==".t77" &&
+           !std::equal(after.end()-1000,after.end(),changed.end()-1000))return 44;
+    }
+    auto readOnly=CassetteDevice::open(target,Mode::Auto);
+    if(readOnly.writable())return 45;
+    readOnly.writeControl(2);readOnly.advanceElapsed(414,1000000);
+    readOnly.writeControl(3);readOnly.advanceElapsed(414,1000000);
+    readOnly.stopMotor();readOnly.flush();
+    if(get(target)!=CassetteDevice::encode(expected))return 46;
     return 0;
 }

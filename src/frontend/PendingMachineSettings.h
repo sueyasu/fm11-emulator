@@ -91,6 +91,7 @@ public:
             throw std::invalid_argument("record mode requires a cassette image");
         applied_.cmtImage=edited.cmtImage=path;
         applied_.cmtRecord=edited.cmtRecord=record;
+        applied_.cmtReadOnly=edited.cmtReadOnly=false;
     }
 
 private:

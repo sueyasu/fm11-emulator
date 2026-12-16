@@ -20,6 +20,10 @@ tape_sum equ $146b
 chunk equ $146c
 rxdata equ $146d
 rxcount equ $146e
+label_present equ $146f
+label_name equ $1470
+skip_record equ $1478
+tape_version equ $1479
 
         org $0400
         lbra load_rest
@@ -505,9 +509,8 @@ save_command
         addd #1
         lbeq error
         std tape_len
-        lbsr skip_spaces
-        tsta
-        lbne error
+        lbsr parse_label
+        lbcs error
         lbsr tape_range
         lbcs error
         ldx #tape_saving_text
@@ -521,12 +524,18 @@ save_leader
         cmpu #0
         bne save_leader
         ldx #tape_magic
-        ldb #4
+        ldb #3
 save_magic
         lda ,x+
         lbsr tx_byte
         decb
         bne save_magic
+        lda #'3
+        tst label_present
+        beq save_version
+        inca
+save_version
+        lbsr tx_byte
         clr tape_sum
         ldx #tape_addr
         ldb #4
@@ -535,6 +544,16 @@ save_header
         lbsr tx_checked
         decb
         bne save_header
+        tst label_present
+        beq save_checksum
+        ldx #label_name
+        ldb #8
+save_name
+        lda ,x+
+        lbsr tx_checked
+        decb
+        bne save_name
+save_checksum
         lda tape_sum
         lbsr tx_byte
         ldd tape_len
@@ -586,27 +605,31 @@ load_command
         lbne error
         clr relocate
         lda ,x
-        lbeq load_start
+        beq load_label
         cmpa #$20
         lbne error
         lbsr skip_spaces
         tsta
-        lbeq load_start
+        beq load_label
+        cmpa #'@
+        beq load_label
         lbsr hex16
         lbcs error
         std tape_dest
         inc relocate
-        lbsr skip_spaces
-        tsta
-        lbne error
+load_label
+        lbsr parse_label
+        lbcs error
 load_start
         ldx #tape_loading_text
         lbsr puts
         lbsr tape_start
+load_next
+        clr skip_record
         lbsr rx_sync
         lbcs tape_error
         ldx #tape_magic
-        ldb #4
+        ldb #3
 load_magic
         lbsr rx_byte
         lbcs tape_error
@@ -614,6 +637,14 @@ load_magic
         lbne tape_error
         decb
         bne load_magic
+        lbsr rx_byte
+        lbcs tape_error
+        cmpa #'3
+        beq load_version
+        cmpa #'4
+        lbne tape_error
+load_version
+        sta tape_version
         clr tape_sum
         ldx #tape_addr
         ldb #4
@@ -623,10 +654,36 @@ load_header
         sta ,x+
         decb
         bne load_header
+        lda tape_version
+        cmpa #'4
+        beq load_name_start
+        lda label_present
+        sta skip_record
+        bra load_checksum
+load_name_start
+        ldx #label_name
+        ldb #8
+load_name
+        lbsr rx_checked
+        lbcs tape_error
+        tst label_present
+        beq load_name_advance
+        cmpa ,x
+        beq load_name_advance
+        inc skip_record
+load_name_advance
+        leax 1,x
+        decb
+        bne load_name
+load_checksum
         lbsr rx_byte
         lbcs tape_error
         cmpa tape_sum
         lbne tape_error
+        ldd tape_len
+        lbeq tape_error
+        tst skip_record
+        bne load_valid
         tst relocate
         beq load_range
         ldd tape_dest
@@ -671,6 +728,8 @@ load_data
         cmpa tape_sum
         lbne tape_error
 * Only commit this block after its checksum is verified.
+        tst skip_record
+        bne load_advance
         ldx #cache
         ldy tape_addr
         ldb chunk
@@ -682,9 +741,76 @@ load_copy
         decb
         bne load_copy
         sty tape_addr
+load_advance
         lbsr tape_advance
         lbne load_block
+        tst skip_record
+        lbne load_next
         lbra tape_ok
+
+* Optional @NAME, 1..8 characters, case insensitive. X points into
+* the command line, no label is represented by label_present=0.
+parse_label
+        clr label_present
+        ldy #label_name
+        ldb #8
+        lda #$20
+label_pad
+        sta ,y+
+        decb
+        bne label_pad
+        lbsr skip_spaces
+        tsta
+        beq label_ok
+        cmpa #'@
+        bne label_bad
+        leax 1,x
+        ldy #label_name
+        ldb #8
+label_char
+        lda ,x+
+        tsta
+        beq label_end
+        cmpa #$20
+        beq label_end
+        cmpa #'a
+        blo label_upper
+        cmpa #'z
+        bhi label_upper
+        anda #$df
+label_upper
+        cmpa #'_
+        beq label_store
+        cmpa #'-
+        beq label_store
+        cmpa #'0
+        blo label_bad
+        cmpa #'9
+        bls label_store
+        cmpa #'A
+        blo label_bad
+        cmpa #'Z
+        bhi label_bad
+label_store
+        tstb
+        beq label_bad
+        sta ,y+
+        decb
+        inc label_present
+        bra label_char
+label_end
+        tst label_present
+        beq label_bad
+        leax -1,x
+        lbsr skip_spaces
+        tsta
+        bne label_bad
+label_ok
+        andcc #$fe
+        rts
+label_bad
+        orcc #1
+        rts
 
 tape_range
         ldd tape_len
@@ -930,7 +1056,7 @@ rx_checked_done
         rts
 
 tape_magic
-        fcb 1,$3c,'M,'3
+        fcb 1,$3c,'M
 tape_saving_text
         fcc "CMT SAVE..."
         fcb 13,10,0
@@ -1148,9 +1274,9 @@ help_text
         fcb 13,10
         fcc "G addr       Go"
         fcb 13,10
-        fcc "LOAD [addr]  CMT load"
+        fcc "LOAD [addr] [@name] CMT load"
         fcb 13,10
-        fcc "SAVE a b     CMT save (inclusive)"
+        fcc "SAVE a b [@name] CMT save"
         fcb 13,10
         fcc "? or H       Help"
         fcb 13,10,0

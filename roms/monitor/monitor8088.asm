@@ -31,6 +31,10 @@ tape_sum equ 0x106b
 chunk equ 0x106c
 rxdata equ 0x106d
 rxcount equ 0x106e
+label_present equ 0x106f
+label_name equ 0x1070
+skip_record equ 0x1078
+tape_version equ 0x1079
 
     jmp short start
     nop
@@ -533,9 +537,8 @@ save_command:
     inc ax
     long_jcc jnz, error
     mov [tape_len],ax
-    call skip_spaces
-    test al,al
-    long_jcc jz, error
+    call parse_label
+    long_jcc jnc, error
     call tape_range
     long_jcc jnc, error
     mov ax,[selected]
@@ -549,17 +552,32 @@ save_command:
     call tx_bit
     loop .leader
     mov si,tape_magic
-    mov cx,4
+    mov cx,3
 .magic:
     mov al,[cs:si]
     inc si
     call tx_byte
     loop .magic
+    mov al,'3'
+    cmp byte [label_present],0
+    je .version
+    inc al
+.version:
+    call tx_byte
     mov byte [tape_sum],0
     mov ax,[tape_addr]
     call tx_word
     mov ax,[tape_len]
     call tx_word
+    cmp byte [label_present],0
+    je .checksum
+    mov si,label_name
+    mov cx,8
+.name:
+    lodsb
+    call tx_checked
+    loop .name
+.checksum:
     mov al,[tape_sum]
     call tx_byte
     mov ax,[tape_len]
@@ -612,29 +630,33 @@ load_command:
     mov byte [relocate],0
     mov al,[si]
     test al,al
-    jz .start
+    jz .label
     cmp al,' '
     long_jcc je, error
     call skip_spaces
     test al,al
-    jz .start
+    jz .label
+    cmp al,'@'
+    je .label
     call hex16
     long_jcc jnc, error
     mov [tape_dest],ax
     inc byte [relocate]
-    call skip_spaces
-    test al,al
-    long_jcc jz, error
+.label:
+    call parse_label
+    long_jcc jnc, error
 .start:
     mov ax,[selected]
     mov es,ax
     mov si,tape_loading_text
     call puts
     call tape_start
+.next:
+    mov byte [skip_record],0
     call rx_sync
     long_jcc jnc, tape_error
     mov si,tape_magic
-    mov cx,4
+    mov cx,3
 .magic:
     call rx_byte
     long_jcc jnc, tape_error
@@ -642,6 +664,14 @@ load_command:
     long_jcc je, tape_error
     inc si
     loop .magic
+    call rx_byte
+    long_jcc jnc, tape_error
+    cmp al,'3'
+    je .version
+    cmp al,'4'
+    long_jcc je, tape_error
+.version:
+    mov [tape_version],al
     mov byte [tape_sum],0
     call rx_word
     long_jcc jnc, tape_error
@@ -649,10 +679,34 @@ load_command:
     call rx_word
     long_jcc jnc, tape_error
     mov [tape_len],ax
+    cmp byte [tape_version],'4'
+    je .name_start
+    mov al,[label_present]
+    mov [skip_record],al
+    jmp .checksum
+.name_start:
+    mov si,label_name
+    mov cx,8
+.name:
+    call rx_checked
+    long_jcc jnc, tape_error
+    cmp byte [label_present],0
+    je .advance_name
+    cmp al,[si]
+    je .advance_name
+    inc byte [skip_record]
+.advance_name:
+    inc si
+    loop .name
+.checksum:
     call rx_byte
     long_jcc jnc, tape_error
     cmp al,[tape_sum]
     long_jcc je, tape_error
+    cmp word [tape_len],0
+    long_jcc jne, tape_error
+    cmp byte [skip_record],0
+    jne .valid
     cmp byte [relocate],0
     je .range
     mov ax,[tape_dest]
@@ -662,6 +716,7 @@ load_command:
     long_jcc jnc, tape_error
     call load_guard
     long_jcc jnc, tape_error
+.valid:
     mov ax,[tape_len]
     mov [tape_left],ax
     mov di,[tape_addr]
@@ -685,6 +740,8 @@ load_command:
     long_jcc jnc, tape_error
     cmp al,[tape_sum]
     long_jcc je, tape_error
+    cmp byte [skip_record],0
+    jne .advance
     mov si,cache
     xor cx,cx
     mov cl,[chunk]
@@ -695,9 +752,75 @@ load_command:
     long_jcc je, tape_error
     inc di
     loop .copy
+.advance:
     call tape_advance
     long_jcc jz, load_command.block
+    cmp byte [skip_record],0
+    long_jcc je, load_command.next
     jmp tape_ok
+
+; Optional @NAME, 1..8 ASCII characters, case insensitive.
+; Do not use ES (the selected load/save segment).
+parse_label:
+    mov byte [label_present],0
+    mov bx,label_name
+    mov cx,8
+.pad:
+    mov byte [bx],' '
+    inc bx
+    loop .pad
+    call skip_spaces
+    test al,al
+    jz .ok
+    cmp al,'@'
+    jne .bad
+    inc si
+    mov bx,label_name
+    mov cx,8
+.char:
+    lodsb
+    test al,al
+    jz .end
+    cmp al,' '
+    je .end
+    cmp al,'a'
+    jb .upper
+    cmp al,'z'
+    ja .upper
+    and al,0xdf
+.upper:
+    cmp al,'_'
+    je .store
+    cmp al,'-'
+    je .store
+    cmp al,'0'
+    jb .bad
+    cmp al,'9'
+    jbe .store
+    cmp al,'A'
+    jb .bad
+    cmp al,'Z'
+    ja .bad
+.store:
+    jcxz .bad
+    mov [bx],al
+    inc bx
+    dec cx
+    inc byte [label_present]
+    jmp .char
+.end:
+    cmp byte [label_present],0
+    je .bad
+    dec si
+    call skip_spaces
+    test al,al
+    jnz .bad
+.ok:
+    clc
+    ret
+.bad:
+    stc
+    ret
 
 tape_range:
     mov ax,[tape_len]
@@ -1032,7 +1155,7 @@ rx_word:
 .done:
     ret
 
-tape_magic: db 1,0x3c,'M3'
+tape_magic: db 1,0x3c,'M'
 tape_saving_text: db 'CMT SAVE...',13,10,0
 tape_loading_text: db 'CMT LOAD...',13,10,0
 tape_ok_text: db 'CMT OK ',0
@@ -1248,8 +1371,8 @@ help_text: db 'D [addr]     Screen dump/edit',13,10
            db 'E addr byte  Edit byte',13,10
            db 'G addr       Go',13,10
            db 'S segment    Select segment',13,10
-           db 'LOAD [addr]  CMT load',13,10
-           db 'SAVE a b     CMT save (inclusive)',13,10
+           db 'LOAD [addr] [@name] CMT load',13,10
+           db 'SAVE a b [@name] CMT save',13,10
            db '? or H       Help',13,10,0
 error_text: db '?',13,10,0
 screen_title: db 'MEMORY DUMP / EDIT',0
