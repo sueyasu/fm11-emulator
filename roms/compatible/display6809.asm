@@ -464,8 +464,14 @@ wait_cmd
         bne     ack_wait
         lda     ctl
         bita    #1
-        beq     ready
-        bra     wait_cmd
+        bne     wait_cmd
+* HALT may have interrupted the idle scan after the mailbox check
+* but before the AFE0 read. On release, a new request can already
+* be present while FD05 is BUSY. Dispatch it before publishing
+* READY; otherwise the main CPU may overwrite an unprocessed command.
+        lda     mail+2
+        bne     dispatch_cmd
+        bra     ready
 ack_wait
 idle_wait
 * Legacy host idle hint is needed only while polling for FD04 ACK.

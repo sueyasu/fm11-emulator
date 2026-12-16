@@ -101,6 +101,38 @@ int main(int argc,char** argv) {
         auto out=[&](BYTE c){call(0x12,c);};
         auto go=[&](BYTE x,BYTE y){out(0x12);out(x);out(y);};
         const auto& d=m.displaySubsystem();
+        // Force HALT precisely between the last mailbox check and the
+        // idle AFE0 read. Find LDA >$AFE0 / BITA #1 by opcode, rather
+        // than pinning the compatible firmware's ROM address.
+        out(0x0c);
+        auto& sub=m.systemBoard().displayCpu();
+        bool atIdleRead=false;
+        for(unsigned i=0;i<2000;++i) {
+            const auto pc=sub.pc();
+            if(main->readCpu(0xfd05)==0 &&
+               m.displayMemory(pc)==0xb6 &&
+               m.displayMemory(pc+1)==0xaf &&
+               m.displayMemory(pc+2)==0xe0 &&
+               m.displayMemory(pc+3)==0x85 &&
+               m.displayMemory(pc+4)==0x01) {
+                atIdleRead=true;
+                break;
+            }
+            // Wake the READY wait through a normal periodic NMI,
+            // without changing FD05 (unlike a commandless HALT).
+            if(!sub.executeOne())
+                sub.advanceNmiTime(DisplayCpu6809::nmiPeriodNs);
+        }
+        if(!atIdleRead) {
+            std::cerr<<"Could not reach READY idle AFE0 read\n";
+            return 800;
+        }
+        out('Q');
+        if(m.displaySharedByte(2)!=0 || d.textByte(0)!='Q') {
+            std::cerr<<"Premature display READY after HALT during idle scan\n";
+            return 801;
+        }
+        out(0x0c);
         // The Japanese CP/M-86 loader sends command 24h and reads
         // FC83..FC85. FC83 bits 5 and 6 select Japanese/400-line
         // initialization and ultimately the full-width boot banner.
