@@ -37,6 +37,7 @@ struct MachineConfig {
     CpuType main8088Cpu=CpuType::I8088;
     std::uint64_t main8088ClockHz=8000000;
     std::string main8088Rom=bundledRom;
+    std::string main8088OptionRom; // empty selects RAM (J1 open)
     enum class MainSelection { Cpu6809, Cpu8088 };
     MainSelection mainSelected=MainSelection::Cpu6809;
     bool z80Installed=true;

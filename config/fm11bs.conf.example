@@ -1,7 +1,7 @@
 # FM-11 BS: 8088 main CPU, 6809 display subsystem only.
 
 # Boot ROM device search switches (FD23, active-low).
-# Enabled devices are tried in hardware priority: HDD, 2HD, then 2D.
+# Enabled devices are tried in hardware priority: HDD, 2HD, 2D, then ROM (standard ROM; bubble unsupported).
 # This affects boot eligibility, not whether media are mounted.
 [DIPSW]
 main_cpu = 8088
@@ -9,6 +9,7 @@ main_cpu = 8088
 2HD_FDD = false
 HDD = false
 boot_drive = 0          # BootLoader SW1-2: physical unit 0..3 for all boot media
+rom_boot = false        # BootLoader SW4 (standard boot ROM only)
 
 # Installed RAM of the FM-11 main CPU, in 128 KiB increments.
 # Valid: 128, 256, 384, 512, 640, 768, 896, 1024 (default).
@@ -30,6 +31,8 @@ installed = true
 cpu = 8088
 clock_hz = 8000000
 rom = builtin
+# Empty selects RAM; an image selects the F0000h..FEFFFh option ROM (J1).
+option_rom =
 
 [optional_cpu]
 type = none

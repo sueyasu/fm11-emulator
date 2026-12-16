@@ -367,6 +367,7 @@ private:
     void roms() {
         fileEntry(fm11::i18n::translate("6809 boot ROM"),edited_.main6809Rom,"ROM files{.bin,.rom},.*","Change");
         fileEntry(fm11::i18n::translate("8088 boot ROM"),edited_.main8088Rom,"ROM files{.bin,.rom},.*","Change");
+        fileEntry(fm11::i18n::translate("8088 option ROM"),edited_.main8088OptionRom,"ROM files{.bin,.rom},.*","Change");
         fileEntry(fm11::i18n::translate("ROM boot card image"),edited_.romCardImage,"ROM files{.bin,.rom},.*","Change");
         fileEntry(fm11::i18n::translate("Display CPU ROM"),edited_.displayRom,"ROM files{.bin,.rom},.*","Change");
         fileEntry(fm11::i18n::translate("ANK ROM"),edited_.ankRom,"ROM files{.bin,.rom},.*","Change");
@@ -413,7 +414,7 @@ private:
         ImGui::Checkbox(fm11::i18n::translate("Boot from HDD"),&edited_.bootHdd);
         range(fm11::i18n::translate("Boot drive"),edited_.dipBootDrive,0,3);
         ImGui::Checkbox(fm11::i18n::translate("Bubble boot (not implemented)"),&edited_.dipBootBubble);
-        ImGui::Checkbox(fm11::i18n::translate("ROM boot (standard 6809 ROM)"),&edited_.dipBootRom);
+        ImGui::Checkbox(fm11::i18n::translate("ROM boot (standard ROM)"),&edited_.dipBootRom);
         bool cd=edited_.dipSerialCd==MachineConfig::SerialCd::CdAndDsr;
         if(ImGui::Checkbox(fm11::i18n::translate("Require CD/DSR"),&cd))
             edited_.dipSerialCd=cd?MachineConfig::SerialCd::CdAndDsr:MachineConfig::SerialCd::Ignore;

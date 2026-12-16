@@ -372,6 +372,10 @@ int main(int argc,char** argv) {
                     if(!rom8088.empty())mainCpu->bus().loadBootRomFile(fm11::resolveRom(rom8088,"boot8088.bin"));
                     else if(config.mainSelected==MachineConfig::MainSelection::Cpu8088)
                         throw std::invalid_argument("selected 8088 card requires [main_8088].rom or --main-rom/--8088-rom");
+                    if(!config.main8088OptionRom.empty()) {
+                        mainCpu->bus().loadOptionRomFile(config.main8088OptionRom);
+                        std::cerr<<"Installed 8088 option ROM: "<<config.main8088OptionRom<<"\n";
+                    }
                     cpu8088Index=machine->addBoard(std::move(mainCpu));
                     machine->set8088ClockHz(config.main8088ClockHz);
                     main8088Enabled=true;

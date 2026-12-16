@@ -21,7 +21,7 @@ int main() {
     cfg.main6809Installed=true; cfg.main6809Cpu=CpuType::HD6309;
     cfg.main6809ClockHz=3000000;cfg.main6809Rom="main6809.rom";
     cfg.main8088Installed=true;cfg.main8088Cpu=CpuType::NECV20;
-    cfg.main8088ClockHz=8000000;cfg.main8088Rom="main8088.rom";
+    cfg.main8088ClockHz=8000000;cfg.main8088Rom="main8088.rom";cfg.main8088OptionRom="option.rom";
     cfg.mainSelected=MachineConfig::MainSelection::Cpu8088;
     cfg.z80Installed=true;cfg.z80ClockHz=4000000;
     cfg.displayCpu=CpuType::HD6309;cfg.displayClockHz=3000000;
@@ -49,6 +49,7 @@ int main() {
     if(::stat(local.c_str(),&metadata)!=0 || (metadata.st_mode&0777)!=0600)return 4;
     auto roundtrip=loadMachineConfig();
     if(!roundtrip.dipBootRom || !roundtrip.dipBootBubble)return 28;
+    if(roundtrip.main8088OptionRom!=cfg.main8088OptionRom || !MachineConfig{}.main8088OptionRom.empty())return 36;
     if(serializeMachineConfig(roundtrip)!=serializeMachineConfig(cfg))return 5;
     if(roundtrip.mainSpeed!=7 || roundtrip.mainIdleHint || roundtrip.displaySpeed!=0 || roundtrip.displaySpeedLimit!=12 ||
        roundtrip.displayIdle!=DisplayIdleDetector::Mode::Off)return 19;
@@ -69,7 +70,7 @@ int main() {
     catch(const std::invalid_argument&) {}
 
     // Atomic overwrite, no stale values from the old version.
-    cfg.ramKiB=1024;cfg.floppy2d[0].clear();cfg.hddImages[0].clear();cfg.hddImages[3].clear();
+    cfg.ramKiB=1024;cfg.main8088OptionRom.clear();cfg.floppy2d[0].clear();cfg.hddImages[0].clear();cfg.hddImages[3].clear();
     saveUserMachineConfig(cfg);
     roundtrip=loadMachineConfig();
     if(serializeMachineConfig(roundtrip)!=serializeMachineConfig(cfg))return 6;
