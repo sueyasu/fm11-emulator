@@ -3,13 +3,14 @@
 The FM-11 AD2+ manual worksheet defines three banks: BootLoader (8
 switches), Communication (8), and System Select (4). Only meaningful,
 configurable settings are exposed in `[DIPSW]`; reserved positions
-(BootLoader SW3/4, Communication SW1, System Select SW3) are omitted.
+(BootLoader SW3, Communication SW1, System Select SW3) are omitted.
 The System Select SW4 printer switch is specified as **always o** in the
 manual, so it is not exposed as a variable setting.
 
 | Bank | Switches | Configuration |
 | --- | --- | --- |
 | BootLoader | SW1-2 | `boot_drive = 0..3` |
+| BootLoader | SW4 | `rom_boot = true|false` |
 | BootLoader | SW5 | `bubble = true|false` |
 | BootLoader | SW6,7,8 | existing `2D_FDD`, `2HD_FDD`, `HDD` |
 | Communication | SW2 | `serial_cd = ignore|cd_dsr` |
@@ -23,6 +24,7 @@ Example:
 [DIPSW]
 boot_drive = 0
 bubble = false
+rom_boot = false
 2D_FDD = true
 2HD_FDD = false
 HDD = false
@@ -58,6 +60,7 @@ HDD attempt falls back to the selected floppy unit, not another HDD.
 The 6809 IPL receives the medium bits ORed with the unit in FFEAh;
 the 8088 IPL receives BL=medium, BH=unit and the unit in 0F85h.
 No drive remapping is performed; an OS IPL must itself support the selected drive.
+`rom_boot` clears FD23 bit 3 (active low); see [ROM boot](rom-boot.md). The compatible bootstrap does not yet support this medium.
 The remaining unrelated DIP keys do not yet affect FD23, 200/400-line
 hardware mode, or printer.
 Previously supported keys keep their current behavior, including

@@ -307,8 +307,8 @@ msgstr "起動ドライブ"
 msgid "Bubble boot (not implemented)"
 msgstr "バブルメモリから起動（未実装）"
 
-msgid "ROM boot (not implemented)"
-msgstr "ROMから起動（未実装）"
+msgid "ROM boot (standard 6809 ROM)"
+msgstr "ROM起動（標準6809 ROM）"
 
 msgid "Require CD/DSR"
 msgstr "CD/DSR を要求"
@@ -432,3 +432,6 @@ msgstr "表示倍率のエラー"
 
 msgid "Scale applied, but save failed: "
 msgstr "倍率を適用しましたが、保存できませんでした："
+
+msgid "ROM boot card image"
+msgstr "ROMブートカードイメージ"

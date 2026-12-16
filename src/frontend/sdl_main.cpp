@@ -399,6 +399,12 @@ int main(int argc,char** argv) {
                         // CLI overrides the selected controller and physical drive.
                         (floppyChannel?paths2hd:paths2d)[floppyDrive]=floppyPath;
                     }
+                    if(!config.romCardImage.empty()) {
+                        if(std::any_of(paths2d.begin(),paths2d.end(),[](const auto& path){return !path.empty();}))
+                            throw std::invalid_argument("ROM card and 2D FDD share a slot; eject all 2D media first");
+                        machine->systemBoard().romBootCard().loadFile(config.romCardImage);
+                        std::cerr<<"Mounted ROM card: "<<config.romCardImage<<"\n";
+                    }
                     liveFloppies=std::make_shared<LiveFloppyMounts>(floppy,imageSync);
                     liveFloppies->installWriters();
                     for(unsigned channel=0;channel<2;++channel) {
@@ -564,6 +570,7 @@ int main(int argc,char** argv) {
             (floppyChannel?effectiveConfig.floppy2hd:effectiveConfig.floppy2d)[floppyDrive]=floppyPath;
         if(bootDipOverridden) {
             effectiveConfig.dipBootDrive=(~bootDip)&3u;
+            effectiveConfig.dipBootRom=(bootDip&0x08)==0;
             effectiveConfig.boot2dFdd=(bootDip&0x20)==0;
             effectiveConfig.boot2hdFdd=(bootDip&0x40)==0;
             effectiveConfig.bootHdd=(bootDip&0x80)==0;
@@ -1203,6 +1210,8 @@ int main(int argc,char** argv) {
                             if(!liveFloppies)
                                 throw std::runtime_error("no FDD controller has been initialized");
                             auto bus=machine->lockMainBus();
+                            if(request->channel==0 && !request->path.empty() && machine->systemBoard().romBootCard().installed())
+                                throw std::runtime_error("2D FDD unavailable while ROM card is installed");
                             const bool aborted=liveFloppies->exchange(
                                 request->channel,request->drive,request->path);
                             if(aborted) {

@@ -171,7 +171,7 @@ MachineConfig parseMachineConfigFile(const std::string& path) {
                 if(section!="main" && section!="main_cpu" && section!="main_6809" &&
                    section!="main_8088" && section!="optional_cpu" &&
                    section!="display_cpu" && section!="floppy_2d" &&
-                   section!="floppy_2hd" && section!="hdd" &&
+                   section!="floppy_2hd" && section!="hdd" && section!="rom_card" &&
                    section!="boot" && section!="DIPSW" &&
                    section!="display" && section!="memory" && section!="serial" && section!="floppy" && section!="frontend")
                     throw std::invalid_argument("unknown section ["+section+"]");
@@ -261,6 +261,9 @@ MachineConfig parseMachineConfigFile(const std::string& path) {
                     else if(value=="z80")cfg.z80Installed=true;
                     else throw std::invalid_argument("optional_cpu.type must be none or z80");
                 } else if(key=="clock_hz")cfg.z80ClockHz=clockHz(value);
+                else handled=false;
+            } else if(section=="rom_card") {
+                if(key=="image")cfg.romCardImage=value;
                 else handled=false;
             } else if(section=="floppy_2d" || section=="floppy_2hd") {
                 // Each section maps a physical drive index to a host image.
@@ -415,7 +418,7 @@ std::string serializeMachineConfig(const MachineConfig& cfg) {
         return value;
     };
     for(const auto& name:{cfg.main6809Rom,cfg.main8088Rom,cfg.displayRom,
-                          cfg.ankRom,cfg.kanjiRom,cfg.kanji2Rom,cfg.serial0})
+                          cfg.ankRom,cfg.kanjiRom,cfg.kanji2Rom,cfg.serial0,cfg.romCardImage})
         validPath(name);
     for(const auto& path:cfg.floppy2d)validPath(path);
     for(const auto& path:cfg.floppy2hd)validPath(path);
@@ -461,7 +464,7 @@ std::string serializeMachineConfig(const MachineConfig& cfg) {
        <<"\nserial_mode = "<<(cfg.dipSerialMode==MachineConfig::SerialMode::Async?"async":"sync")
        <<"\nserial_baud_sw4_8 = "<<cfg.dipSerialBaudSwitches
        <<"\ndisplay_lines = "<<cfg.dipSystemDisplayLines<<"\n\n"
-       <<"[floppy_2d]\n";
+       <<"[rom_card]\nimage = "<<cfg.romCardImage<<"\n\n[floppy_2d]\n";
     for(unsigned i=0;i<4;++i)out<<"drive"<<i<<" = "<<cfg.floppy2d[i]<<"\n";
     out<<"\n[floppy_2hd]\n";
     for(unsigned i=0;i<4;++i)out<<"drive"<<i<<" = "<<cfg.floppy2hd[i]<<"\n";
