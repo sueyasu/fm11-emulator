@@ -157,11 +157,21 @@ public:
     }
     // Visible character-cell input; frontend pixel mapping is independent.
     void setDisplayLightPen(bool pressed,unsigned column=0,unsigned row=0) {
+        bool changed;
         {
             auto guard=lockDisplay();
-            mainBoard_->displaySubsystem().setLightPen(pressed,column,row);
+            changed=mainBoard_->displaySubsystem().setLightPen(pressed,column,row);
         }
-        if(displayWorker_)displayWorker_->notify();
+        if(changed && displayWorker_)displayWorker_->notify();
+    }
+    // Optical target supplied by the SDL frontend (delayed capture).
+    void setDisplayPointerLightPen(bool pressed,unsigned column=0,unsigned row=0) {
+        bool changed;
+        {
+            auto guard=lockDisplay();
+            changed=mainBoard_->displaySubsystem().setPointerLightPen(pressed,column,row);
+        }
+        if(changed && displayWorker_)displayWorker_->notify();
     }
     DisplaySubsystem::VideoSnapshot captureDisplayVideo() const {return mainBoard_->displaySubsystem().captureVideo();}
     DisplayBitmap::Frame captureDisplayFrame(bool highResolution=false) const {

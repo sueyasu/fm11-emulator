@@ -18,6 +18,9 @@ int main() {
     if(userMachineConfigPath()!=(home/".config/fm11emu/fm11emu.conf").string())return 3;
 
     MachineConfig cfg;
+    if(!cfg.cmtEnabled || !cfg.printerEnabled || cfg.lightPenEnabled)return 37;
+    cfg.cmtEnabled=false;cfg.printerEnabled=false;cfg.lightPenEnabled=true;
+    cfg.cmtImage="saved.t77";cfg.printerOutput="saved.raw";
     cfg.main6809Installed=true; cfg.main6809Cpu=CpuType::HD6309;
     cfg.main6809ClockHz=3000000;cfg.main6809Rom="main6809.rom";
     cfg.main8088Installed=true;cfg.main8088Cpu=CpuType::NECV20;
@@ -48,6 +51,8 @@ int main() {
     struct stat metadata{};
     if(::stat(local.c_str(),&metadata)!=0 || (metadata.st_mode&0777)!=0600)return 4;
     auto roundtrip=loadMachineConfig();
+    if(roundtrip.cmtEnabled || roundtrip.printerEnabled || !roundtrip.lightPenEnabled ||
+       roundtrip.cmtImage!="saved.t77" || roundtrip.printerOutput!="saved.raw")return 38;
     if(!roundtrip.dipBootRom || !roundtrip.dipBootBubble)return 28;
     if(roundtrip.main8088OptionRom!=cfg.main8088OptionRom || !MachineConfig{}.main8088OptionRom.empty())return 36;
     if(serializeMachineConfig(roundtrip)!=serializeMachineConfig(cfg))return 5;

@@ -35,8 +35,21 @@ for host-pointer use: exact beam timing, brightness-dependent detection,
 electrical switch behavior and retrigger timing are not verified against
 physical FM-11 hardware.
 
+The raw device API is kept for diagnostics; SDL uses
+`Machine::setDisplayPointerLightPen()` for an optical target.
+F-BASIC V5.0 L1 initializes RAM at FC0C/FC0D to 8/9 and subtracts
+those character-cell counts for 40/80-column modes, wrapping X
+and decrementing Y on underflow. Both ROMs yielded the same
+uncompensated coordinates in the interactive test. The pointer
+path therefore models a delayed capture of 8/9 cells, advancing
+the row and wrapping within the visible raster before forming the
+normal CRTC latch. Other widths retain the uncalibrated mapping.
+This is an inferred compatibility model, not a measured physical
+delay or a guest-specific memory patch. The raw API still accepts
+the actual visible latch target, with no delay added.
+
 Host input updates the device under the display bus lock, waking the
-display worker. The normal sub-CPU FIRQ path handles delivery, including
+display worker only when contact or the captured address changes. The normal sub-CPU FIRQ path handles delivery, including
 when the main CPU type is changed.
 
 ## Verification
@@ -85,13 +98,22 @@ blocking keyboard reads and CRTC selector preservation.
 
 ## SDL mouse input (LP-1D)
 
+In Settings → Hardware, enable Light pen and Apply → Reset
+(or set `[hardware] light_pen = true` in the INI). Default is disabled.
+A disabled pen does not receive mouse events. The guest ROM command
+interface remains present and reports no contact. CMT and printer
+have independent enable switches, both defaulting to enabled for
+existing configuration compatibility; when disabled, their saved
+paths are retained but not opened, and their File menu entries are
+disabled until enabled and reset.
+
 In the running emulator, press the left mouse button inside the guest
 screen to make contact. Drag with the button held to change position;
 release it to end contact. Hovering and other mouse buttons do not
 generate pen events. Leaving the screen (including its outline), losing
 focus, resizing, pausing, resetting or opening menus/settings/file
 dialogs releases contact. After cancellation a new press is required;
-dragging in from outside never activates the pen. No new setting or
+dragging in from outside never activates the pen. No
 main-CPU-specific input path is needed. Both standard and compatible
 display ROMs use the same emulated hardware.
 
@@ -108,3 +130,16 @@ gesture cancellation and actual device delivery. Interactive SDL
 operation should additionally be checked locally with both renderers
 and a guest program that uses the pen. The model still represents
 character-cell precision rather than pixel-level optical detection.
+
+Mouse input is SDL-event-driven, not continuously sampled. Stationary
+cell movement does not wake the sub-CPU repeatedly. A guest BASIC
+`GOTO` loop (including an INKEY$ polling loop) itself keeps the main CPU
+busy, independent of whether pen input is enabled. Use per-thread
+load to distinguish main-CPU execution from sub-CPU or SDL input load.
+
+For the F-BASIC V5.0 L1 interactive test in 80x25 text / 640x400
+graphics mode, keep the existing working PEN event handler and change
+its PSET coordinates to `X*8+4` and `Y*16+8` (cell centre). Do not
+add the previous horizontal calibration offset. Check all four edges,
+including the last row, with each ROM. Pause/Break is mapped to the
+guest BREAK event so the running BASIC test can be interrupted.

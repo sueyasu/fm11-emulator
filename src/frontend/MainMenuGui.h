@@ -122,7 +122,7 @@ public:
     // ImGui hover delays, keyboard navigation and modal input keep working.
     bool wantsContinuousFrames() const {return continuousFrames_;}
 
-    void render(SettingsGui& settings,bool& paused,bool& running,double aspect,double scale,double maxScale) {
+    void render(SettingsGui& settings,const MachineConfig& effective,bool& paused,bool& running,double aspect,double scale,double maxScale) {
         ImGui::SetCurrentContext(context_);
         if(gl_) {
             if(SDL_GL_MakeCurrent(window_,gl_)!=0)
@@ -135,7 +135,7 @@ public:
             // Use the real bar height, including any ImGui layout adjustment.
             menuHeight_=static_cast<int>(std::ceil(ImGui::GetWindowHeight()));
             if(ImGui::BeginMenu(fm11::i18n::translate("File"))) {
-                if(ImGui::BeginMenu(fm11::i18n::translate("Printer"))) {
+                if(ImGui::BeginMenu(fm11::i18n::translate("Printer"),effective.printerEnabled)) {
                     const auto status=settings.printerStatus();
                     const auto& path=settings.printerPath();
                     ImGui::TextWrapped("%s",status.connected?path.c_str():
@@ -222,7 +222,7 @@ public:
                     }
                     ImGui::EndMenu();
                 }
-                if(ImGui::BeginMenu(fm11::i18n::translate("Cassette (CMT)"))) {
+                if(ImGui::BeginMenu(fm11::i18n::translate("Cassette (CMT)"),effective.cmtEnabled)) {
                     using Action=SettingsGui::CmtRequest::Action;
                     const auto status=settings.cmtStatus();
                     const auto& path=settings.applied().cmtImage;

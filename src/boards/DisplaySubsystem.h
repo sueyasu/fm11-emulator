@@ -164,12 +164,13 @@ public:
     // CRTC MA; AFE6 bit 1 supplies the remaining address bit.
     // A press or a change in the latched cell requests a sub-CPU FIRQ.
     // Release (including outside the active grid) retains the last address.
-    void setLightPen(bool pressed,unsigned column=0,unsigned row=0) {
+    bool setLightPen(bool pressed,unsigned column=0,unsigned row=0) {
         const unsigned columns=unsigned(crtcRegisters_[1])*2u;
         const unsigned rows=crtcRegisters_[6];
         if(!pressed || column>=columns || row>=rows) {
+            const bool changed=lightPenContact_;
             lightPenContact_=false;
-            return;
+            return changed;
         }
         const unsigned ma=(crtcStartAddress_+row*unsigned(crtcRegisters_[1])+
                            column/2u)&0x3fffu;
@@ -181,6 +182,22 @@ public:
         crtcRegisters_[16]=BYTE(ma>>8);
         crtcRegisters_[17]=BYTE(ma);
         if(changed)subFirqLatch_|=0x80;
+        return changed;
+    }
+    // A host pointer marks the optical target, not the delayed CRTC
+    // capture. F-BASIC V5 initializes its 40/80-column correction to
+    // 8/9 character cells respectively. Model this observed ABI at the
+    // pointer-to-device boundary, not in either guest ROM or raw latch API.
+    // Wrap at the visible raster's end; actual beam/blanking timing has
+    // not been measured on physical hardware.
+    bool setPointerLightPen(bool pressed,unsigned column=0,unsigned row=0) {
+        const unsigned columns=unsigned(crtcRegisters_[1])*2u;
+        const unsigned rows=crtcRegisters_[6];
+        if(!pressed || column>=columns || row>=rows)
+            return setLightPen(false);
+        const unsigned delay=columns==40?8u:columns==80?9u:0u;
+        const unsigned cell=(row*columns+column+delay)%(columns*rows);
+        return setLightPen(true,cell%columns,cell/columns);
     }
     // The system board selects one interrupt destination for the keyboard.
     // These callbacks run under the display bus lock, like the sub I/O.

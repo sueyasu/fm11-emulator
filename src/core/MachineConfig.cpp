@@ -173,7 +173,7 @@ MachineConfig parseMachineConfigFile(const std::string& path) {
                    section!="display_cpu" && section!="floppy_2d" &&
                    section!="floppy_2hd" && section!="hdd" && section!="rom_card" && section!="cmt" && section!="printer" && section!="bubble" &&
                    section!="boot" && section!="DIPSW" &&
-                   section!="display" && section!="memory" && section!="serial" && section!="floppy" && section!="frontend")
+                   section!="display" && section!="memory" && section!="serial" && section!="floppy" && section!="frontend" && section!="hardware")
                     throw std::invalid_argument("unknown section ["+section+"]");
                 continue;
             }
@@ -192,6 +192,11 @@ MachineConfig parseMachineConfigFile(const std::string& path) {
                 else if(key=="ja_font_family")ja.family=fontName(value);
                 else if(key=="ja_font_style")ja.style=fontName(value);
                 else if(key=="ja_font_size")ja.size=fontSize(value);
+                else handled=false;
+            } else if(section=="hardware") {
+                if(key=="cmt")cfg.cmtEnabled=boolean(value);
+                else if(key=="printer")cfg.printerEnabled=boolean(value);
+                else if(key=="light_pen")cfg.lightPenEnabled=boolean(value);
                 else handled=false;
             } else if(section=="DIPSW") {
                 if(key=="main_cpu") {
@@ -507,6 +512,9 @@ std::string serializeMachineConfig(const MachineConfig& cfg) {
     out<<"\n[bubble]\n";
     for(unsigned i=0;i<4;++i)out<<"drive"<<i<<" = "<<cfg.bubbleImages[i]<<"\n";
     out<<"\n[printer]\noutput = "<<cfg.printerOutput<<"\n";
+    out<<"\n[hardware]\ncmt = "<<(cfg.cmtEnabled?"true":"false")
+       <<"\nprinter = "<<(cfg.printerEnabled?"true":"false")
+       <<"\nlight_pen = "<<(cfg.lightPenEnabled?"true":"false")<<"\n";
     out<<"\n[frontend]\n";
     for(const auto& field:fontFields(cfg.frontendFonts))out<<field.first<<" = "<<field.second<<"\n";
     return out.str();

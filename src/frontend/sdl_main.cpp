@@ -486,11 +486,11 @@ int main(int argc,char** argv) {
                 path.clear();
             }
         }
-        if(!testKanji && !config.printerOutput.empty()) {
+        if(!testKanji && config.printerEnabled && !config.printerOutput.empty()) {
             machine->systemBoard().attachPrinter(config.printerOutput);
             std::cerr<<"Attached printer output: "<<config.printerOutput<<"\n";
         }
-        if(!testKanji && !config.cmtImage.empty()) {
+        if(!testKanji && config.cmtEnabled && !config.cmtImage.empty()) {
             machine->systemBoard().mountCassette(config.cmtImage,
                 config.cmtReadOnly?CassetteDevice::Mode::Play:CassetteDevice::Mode::Auto);
             if(config.cmtRecord)machine->systemBoard().seekCassetteEnd();
@@ -870,11 +870,11 @@ int main(int argc,char** argv) {
         };
         LightPenInput lightPen;
         auto deliverLightPen=[&](bool pressed,unsigned column,unsigned row) {
-            machine->setDisplayLightPen(pressed,column,row);
+            machine->setDisplayPointerLightPen(pressed,column,row);
         };
         auto cancelLightPen=[&] {lightPen.cancel(deliverLightPen);};
         auto lightPenAllowed=[&] {
-            if(noGui || paused || testKanji || workerFaultReported)return false;
+            if(!config.lightPenEnabled || noGui || paused || testKanji || workerFaultReported)return false;
 #ifdef FM11_SETTINGS_GUI
             if((filePickerGui && filePickerGui->active()) ||
                (settingsGui && settingsGui->visible()) ||
@@ -885,6 +885,7 @@ int main(int argc,char** argv) {
         // Process releases and cancellation even if ImGui consumed the
         // event. Only an uncaptured guest-window button-down can start.
         auto processLightPen=[&](const SDL_Event& event,bool consumed) {
+            if(!config.lightPenEnabled)return;
             const auto guestWindow=SDL_GetWindowID(ui.window);
             if(event.type==SDL_WINDOWEVENT && event.window.windowID==guestWindow) {
                 switch(event.window.event) {
@@ -1089,7 +1090,7 @@ int main(int argc,char** argv) {
                         floppyPath.clear();
                         machine=std::make_unique<Machine>();
                         configureMachine(false);
-                        if(!config.cmtImage.empty() && config.cmtImage==oldConfig.cmtImage)
+                        if(config.cmtEnabled && oldConfig.cmtEnabled && !config.cmtImage.empty() && config.cmtImage==oldConfig.cmtImage)
                             machine->systemBoard().seekCassette(oldTapePosition);
                         if(apply)configureSerial();
                         // Without a configuration change preserve the host
@@ -1346,7 +1347,7 @@ int main(int argc,char** argv) {
                     if(tape) {
                         std::string error;
                         try {
-                            if(testKanji)throw std::runtime_error("cassette unavailable in display test mode");
+                            if(testKanji || !config.cmtEnabled)throw std::runtime_error("cassette unavailable");
                             auto bus=machine->lockMainBus();
                             auto& board=machine->systemBoard();
                             using Action=SettingsGui::CmtRequest::Action;
@@ -1383,7 +1384,7 @@ int main(int argc,char** argv) {
                     if(printer) {
                         std::string error;
                         try {
-                            if(testKanji)throw std::runtime_error("printer unavailable in display test mode");
+                            if(testKanji || !config.printerEnabled)throw std::runtime_error("printer unavailable");
                             // Allocate before opening the sink, and update the
                             // running path only after a successful exchange.
                             auto path=printer->path;
@@ -1559,7 +1560,7 @@ int main(int argc,char** argv) {
                     auto bus=machine->lockMainBus();
                     settingsGui->setPrinterStatus(machine->systemBoard().printerStatus(),config.printerOutput);
                 }
-                mainMenuGui->render(*settingsGui,paused,running,ui.aspect,ui.scale,ui.maxScale());
+                mainMenuGui->render(*settingsGui,config,paused,running,ui.aspect,ui.scale,ui.maxScale());
 #endif
                 SDL_GL_SwapWindow(ui.window);
             } else {
@@ -1649,7 +1650,7 @@ int main(int argc,char** argv) {
                     auto bus=machine->lockMainBus();
                     settingsGui->setPrinterStatus(machine->systemBoard().printerStatus(),config.printerOutput);
                 }
-                mainMenuGui->render(*settingsGui,paused,running,ui.aspect,ui.scale,ui.maxScale());
+                mainMenuGui->render(*settingsGui,config,paused,running,ui.aspect,ui.scale,ui.maxScale());
 #endif
                 SDL_RenderPresent(ui.renderer);
                 }

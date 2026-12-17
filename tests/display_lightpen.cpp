@@ -76,6 +76,28 @@ void registers() {
     require(penAddress(d)==0 && (d.readMemory(0xafe6)&3)==0 &&
             !d.subFirqPending(),"reset clears pen");
 }
+void pointerCapture() {
+    auto owner=std::make_unique<DisplaySubsystem>();
+    auto& d=*owner;
+    for(const unsigned cols:{40u,80u}) {
+        const unsigned rows=cols==40?20:25,delay=cols==40?8:9;
+        d.reset();
+        reg(d,1,cols/2);reg(d,6,rows);
+        reg(d,12,0x3f);reg(d,13,0xfe);
+        for(const unsigned cell:{0u,1u,cols-delay-1,cols-delay,cols-1,cols*rows-1}) {
+            require(d.setPointerLightPen(true,cell%cols,cell/cols),"pointer change");
+            const unsigned captured=(cell+delay)%(cols*rows);
+            require(penAddress(d)==((0x3ffe + captured/2)&0x3fff) &&
+                    bool(d.readMemory(0xafe6)&2)==bool(captured&1) &&
+                    d.readMemory(0xafe4)==0x80,"delayed pointer latch/wrap");
+            require(!d.setPointerLightPen(true,cell%cols,cell/cols) &&
+                    !d.subFirqPending(),"unchanged pointer needs no wake");
+        }
+        require(d.setPointerLightPen(false) && !d.setPointerLightPen(false) &&
+                !d.subFirqPending(),"release only changes contact once");
+    }
+}
+
 void cpuInterrupt(bool native,bool realtime) {
     auto owner=std::make_unique<Machine>();
     auto& m=*owner;
@@ -188,6 +210,18 @@ void firmwareRom(const char* path,bool compatible=false,bool native=false) {
                     m.displaySharedByte(4)==xy.first &&
                     m.displaySharedByte(5)==xy.second,"stock pen coordinates");
         }
+        // Optical target -> delayed cell -> ROM command -> F-BASIC's
+        // documented-by-analysis inverse correction. Exercise both row
+        // and whole-screen wrap, including the bottom-right corner.
+        const unsigned delay=cols==40?8:9;
+        for(const auto& xy:points) {
+            m.setDisplayPointerLightPen(true,xy.first,xy.second);
+            command(0x13,{0,0x55,0xaa});
+            const unsigned captured=(xy.second*cols+xy.first+delay)%(cols*rows);
+            require(m.displaySharedByte(3)==0xff &&
+                    m.displaySharedByte(4)==captured%cols &&
+                    m.displaySharedByte(5)==captured/cols,"pointer capture coordinates");
+        }
         m.setDisplayLightPen(false);
         command(0x13,{0,0x55,0xaa});
         require(m.displaySharedByte(3)==0 && m.displaySharedByte(4)==0x55 &&
@@ -196,7 +230,7 @@ void firmwareRom(const char* path,bool compatible=false,bool native=false) {
     checkGrid(80,25);
     command(0x0f,{11}); // console flag 11 enables light-pen events
     main->writeCpu(0xfd04,0x80);
-    m.setDisplayLightPen(true,17,4);
+    m.setDisplayPointerLightPen(true,8,4);
     bool event=false;
     for(unsigned i=0;i<300000;++i) {
         if((m.mainEventStatus()&1) && (main->readCpu(0xfd20)&0x7f)==4 &&
@@ -300,6 +334,7 @@ int main(int argc,char** argv) {
         const bool native=compatible && std::string(argv[2])=="6309";
         if(compatible && !native && std::string(argv[2])!="6809")return 2;
         registers();
+        pointerCapture();
         for(bool native:{false,true})for(bool realtime:{false,true})
             cpuInterrupt(native,realtime);
         if(argc>=2)firmwareRom(argv[1],compatible,native);
