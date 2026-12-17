@@ -118,7 +118,9 @@ readspan equ $92ec       * last completed multiline edit cell count
 readorg equ $92ed        * column,row of that span
 editscroll equ $92ef    * bottom reached without an inline boundary
 cook_sjis equ $92f0       * current cooked consumer requests wire encoding
-private_end equ $92f1
+pen_pending equ $92f1    * newest unreported light-pen event
+pen_xy equ      $92f2    * column,row captured by FIRQ
+private_end equ $92f4
 * Compatible firmware uses the emulator's existing A000..AFDF
 * backing RAM. This table is NOT physical FM-11 RAM. Keep it away
 * from graphics VRAM (both pages may be displayed), external fonts,
@@ -816,6 +818,11 @@ cmd_flag_set
         orb     conflags+1
         std     conflags
 flags_apply
+        lda     conflags
+        bita    #8
+        bne     flags_pen_enabled
+        clr     pen_pending
+flags_pen_enabled
         lbsr    apply_cursor_shape
         lda     shadow
         anda    #$ef
@@ -1202,11 +1209,83 @@ cmd_end_mode
         sta     end_mode
         lbra    done
 
-* No emulated light pen: stock E3B1 idle result is zero,
-* with +4/+5 untouched. Do not consume a keyboard key as a pen event.
+* 13h: return FF on contact, coordinates in +4/+5. A released
+* pen leaves the old coordinate bytes untouched.
 cmd_lightpen
+        pshs    cc
+        orcc    #$40
         clr     mail+3
+        lda     $afe6
+        bita    #1
+        beq     pen_query_done
+        com     mail+3
+        bsr     pen_coordinates
+        std     mail+4
+pen_query_done
+        puls    cc
         lbra    done
+
+* Convert the latched CRTC MA and separate odd-cell bit to a
+* screen-relative character index. Read the programmed origin
+* rather than the foreground's (possibly not yet applied) start.
+* AFEE index readback is supported by the emulated CRTC: restore
+* it even when FIRQ interrupted an indexed foreground write.
+* D returns column,row; X is scratch. No foreground RAM scratch.
+pen_coordinates
+        lda     crtc
+        pshs    a
+        lda     #12
+        bsr     pen_read_pair
+        lslb
+        rola
+        pshs    d
+        lda     #16
+        bsr     pen_read_pair
+        lslb
+        rola
+        pshs    d
+        lda     $afe6
+        bita    #2
+        beq     pen_even
+        inc     1,s
+pen_even
+        puls    d
+        subd    ,s++
+        anda    #7
+        pshs    d
+        lda     #1
+        sta     crtc
+        ldb     crtc+1
+        lslb
+        clra
+        pshs    d
+        ldd     2,s
+        ldx     #0
+        tst     1,s
+        beq     pen_div_done
+pen_div
+        cmpd    ,s
+        blo     pen_div_done
+        subd    ,s
+        leax    1,x
+        bra     pen_div
+pen_div_done
+        stb     2,s
+        lda     4,s
+        sta     crtc
+        tfr     x,d
+        lda     2,s
+        leas    5,s
+        rts
+
+pen_read_pair
+        sta     crtc
+        ldb     crtc+1
+        inca
+        sta     crtc
+        lda     crtc+1
+        exg     a,b
+        rts
 
 cmd_string
         lda     reqflags
@@ -3019,6 +3098,8 @@ cursor_bit
 cursor_unchanged
         rts
 update_start
+        pshs    cc
+        orcc    #$40
         ldd     start
         lsra
         rorb
@@ -3031,7 +3112,7 @@ update_start
         puls    b
         lda     #13
         std     crtc
-        rts
+        puls    cc,pc
 linefeed
         lda     row
         cmpa    region_top
@@ -8874,6 +8955,8 @@ service_blocked_events
         bne     service_key_event
         tst     timer_events
         bne     service_key_event
+        tst     pen_pending
+        bne     service_key_event
         lda     pf_irq_head
         cmpa    pf_irq_tail
         bne     service_key_event
@@ -8886,7 +8969,7 @@ service_key_event
         beq     service_timer_event
         lda     $aff3
         bita    #$80
-        beq     service_key_done
+        lbeq     service_key_done
         clr     eventbusy
 service_timer_event
         lda     end_pending
@@ -8909,6 +8992,20 @@ service_timer_only
         clr     $aff2
         bra     service_event_publish
 service_key_check
+* Publish the newest pending pen position, never overwrite an
+* unacknowledged event. Snapshot and clear atomically against FIRQ.
+        pshs    cc
+        orcc    #$40
+        tst     pen_pending
+        beq     service_pen_empty
+        ldd     pen_xy
+        std     $aff1
+        clr     pen_pending
+        puls    cc
+        lda     #4
+        bra     service_event_publish
+service_pen_empty
+        puls    cc
 * E3EE..E400: interrupt PF uses event 08 and raw D as payload,
 * regardless of console flag 12. Queue separate from cooked input.
         lda     pf_irq_head
@@ -8949,10 +9046,23 @@ service_event_publish
 service_key_done
         rts
 
-* FIRQ hardware latch bit 0 is keyboard. Preserve full registers used.
+* AFE4 is read-clear: handle both sources from the same sample.
 firq
         pshs    d,x
         lda     firqreg
+        bita    #$80
+        beq     firq_key
+        pshs    a
+        lda     conflags
+        bita    #8
+        beq     firq_pen_done
+        lbsr    pen_coordinates
+        std     pen_xy
+        lda     #1
+        sta     pen_pending
+firq_pen_done
+        puls    a
+firq_key
         bita    #1
         beq     firq_done
         ldd     keyreg

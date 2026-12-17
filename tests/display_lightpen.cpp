@@ -8,6 +8,7 @@
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <thread>
 
 namespace {
@@ -118,10 +119,11 @@ void cpuInterrupt(bool native,bool realtime) {
 }
 // Optional check using a user-supplied standard display ROM. No
 // proprietary ROM is needed by the normal CTest target.
-void stockRom(const char* path) {
+void firmwareRom(const char* path,bool compatible=false,bool native=false) {
     auto owner=std::make_unique<Machine>();
     auto& m=*owner;
     m.loadDisplayRomFile(path);
+    m.setDisplayCpu6309Enabled(native);
     auto cpu=std::make_unique<Main6809Board>(CpuType::MC6809);
     auto* main=cpu.get();
     cpu->setCpuClockHz(2000000);
@@ -138,7 +140,7 @@ void stockRom(const char* path) {
         }
         throw std::runtime_error("stock ROM READY timeout");
     };
-    auto command=[&](BYTE cmd,std::initializer_list<BYTE> args) {
+    auto beginCommand=[&](BYTE cmd,std::initializer_list<BYTE> args) {
         wait();
         main->writeCpu(0xfd05,0x80);
         main->writeCpu(0xfc80,0); main->writeCpu(0xfc81,0);
@@ -146,7 +148,30 @@ void stockRom(const char* path) {
         unsigned addr=0xfc83;
         for(BYTE arg:args)main->writeCpu(addr++,arg);
         main->writeCpu(0xfd05,0);
+    };
+    auto command=[&](BYTE cmd,std::initializer_list<BYTE> args) {
+        beginCommand(cmd,args);
         wait();
+    };
+    auto run=[&](unsigned count) {
+        for(unsigned i=0;i<count;++i)m.executeOne();
+    };
+    auto ack=[&] {
+        (void)main->readCpu(0xfd04);
+        main->writeCpu(0xfd04,0);
+        run(1000);
+    };
+    auto expectEvent=[&](BYTE type,BYTE x,BYTE y) {
+        for(unsigned i=0;i<300000;++i) {
+            if(m.mainEventStatus()&1) {
+                require((main->readCpu(0xfd20)&0x7f)==type &&
+                        main->readCpu(0xfd21)==x && main->readCpu(0xfd22)==y,
+                        "unexpected SUB EVENT or payload");
+                return;
+            }
+            m.executeOne();
+        }
+        throw std::runtime_error("SUB EVENT timeout");
     };
     wait();
     auto checkGrid=[&](unsigned cols,unsigned rows) {
@@ -187,17 +212,97 @@ void stockRom(const char* path) {
     m.setDisplayLightPen(false);
     command(0x01,{7,40,20,0,19,1,1});
     checkGrid(40,20);
-    std::cout<<"PASS: stock ROM command 13h and event 04h\n";
+    if(!compatible) {
+        std::cout<<"PASS: stock ROM command 13h and event 04h\n";
+        return;
+    }
+
+    // Scroll enough to put the 80-column screen across the 2K-cell
+    // ring boundary. Both queries and interrupt coordinates must use
+    // the displayed origin, not the unadjusted physical latch.
+    command(0x01,{7,80,25,0,25,0,1});
+    command(0x0c,{0,0x43});
+    command(0x12,{0x12}); command(0x12,{0}); command(0x12,{24});
+    for(unsigned i=0;i<27;++i)command(0x12,{0x0a});
+    require(m.displaySubsystem().textStartAddress()!=0,"scroll setup");
+    checkGrid(80,25);
+    require(!(m.mainEventStatus()&1),"disabled pen event");
+
+    command(0x0f,{11});
+    // Simultaneous keyboard and pen FIRQ: service both source bits
+    // from one read-clear register sample, without losing the key.
+    auto& display=m.systemBoard().displaySubsystem();
+    display.enqueueKeyCode(0x0041);
+    display.processKeyCode();
+    m.setDisplayLightPen(true,79,24);
+    expectEvent(4,79,24);
+    // A second and third capture while the first is unacknowledged
+    // coalesce into the newest pending position, never overwrite it.
+    m.setDisplayLightPen(true,6,1);
+    run(10000);
+    m.setDisplayLightPen(true,7,2);
+    run(10000);
+    require(main->readCpu(0xfd20)==4 && main->readCpu(0xfd21)==79 &&
+            main->readCpu(0xfd22)==24,"unacknowledged pen event overwritten");
+    command(0x2d,{});
+    require(m.displaySharedByte(3)==0 && m.displaySharedByte(4)=='A',
+            "simultaneous keyboard event lost");
+    ack();
+    expectEvent(4,7,2);
+    ack();
+    run(10000);
+    require(!(m.mainEventStatus()&1),"duplicate stationary pen event");
+
+    // Disable with a pending event, then re-enable. Old queued events
+    // must not reappear, but the hardware query continues working.
+    m.setDisplayLightPen(true,8,3);
+    expectEvent(4,8,3);
+    m.setDisplayLightPen(true,9,4);
+    run(10000);
+    command(0x0e,{11});
+    ack();
+    command(0x0f,{11});
+    run(10000);
+    require(!(m.mainEventStatus()&1),"disabled pending pen event");
+    command(0x13,{0,0,0});
+    require(m.displaySharedByte(3)==0xff && m.displaySharedByte(4)==9 &&
+            m.displaySharedByte(5)==4,"query after event disable");
+
+    // A blocking cooked-key command must service pen notifications,
+    // yet remain blocked until an actual keyboard character arrives.
+    beginCommand(0x29,{1});
+    run(10000);
+    m.setDisplayLightPen(true,10,5);
+    expectEvent(4,10,5);
+    require(main->readCpu(0xfd05)!=0,"pen ended blocking keyboard read");
+    ack();
+    m.enqueueDisplayKeyCode(0x0042);
+    wait();
+    require(m.displaySharedByte(3)=='B' && m.displaySharedByte(4)==1,
+            "key read after pen event");
+
+    // The pen handler must restore AFEE's selected register. A guest
+    // may be interrupted between its index and data transactions.
+    m.setDisplayLightPen(false);
+    display.writeMemory(0xafee,14);
+    m.setDisplayLightPen(true,11,5);
+    expectEvent(4,11,5);
+    require(display.readMemory(0xafee)==14,"CRTC selector not restored");
+    ack();
+    std::cout<<"PASS: compatible ROM pen query, scroll, event ACK and keyboard coexistence\n";
 }
 }
 
 int main(int argc,char** argv) {
     try {
-        if(argc>2)return 2;
+        if(argc>3)return 2;
+        const bool compatible=argc==3;
+        const bool native=compatible && std::string(argv[2])=="6309";
+        if(compatible && !native && std::string(argv[2])!="6809")return 2;
         registers();
         for(bool native:{false,true})for(bool realtime:{false,true})
             cpuInterrupt(native,realtime);
-        if(argc==2)stockRom(argv[1]);
+        if(argc>=2)firmwareRom(argv[1],compatible,native);
         std::cout<<"PASS: light pen registers, contact, FIRQ and CPU wake\n";
         return 0;
     } catch(const std::exception& e) {
