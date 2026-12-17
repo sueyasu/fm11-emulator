@@ -1218,9 +1218,10 @@ int main(int argc,char** argv) {
                 const bool resetRequested=settingsGui->takeResetRequest();
                 const auto requests=settingsGui->takeFddRequests();
                 const auto tape=settingsGui->takeCmtRequest();
+                const auto printer=settingsGui->takePrinterRequest();
                 const bool hasFddRequests=std::any_of(requests.begin(),requests.end(),
                     [](const auto& request){return request.has_value();});
-                if(resetRequested || hasFddRequests || tape) {
+                if(resetRequested || hasFddRequests || tape || printer) {
                     redrawRequested=true;
                     const bool restorePaused=paused;
                     paused=true;
@@ -1295,6 +1296,22 @@ int main(int argc,char** argv) {
                             exchangeFailed=true;
                         }
                         settingsGui->finishCmtRequest(*tape,error);
+                    }
+                    if(printer) {
+                        std::string error;
+                        try {
+                            if(testKanji)throw std::runtime_error("printer unavailable in display test mode");
+                            // Allocate before opening the sink, and update the
+                            // running path only after a successful exchange.
+                            auto path=printer->path;
+                            auto bus=machine->lockMainBus();
+                            machine->systemBoard().attachPrinter(path,printer->mode);
+                            config.printerOutput.swap(path);
+                        } catch(const std::exception& e) {
+                            error=e.what();
+                            exchangeFailed=true;
+                        }
+                        settingsGui->finishPrinterRequest(*printer,error);
                     }
                     if(resetRequested && !exchangeFailed) {
                         runGuiReset(restorePaused);
@@ -1457,6 +1474,10 @@ int main(int argc,char** argv) {
                                        );
 #ifdef FM11_SETTINGS_GUI
                 settingsGui->setCmtStatus(machine->systemBoard().cassetteStatus());
+                {
+                    auto bus=machine->lockMainBus();
+                    settingsGui->setPrinterStatus(machine->systemBoard().printerStatus(),config.printerOutput);
+                }
                 mainMenuGui->render(*settingsGui,paused,running,ui.aspect,ui.scale,ui.maxScale());
 #endif
                 SDL_GL_SwapWindow(ui.window);
@@ -1544,6 +1565,10 @@ int main(int argc,char** argv) {
                     throw std::runtime_error(SDL_GetError());
 #ifdef FM11_SETTINGS_GUI
                 settingsGui->setCmtStatus(machine->systemBoard().cassetteStatus());
+                {
+                    auto bus=machine->lockMainBus();
+                    settingsGui->setPrinterStatus(machine->systemBoard().printerStatus(),config.printerOutput);
+                }
                 mainMenuGui->render(*settingsGui,paused,running,ui.aspect,ui.scale,ui.maxScale());
 #endif
                 SDL_RenderPresent(ui.renderer);

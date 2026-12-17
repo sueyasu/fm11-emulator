@@ -509,3 +509,31 @@ msgstr "RAW出力ファイル"
 
 msgid "Empty: disconnected. Existing files are appended."
 msgstr "空欄は未接続。既存ファイルには追記します。"
+
+msgid "(printer disconnected)"
+msgstr "（プリンタ未接続）"
+
+msgid "Printer connected"
+msgstr "プリンタ接続中"
+
+msgid "Printer write failed"
+msgstr "プリンタ出力エラー"
+
+#, c-format
+msgid "Output file bytes: %llu"
+msgstr "出力ファイル: %llu バイト"
+
+msgid "Create new RAW file..."
+msgstr "RAWファイルを新規作成..."
+
+msgid "Open RAW file for append..."
+msgstr "RAWファイルを開いて追記..."
+
+msgid "Disconnect printer"
+msgstr "プリンタを切断"
+
+msgid "Printer operation failed"
+msgstr "プリンタ操作に失敗しました"
+
+msgid "Printer operation failed: "
+msgstr "プリンタ操作に失敗しました: "

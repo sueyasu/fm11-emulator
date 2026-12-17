@@ -104,9 +104,50 @@ int main() try {
     catch(const std::system_error&){}
     b.writeCpu(0xfd01,'Q');b.writeCpu(0xfd00,0x40);b.writeCpu(0xfd00,0);
     check(bytes(path)==std::string("\0\x1b\xffQ",4),"append after reopen and failed attach");
+    check(s.printerStatus().connected && !s.printerStatus().failed &&
+          s.printerStatus().bytes==4,"append length");
+    // A live exchange is not a system reset. Keep the pending completion
+    // and the partially issued next byte across the host operation.
+    b.writeCpu(0xfd02,1);
+    check(s.printerIrqPending(),"IRQ before exchange");
+    b.writeCpu(0xfd01,'R');b.writeCpu(0xfd00,0x40);
+    const auto newPath=dir.path+"/new.raw";
+    {
+        auto lock=m->lockMainBus();
+        s.attachPrinter(newPath,PrinterDevice::OpenMode::CreateNew);
+    }
+    check(s.printerStatus().connected && s.printerStatus().bytes==0 &&
+          s.printerIrqPending() && bytes(newPath).empty(),"new capture and pending IRQ");
+    b.writeCpu(0xfd23,1);
+    bus.writeIo(0xfd00,0);
+    check(bytes(path).size()==4 && bytes(newPath)=="R" &&
+          s.printerStatus().bytes==1 && s.printerIrqPending(),"falling edge across exchange");
+    // New means exclusive creation, never truncation. Failure retains
+    // the currently active destination and its length/guest state.
+    try {
+        s.attachPrinter(path,PrinterDevice::OpenMode::CreateNew);
+        throw std::logic_error("accepted existing path in CreateNew mode");
+    } catch(const std::system_error&){}
+    check(s.printerStatus().bytes==1 && s.printerIrqPending(),"failed new capture preserves status");
+    z.writeMemory(0xfd01,'S');z.writeMemory(0xfd00,0x40);z.writeMemory(0xfd00,0);
+    check(bytes(newPath)=="RS" && bytes(path).size()==4 &&
+          s.printerStatus().bytes==2,"failed exchange preserves sink");
+    s.attachPrinter(path,PrinterDevice::OpenMode::Append);
+    check(s.printerStatus().bytes==4,"reopen existing count");
+    m->reset();
+    check(s.printerStatus().connected && s.printerStatus().bytes==4 &&
+          !s.printerIrqPending(),"guest reset preserves capture length");
+    b.writeCpu(0xfd02,1);
+    b.writeCpu(0xfd01,'T');b.writeCpu(0xfd00,0x40);b.writeCpu(0xfd00,0);
     s.attachPrinter("");
+    check(!s.printerStatus().connected && !s.printerStatus().failed &&
+          s.printerStatus().bytes==0 && s.printerIrqPending(),"detach preserves completion");
+    b.writeCpu(0xfd23,1);
     b.writeCpu(0xfd00,0x40);b.writeCpu(0xfd00,0);
-    check(bytes(path).size()==4 && !(b.readCpu(0xfd02)&6),"detach");
+    check(bytes(path)==std::string("\0\x1b\xffQT",5) && !(b.readCpu(0xfd02)&6) &&
+          !s.printerIrqPending(),"detached output discarded");
+    s.attachPrinter(path);
+    check(s.printerStatus().bytes==5,"capture length across reconnect");
     MachineConfig config;
     config.printerOutput=path;
     const auto cfgPath=dir.path+"/config";

@@ -71,7 +71,10 @@ public:
     const RomBootCard& romBootCard() const noexcept {return romBootCard_;}
     // Host operations require the main bus owner (or stopped main CPU).
     // The PTM worker can only advance moving tape under ptmMutex_.
-    void attachPrinter(const std::string& path) {printer_.attach(path);}
+    void attachPrinter(const std::string& path,PrinterDevice::OpenMode mode=PrinterDevice::OpenMode::Append) {
+        printer_.attach(path,mode);
+    }
+    PrinterDevice::CaptureStatus printerStatus() const noexcept {return printer_.captureStatus();}
     bool printerIrqPending() const {return (irqMask()&1) && printer_.irqPending();}
     void mountCassette(const std::string& path,CassetteDevice::Mode mode) {
         auto candidate=CassetteDevice::open(path,mode);
