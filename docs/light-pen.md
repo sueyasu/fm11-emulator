@@ -1,7 +1,7 @@
-# Light pen: display hardware layer (LP-1B)
+# Light pen: display hardware and compatible firmware (LP-1B/LP-1C)
 
-This stage models the display-subsystem hardware, not a console-command
-shortcut. No ROM modification or SDL mouse binding is included yet.
+The display-subsystem hardware and the independent compatible firmware
+are implemented. SDL mouse binding is not included yet.
 
 ## Interface
 
@@ -57,5 +57,29 @@ standard ROM (tested with the supplied 20 KiB image):
     ./build/display_lightpen /path/to/display6809_std.bin
 
 This also exercises command 13h in 80x25 and 40x20 modes and the
-main-side pen event. LP-1C will implement the compatible subsystem-ROM
-command and event; LP-1D will connect SDL mouse input.
+main-side pen event.
+
+## Compatible subsystem ROM (LP-1C)
+
+Both compatible ROM builds support command 13h and console flag 11
+with the same mailbox and SUB EVENT 04h interfaces. The FIRQ handler
+handles keyboard and light-pen bits from a single read-clear status
+sample. It captures a screen-relative cell using the 11-bit wrapped
+address, CRTC origin and displayed width, restoring the CRTC index on
+return. The compatible code uses the emulator's CRTC index and origin
+register readback; physical hardware portability has not been tested.
+
+A pending pen event is delivered through the existing event/ACK service,
+including during a blocking keyboard read. While an event is outstanding,
+the latest pending capture replaces any earlier pending capture; the
+published event is not overwritten before acknowledgement. Disabling
+flag 11 drops pending pen events without disabling command 13h. This
+coalescing policy is an emulator-firmware choice, not a claim about
+physical hardware timing.
+
+The two new CTest cases (`display_lightpen6809` and
+`display_lightpen6309`) verify both builds against the emulated hardware,
+including scrolled text address wrap, keyboard/pen FIRQ coexistence,
+event acknowledgement, pending-event coalescing, disabled events,
+blocking keyboard reads and CRTC selector preservation. LP-1D will
+connect SDL mouse input.
