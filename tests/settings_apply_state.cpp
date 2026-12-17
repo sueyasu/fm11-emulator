@@ -185,6 +185,26 @@ int main() {
        !state.applied().bubbleImages[3].empty())return 49;
     try {state.stageBubble("bad.bub",editor,4);return 50;}
     catch(const std::out_of_range&) {}
+    // Enabling optional hardware is a staged configuration change.
+    // Disabling must retain media, and unapplied editor changes do not
+    // affect the staged enable state or its saved paths.
+    editor.bubbleEnabled=editor.cmtEnabled=editor.printerEnabled=editor.lightPenEnabled=true;
+    editor.bubbleImages[0]="retained.bub";
+    editor.cmtImage="retained.t77";
+    editor.printerOutput="retained.raw";
+    state.apply(editor);
+    if(boot.bubbleEnabled || boot.cmtEnabled || boot.printerEnabled || boot.lightPenEnabled ||
+       !state.applied().bubbleEnabled || !state.applied().cmtEnabled ||
+       !state.applied().printerEnabled || !state.applied().lightPenEnabled)return 51;
+    editor.bubbleEnabled=editor.cmtEnabled=editor.printerEnabled=editor.lightPenEnabled=false;
+    state.discardEdits(editor);
+    if(!editor.bubbleEnabled || !editor.cmtEnabled || !editor.printerEnabled || !editor.lightPenEnabled)return 52;
+    editor.bubbleEnabled=editor.cmtEnabled=editor.printerEnabled=editor.lightPenEnabled=false;
+    state.apply(editor);
+    if(state.applied().bubbleEnabled || state.applied().cmtEnabled || state.applied().printerEnabled ||
+       state.applied().lightPenEnabled || !state.hasPendingReset() ||
+       state.applied().bubbleImages[0]!="retained.bub" || state.applied().cmtImage!="retained.t77" ||
+       state.applied().printerOutput!="retained.raw")return 53;
     // Reset-and-run must not inherit an inspection pause from the old CPU.
     for(bool prior:{false,true}) {
         if(guiResetPausedAfter(prior,true))return 25;

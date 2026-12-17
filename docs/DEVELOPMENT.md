@@ -313,7 +313,7 @@ The renderer defaults to auto (OpenGL 3.3 with software fallback);
 selects the software renderer. `--scanlines` enables dark CRT rows.
 The `[display] aspect = crt` default uses a 10:7 viewport; `native`
 uses 8:5 presentation (pixel-perfect at integer scales). Both OpenGL and SDL renderers
-support these modes. Select the aspect in ROM / Display settings;
+support these modes. Select the aspect in Display settings;
 Apply and Reset activate it and Save persists it.
 View selects x1, x2, x3 or a custom scale (0.5..8, limited by the monitor).
 Changes apply immediately and save only `[display] scale` to the config.

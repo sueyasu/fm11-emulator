@@ -194,7 +194,8 @@ MachineConfig parseMachineConfigFile(const std::string& path) {
                 else if(key=="ja_font_size")ja.size=fontSize(value);
                 else handled=false;
             } else if(section=="hardware") {
-                if(key=="cmt")cfg.cmtEnabled=boolean(value);
+                if(key=="bubble")cfg.bubbleEnabled=boolean(value);
+                else if(key=="cmt")cfg.cmtEnabled=boolean(value);
                 else if(key=="printer")cfg.printerEnabled=boolean(value);
                 else if(key=="light_pen")cfg.lightPenEnabled=boolean(value);
                 else handled=false;
@@ -512,7 +513,8 @@ std::string serializeMachineConfig(const MachineConfig& cfg) {
     out<<"\n[bubble]\n";
     for(unsigned i=0;i<4;++i)out<<"drive"<<i<<" = "<<cfg.bubbleImages[i]<<"\n";
     out<<"\n[printer]\noutput = "<<cfg.printerOutput<<"\n";
-    out<<"\n[hardware]\ncmt = "<<(cfg.cmtEnabled?"true":"false")
+    out<<"\n[hardware]\nbubble = "<<(cfg.bubbleEnabled?"true":"false")
+       <<"\ncmt = "<<(cfg.cmtEnabled?"true":"false")
        <<"\nprinter = "<<(cfg.printerEnabled?"true":"false")
        <<"\nlight_pen = "<<(cfg.lightPenEnabled?"true":"false")<<"\n";
     out<<"\n[frontend]\n";

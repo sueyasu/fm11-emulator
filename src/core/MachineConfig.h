@@ -57,9 +57,8 @@ struct MachineConfig {
     // Empty paths mean no medium mounted. 2D accepts raw 320 KiB or D88;
     // 2HD accepts raw 77x2x26x256 or 77x2x8x1024, and native D88.
     // Drive indices are physical 0..3.
-    // Optional peripherals. Legacy CMT/printer configurations retain
-    // their behavior; mouse-to-light-pen input is opt-in.
-    bool cmtEnabled=true,printerEnabled=true,lightPenEnabled=false;
+    // Optional peripherals are opt-in; disabled media paths stay saved.
+    bool bubbleEnabled=false,cmtEnabled=false,printerEnabled=false,lightPenEnabled=false;
     std::string printerOutput; // empty = disconnected
     std::string cmtImage; // empty = no cassette mounted
     bool cmtRecord=false; // legacy startup at end of tape

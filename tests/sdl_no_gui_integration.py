@@ -117,6 +117,41 @@ def main() -> int:
         finally:
             cfg.write_text(original, encoding="ascii")
 
+        # Optional hardware is disabled by default, even if an old INI
+        # still contains media paths. Enabling one device must not enable
+        # another; disabled media paths must never be opened.
+        bubble = root / "cassette.bub"
+        bubble.write_bytes(bytes(128 * 1024))
+        tape = root / "cassette.t77"
+        tape.write_bytes(b"XM7 TAPE IMAGE 0")
+        printer = root / "printer.raw"
+        media = (
+            f"\n[bubble]\ndrive0 = {bubble}\n"
+            f"[cmt]\nimage = {tape}\n"
+            f"[printer]\noutput = {printer}\n"
+        )
+        markers = (f"Mounted bubble 0: {bubble}", f"Mounted CMT: {tape}",
+                   f"Attached printer output: {printer}")
+        try:
+            for enabled in ((), ("bubble",), ("cmt",), ("printer",)):
+                switches = (("\n[hardware]\n" +
+                             "".join(f"{name} = true\n" for name in enabled))
+                            if enabled else "")
+                cfg.write_text(original + media + switches, encoding="ascii")
+                configured = subprocess.run(
+                    base + ["--run-for-ms", "80"], cwd=root,
+                    env=env, capture_output=True, text=True, timeout=12,
+                )
+                if configured.returncode or any(
+                    (marker in configured.stderr) != (name in enabled)
+                    for name, marker in zip(("bubble", "cmt", "printer"), markers)
+                ) or printer.exists() != ("printer" in enabled):
+                    print("Optional media enable switch failed:", enabled, configured,
+                          file=sys.stderr)
+                    return 10
+        finally:
+            cfg.write_text(original, encoding="ascii")
+
         # Removed options must be rejected rather than silently accepted.
         for option in ("--floppy2d", "--floppy-d88", "--beep-test", "--test-pattern",
                        "--trace-boot", "--trace-fdc", "--trace-inkey",

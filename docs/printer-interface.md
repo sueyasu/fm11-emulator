@@ -3,6 +3,7 @@
 The built-in main-board printer port writes an unmodified byte stream to a
 host file. Printer escapes, CR/LF, NUL and arbitrary binary bytes are preserved.
 
+Enable Printer in Settings → Hardware, Apply, then Reset (disabled by default).
 Use File → Printer to change the live destination without a guest reset:
 - **Create new RAW file** creates a new file exclusively. An existing path
   is rejected; no file is truncated.
@@ -19,10 +20,13 @@ the Settings editor and next-reset configuration; use Save user configuration
 to persist it across application restarts. The creation mode is a one-time
 operation, not a persistent setting.
 
-In Settings → Printer, enter a path (including a new filename) and Apply,
+In Settings → Hardware, enter a path (including a new filename) and Apply,
 then Reset to configure the startup destination. Alternatively configure:
 
 ```ini
+[hardware]
+printer = true
+
 [printer]
 output = /home/user/printer.raw
 ```

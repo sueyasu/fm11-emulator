@@ -286,10 +286,8 @@ public:
         ImGui::Separator();
         if(ImGui::BeginTabBar("configuration")) {
             if(ImGui::BeginTabItem(fm11::i18n::translate("CPU / RAM"))) {cpus();ImGui::EndTabItem();}
-            if(ImGui::BeginTabItem(fm11::i18n::translate("ROM / Display"))) {roms();ImGui::EndTabItem();}
-            if(ImGui::BeginTabItem("HDD")) {hdds();ImGui::EndTabItem();}
-            if(ImGui::BeginTabItem(fm11::i18n::translate("Bubble memory"))) {bubbles();ImGui::EndTabItem();}
-            if(ImGui::BeginTabItem(fm11::i18n::translate("Serial"))) {serial();ImGui::EndTabItem();}
+            if(ImGui::BeginTabItem("ROM")) {roms();ImGui::EndTabItem();}
+            if(ImGui::BeginTabItem(fm11::i18n::translate("Display"))) {display();ImGui::EndTabItem();}
             if(ImGui::BeginTabItem(fm11::i18n::translate("Hardware"))) {hardware();ImGui::EndTabItem();}
             if(ImGui::BeginTabItem(fm11::i18n::translate("DIP switches"))) {dips();ImGui::EndTabItem();}
             if(ImGui::BeginTabItem(fm11::i18n::translate("Timing"))) {timing();ImGui::EndTabItem();}
@@ -414,51 +412,45 @@ private:
                         "640 KiB\0" "768 KiB\0" "896 KiB\0" "1024 KiB\0"))
             edited_.ramKiB=std::size_t(step+1)*128;
     }
-    void hdds() {
-        for(unsigned drive=0;drive<edited_.hddImages.size();++drive) {
-            ImGui::PushID(int(drive));
-            const auto label="HDD "+std::to_string(drive);
-            const bool selectable=hddCanSelect(edited_,drive);
-            const bool removable=hddCanRemove(edited_,drive);
-            ImGui::BeginDisabled(!selectable);
-            ImGui::TextUnformatted(label.c_str());
-            ImGui::SetNextItemWidth(-1);
-            // Emptying the text field must not bypass ordered removal.
-            auto path=edited_.hddImages[drive];
-            if(editText("##image",path) && !path.empty())
-                edited_.hddImages[drive]=path;
-            if(ImGui::Button(fm11::i18n::translate("Change")) && filePicker_)
-                filePicker_->open(window_,label,edited_.hddImages[drive],
-                    [this,drive](const std::string& chosen) {
-                        if(!chosen.empty() && hddCanSelect(edited_,drive))
-                            edited_.hddImages[drive]=chosen;
-                    },FilePickerGui::hddImageFilters);
+    void romEntry(const char* label,std::string& value,bool builtin) {
+        ImGui::PushID(label);
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(label);
+        ImGui::TableSetColumnIndex(1);
+        ImGui::SetNextItemWidth(-1);
+        editText("##path",value);
+        ImGui::TableSetColumnIndex(2);
+        if(ImGui::Button(fm11::i18n::translate("Change")))
+            chooseFile(&value,label,"ROM files{.bin,.rom},.*");
+        ImGui::TableSetColumnIndex(3);
+        if(builtin) {
+            ImGui::BeginDisabled(value==MachineConfig::bundledRom);
+            if(ImGui::Button(fm11::i18n::translate("Use built-in ROM")))
+                value=MachineConfig::bundledRom;
             ImGui::EndDisabled();
-            ImGui::SameLine();
-            ImGui::BeginDisabled(!removable);
-            if(ImGui::Button(fm11::i18n::translate("Remove HDD image")))edited_.hddImages[drive].clear();
-            ImGui::EndDisabled();
-            ImGui::PopID();
         }
-        ImGui::TextDisabled("%s",fm11::i18n::translate("Connect HDDs in ascending order; remove in reverse order."));
-        ImGui::TextDisabled("%s",fm11::i18n::translate("HDD changes take effect on Reset."));
-    }
-    void bubbles() {
-        for(unsigned slot=0;slot<edited_.bubbleImages.size();++slot) {
-            const auto label=std::string(fm11::i18n::translate("Bubble memory"))+" "+std::to_string(slot);
-            fileEntry(label.c_str(),edited_.bubbleImages[slot],"Bubble images{.bub,.bin,.img,.raw},All files{.*}");
-        }
-        ImGui::TextDisabled("%s",fm11::i18n::translate("Bubble memory changes take effect on Reset."));
+        ImGui::PopID();
     }
     void roms() {
-        fileEntry(fm11::i18n::translate("6809 boot ROM"),edited_.main6809Rom,"ROM files{.bin,.rom},.*","Change");
-        fileEntry(fm11::i18n::translate("8088 boot ROM"),edited_.main8088Rom,"ROM files{.bin,.rom},.*","Change");
-        fileEntry(fm11::i18n::translate("Display CPU ROM"),edited_.displayRom,"ROM files{.bin,.rom},.*","Change");
-        fileEntry(fm11::i18n::translate("ANK ROM"),edited_.ankRom,"ROM files{.bin,.rom},.*","Change");
-        fileEntry(fm11::i18n::translate("Kanji ROM"),edited_.kanjiRom,"ROM files{.bin,.rom},.*","Change");
-        fileEntry(fm11::i18n::translate("Kanji level 2 ROM"),edited_.kanji2Rom,"ROM files{.bin,.rom},.*","Change");
-        fileEntry(fm11::i18n::translate("6809 code ROM"),edited_.romCardImage,"ROM files{.bin,.rom},.*","Change");
-        fileEntry(fm11::i18n::translate("8088 code ROM"),edited_.main8088OptionRom,"ROM files{.bin,.rom},.*","Change");
+        if(ImGui::BeginTable("roms",4,ImGuiTableFlags_SizingFixedFit)) {
+            ImGui::TableSetupColumn("Label",ImGuiTableColumnFlags_WidthFixed);
+            ImGui::TableSetupColumn("Path",ImGuiTableColumnFlags_WidthStretch,1.0f);
+            ImGui::TableSetupColumn("Change",ImGuiTableColumnFlags_WidthFixed);
+            ImGui::TableSetupColumn("Builtin",ImGuiTableColumnFlags_WidthFixed);
+            romEntry(fm11::i18n::translate("6809 boot ROM"),edited_.main6809Rom,true);
+            romEntry(fm11::i18n::translate("8088 boot ROM"),edited_.main8088Rom,true);
+            romEntry(fm11::i18n::translate("Display CPU ROM"),edited_.displayRom,true);
+            romEntry(fm11::i18n::translate("ANK ROM"),edited_.ankRom,true);
+            romEntry(fm11::i18n::translate("Kanji ROM"),edited_.kanjiRom,true);
+            romEntry(fm11::i18n::translate("Kanji level 2 ROM"),edited_.kanji2Rom,true);
+            romEntry(fm11::i18n::translate("6809 code ROM"),edited_.romCardImage,false);
+            romEntry(fm11::i18n::translate("8088 code ROM"),edited_.main8088OptionRom,false);
+            ImGui::EndTable();
+        }
+    }
+    void display() {
         ImGui::TextUnformatted(fm11::i18n::translate("Display CPU:"));
         if(ImGui::RadioButton("MC6809##display",edited_.displayCpu==CpuType::MC6809))
             edited_.displayCpu=CpuType::MC6809;
@@ -484,6 +476,10 @@ private:
             edited_.displayAspect=MachineConfig::DisplayAspect::Native;
     }
     void hardware() {
+        ImGui::TextUnformatted(fm11::i18n::translate("Serial"));
+        serial();
+        ImGui::Separator();
+        ImGui::Checkbox(fm11::i18n::translate("Bubble memory"),&edited_.bubbleEnabled);
         ImGui::Checkbox(fm11::i18n::translate("Cassette (CMT)"),&edited_.cmtEnabled);
         ImGui::Checkbox(fm11::i18n::translate("Printer"),&edited_.printerEnabled);
         ImGui::Checkbox(fm11::i18n::translate("Light pen"),&edited_.lightPenEnabled);
