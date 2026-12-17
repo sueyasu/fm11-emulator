@@ -223,7 +223,9 @@ them in order. Optional labels (1–8 ASCII letters, digits, underscore or
 hyphen, case insensitive) can be specified with `SAVE 2000 20FF @TEST`.
 `LOAD @TEST` or `LOAD 3000 @TEST` searches forward from the current
 position, skips verified nonmatching recordings without writing memory,
-and loads the first match. Rewind to search from the beginning; EOF or a
+and loads the first match. Every named recording with a verified header
+is reported as `Found NAME`, including skipped records and when loading
+without a label filter. Unnamed M3 recordings have no label to report. Rewind to search from the beginning; EOF or a
 corrupt recording reports CMT ERROR. An unnamed LOAD reads the next
 recording including labeled recordings. No BASIC file compatibility is implied.
 

@@ -24,6 +24,7 @@ label_present equ $146f
 label_name equ $1470
 skip_record equ $1478
 tape_version equ $1479
+found_name equ $147a    * 8 received bytes, distinct from search label
 
         org $0400
         lbra load_rest
@@ -666,6 +667,7 @@ load_name_start
 load_name
         lbsr rx_checked
         lbcs tape_error
+        sta found_name-label_name,x
         tst label_present
         beq load_name_advance
         cmpa ,x
@@ -680,6 +682,11 @@ load_checksum
         lbcs tape_error
         cmpa tape_sum
         lbne tape_error
+        lda tape_version
+        cmpa #'4
+        bne load_validate
+        lbsr report_label
+load_validate
         ldd tape_len
         lbeq tape_error
         tst skip_record
@@ -747,6 +754,32 @@ load_advance
         tst skip_record
         lbne load_next
         lbra tape_ok
+
+* Header checksum verified. Pause the tape while the asynchronous
+* display handles the text, then resume before the data-block leader.
+* Keep the received name separate from the requested search label.
+report_label
+        lbsr tape_stop
+        ldx #tape_found_text
+        lbsr puts
+        ldx #found_name
+        ldb #8
+report_char
+        lda ,x+
+        cmpa #$20
+        beq report_done
+        blo report_invalid
+        cmpa #$7e
+        bls report_print
+report_invalid
+        lda #'?
+report_print
+        lbsr putc
+        decb
+        bne report_char
+report_done
+        lbsr newline
+        lbra tape_start
 
 * Optional @NAME, 1..8 characters, case insensitive. X points into
 * the command line, no label is represented by label_present=0.
@@ -1063,6 +1096,9 @@ tape_saving_text
 tape_loading_text
         fcc "CMT LOAD..."
         fcb 13,10,0
+tape_found_text
+        fcc "Found "
+        fcb 0
 tape_ok_text
         fcc "CMT OK "
         fcb 0

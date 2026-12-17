@@ -160,7 +160,29 @@ public:
                         ImGui::EndMenu();
                     }
                 }
-                ImGui::Separator();
+                if(ImGui::BeginMenu("HDD")) {
+                    for(unsigned drive=0;drive<settings.applied().hddImages.size();++drive) {
+                        ImGui::PushID(int(drive));
+                        const auto& hdd=settings.applied().hddImages[drive];
+                        const auto label="HDD "+std::to_string(drive)+": "+
+                            (hdd.empty()?fm11::i18n::translate("(empty)"):std::filesystem::path(hdd).filename().string());
+                        const bool selectable=hddCanSelect(settings.applied(),drive);
+                        const bool removable=hddCanRemove(settings.applied(),drive);
+                        if(ImGui::BeginMenu(label.c_str(),selectable || removable)) {
+                            ImGui::TextDisabled("%s",fm11::i18n::translate("Selected:"));
+                            ImGui::TextWrapped("%s",hdd.empty()?fm11::i18n::translate("(no disk)"):hdd.c_str());
+                            ImGui::TextDisabled("%s",fm11::i18n::translate("HDD changes take effect on Reset."));
+                            ImGui::Separator();
+                            if(ImGui::MenuItem(fm11::i18n::translate("Choose image..."),nullptr,false,selectable))
+                                pendingHdd_=int(drive);
+                            if(ImGui::MenuItem(fm11::i18n::translate("Eject on Reset"),nullptr,false,removable))
+                                pendingHddEject_=int(drive);
+                            ImGui::EndMenu();
+                        }
+                        ImGui::PopID();
+                    }
+                    ImGui::EndMenu();
+                }
                 if(ImGui::BeginMenu(fm11::i18n::translate("Cassette (CMT)"))) {
                     using Action=SettingsGui::CmtRequest::Action;
                     const auto status=settings.cmtStatus();
@@ -187,29 +209,6 @@ public:
                         settings.stageCmt({Action::End,{},false});
                     if(ImGui::MenuItem(fm11::i18n::translate("Eject now"),nullptr,false,available))
                         settings.stageCmt({Action::Eject,{},false});
-                    ImGui::EndMenu();
-                }
-                if(ImGui::BeginMenu("HDD")) {
-                    for(unsigned drive=0;drive<settings.applied().hddImages.size();++drive) {
-                        ImGui::PushID(int(drive));
-                        const auto& hdd=settings.applied().hddImages[drive];
-                        const auto label="HDD "+std::to_string(drive)+": "+
-                            (hdd.empty()?fm11::i18n::translate("(empty)"):std::filesystem::path(hdd).filename().string());
-                        const bool selectable=hddCanSelect(settings.applied(),drive);
-                        const bool removable=hddCanRemove(settings.applied(),drive);
-                        if(ImGui::BeginMenu(label.c_str(),selectable || removable)) {
-                            ImGui::TextDisabled("%s",fm11::i18n::translate("Selected:"));
-                            ImGui::TextWrapped("%s",hdd.empty()?fm11::i18n::translate("(no disk)"):hdd.c_str());
-                            ImGui::TextDisabled("%s",fm11::i18n::translate("HDD changes take effect on Reset."));
-                            ImGui::Separator();
-                            if(ImGui::MenuItem(fm11::i18n::translate("Choose image..."),nullptr,false,selectable))
-                                pendingHdd_=int(drive);
-                            if(ImGui::MenuItem(fm11::i18n::translate("Eject on Reset"),nullptr,false,removable))
-                                pendingHddEject_=int(drive);
-                            ImGui::EndMenu();
-                        }
-                        ImGui::PopID();
-                    }
                     ImGui::EndMenu();
                 }
                 ImGui::Separator();

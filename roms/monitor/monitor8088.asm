@@ -35,6 +35,7 @@ label_present equ 0x106f
 label_name equ 0x1070
 skip_record equ 0x1078
 tape_version equ 0x1079
+found_name equ 0x107a ; 8 received bytes, separate from search label
 
     jmp short start
     nop
@@ -690,6 +691,7 @@ load_command:
 .name:
     call rx_checked
     long_jcc jnc, tape_error
+    mov [si+found_name-label_name],al
     cmp byte [label_present],0
     je .advance_name
     cmp al,[si]
@@ -703,6 +705,10 @@ load_command:
     long_jcc jnc, tape_error
     cmp al,[tape_sum]
     long_jcc je, tape_error
+    cmp byte [tape_version],'4'
+    jne .validate
+    call report_label
+.validate:
     cmp word [tape_len],0
     long_jcc jne, tape_error
     cmp byte [skip_record],0
@@ -758,6 +764,30 @@ load_command:
     cmp byte [skip_record],0
     long_jcc je, load_command.next
     jmp tape_ok
+
+; Report only a checksum-verified named header, without losing pulses
+; to asynchronous display output. Resume before the data-block leader.
+report_label:
+    call tape_stop
+    mov si,tape_found_text
+    call puts
+    mov si,found_name
+    mov cx,8
+.char:
+    lodsb
+    cmp al,0x20
+    je .done
+    jb .invalid
+    cmp al,0x7e
+    jbe .print
+.invalid:
+    mov al,'?'
+.print:
+    call putc
+    loop .char
+.done:
+    call newline
+    jmp tape_start
 
 ; Optional @NAME, 1..8 ASCII characters, case insensitive.
 ; Do not use ES (the selected load/save segment).
@@ -1158,6 +1188,7 @@ rx_word:
 tape_magic: db 1,0x3c,'M'
 tape_saving_text: db 'CMT SAVE...',13,10,0
 tape_loading_text: db 'CMT LOAD...',13,10,0
+tape_found_text: db 'Found ',0
 tape_ok_text: db 'CMT OK ',0
 tape_error_text: db 'CMT ERROR',13,10,0
 
