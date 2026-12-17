@@ -1,4 +1,8 @@
+// Match the production include order: imgui.h may be included before
+// ImGuiFileDialog requests the math operators, then imgui_internal.h follows.
+#include "imgui.h"
 #include "EditableFileDialog.h"
+#include "imgui_internal.h"
 #include <chrono>
 #include <cmath>
 #include <cstring>
