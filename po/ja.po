@@ -406,8 +406,8 @@ msgstr "選択: "
 msgid " (save to persist)"
 msgstr " (永続化するには保存してください)"
 
-msgid "Version 0.4"
-msgstr "バージョン0.4"
+msgid "Version 0.5"
+msgstr "バージョン0.5"
 
 msgid "Change"
 msgstr "変更"

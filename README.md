@@ -15,11 +15,11 @@
 Ubuntu 24.04 / 26.04 LTS（amd64）用の deb パッケージを [Releases](https://github.com/sueyasu/fm11-emulator/releases) から入手してください。ファイル名の `ubuntu24.04` または `ubuntu26.04` が使用中のUbuntuに一致するものを選択してください。必要な共有ライブラリは APT がインストールします。
 
 ```sh
-sudo apt install ./fm11-emulator_0.4-1~ubuntu24.04_amd64.deb
+sudo apt install ./fm11-emulator_0.5-1~ubuntu24.04_amd64.deb
 fm11-sdl
 ```
 
-Ubuntu 26.04では `fm11-emulator_0.4-1~ubuntu26.04_amd64.deb` を指定します。ファイル名は実際の配布バージョンに読み替えてください。デスクトップのアプリケーションメニューからも起動できます。削除する場合は `sudo apt remove fm11-emulator` を実行してください。
+Ubuntu 26.04では `fm11-emulator_0.5-1~ubuntu26.04_amd64.deb` を指定します。ファイル名は実際の配布バージョンに読み替えてください。デスクトップのアプリケーションメニューからも起動できます。削除する場合は `sudo apt remove fm11-emulator` を実行してください。
 
 初回は「設定」メニューで CPU 構成、ROM、メモリー容量、起動デバイスを確認し、「ファイル」メニューから起動用ディスクイメージを装着してください。設定の適用後にリセットすると、新しいハードウェア設定で起動します。
 
