@@ -180,9 +180,27 @@ foreach(cpu 6809 8088)
                 target_link_libraries(rom_machine_monitor PRIVATE fm11_core)
             endif()
             add_dependencies(rom_machine_monitor fm11-monitor${cpu} fm11-compatible-boot${cpu})
-            add_test(NAME rom_machine_monitor${cpu} COMMAND rom_machine_monitor
-                     ${cpu} ${FM11_COMPAT_BOOT${cpu}} ${monitor_image})
-            set_tests_properties(rom_machine_monitor${cpu} PROPERTIES TIMEOUT 90)
+            # The guest executes millions of pulse-polling instructions.
+            # Register independent CPU/medium scenarios so a sanitizer run
+            # does not have to complete the whole matrix within one timeout.
+            if(cpu STREQUAL "6809")
+                set(monitor_personalities 6809 6309)
+            else()
+                set(monitor_personalities 8088 v20)
+            endif()
+            foreach(personality IN LISTS monitor_personalities)
+                foreach(tape_suite basic append labels fixtures)
+                    if(tape_suite STREQUAL "basic")
+                        set(monitor_test rom_machine_monitor${personality})
+                    else()
+                        set(monitor_test rom_machine_monitor${personality}_${tape_suite})
+                    endif()
+                    add_test(NAME ${monitor_test} COMMAND rom_machine_monitor
+                             ${personality} ${FM11_COMPAT_BOOT${cpu}} ${monitor_image}
+                             --tape ${tape_suite})
+                    set_tests_properties(${monitor_test} PROPERTIES TIMEOUT 90)
+                endforeach()
+            endforeach()
         endif()
     endif()
 endforeach()
