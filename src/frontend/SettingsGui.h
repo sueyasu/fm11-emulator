@@ -135,6 +135,37 @@ public:
         cmtError_.reset();
         return error;
     }
+    struct PrinterRequest {
+        std::string path; // empty = disconnect
+        PrinterDevice::OpenMode mode=PrinterDevice::OpenMode::Append;
+    };
+    void stagePrinter(PrinterRequest request) {pendingPrinter_=std::move(request);}
+    std::optional<PrinterRequest> takePrinterRequest() {
+        auto request=std::move(pendingPrinter_);
+        pendingPrinter_.reset();
+        return request;
+    }
+    void finishPrinterRequest(const PrinterRequest& request,const std::string& error) {
+        if(!error.empty()) {
+            status_=std::string(fm11::i18n::translate("Printer operation failed: "))+error;
+            printerError_=status_;
+            std::cerr<<status_<<"\n";
+            return;
+        }
+        original_.printerOutput=request.path;
+        pending_.setPrinterOutput(request.path,edited_);
+    }
+    std::optional<std::string> takePrinterError() {
+        auto error=std::move(printerError_);
+        printerError_.reset();
+        return error;
+    }
+    void setPrinterStatus(PrinterDevice::CaptureStatus status,const std::string& path) {
+        printerStatus_=status;
+        printerPath_=path;
+    }
+    PrinterDevice::CaptureStatus printerStatus() const {return printerStatus_;}
+    const std::string& printerPath() const {return printerPath_;}
     void setCmtStatus(MainBoard::CassetteStatus status) {cmtStatus_=status;}
     MainBoard::CassetteStatus cmtStatus() const {return cmtStatus_;}
     void setDisplayScale(double scale) {
@@ -436,7 +467,7 @@ private:
             edited_.displayAspect=MachineConfig::DisplayAspect::Native;
     }
     void printer() {
-        editText(fm11::i18n::translate("RAW output path"),edited_.printerOutput);
+        fileEntry(fm11::i18n::translate("RAW output path"),edited_.printerOutput,"RAW files{.raw,.RAW},All files{.*}");
         ImGui::TextWrapped("%s",fm11::i18n::translate("Empty: disconnected. Existing files are appended."));
     }
     void serial() {
@@ -491,6 +522,10 @@ private:
     std::optional<CmtRequest> pendingCmt_;
     std::optional<std::string> cmtError_;
     MainBoard::CassetteStatus cmtStatus_;
+    std::optional<PrinterRequest> pendingPrinter_;
+    std::optional<std::string> printerError_;
+    PrinterDevice::CaptureStatus printerStatus_;
+    std::string printerPath_;
     bool resetRequested_=false;
     std::optional<std::string> resetError_;
 };

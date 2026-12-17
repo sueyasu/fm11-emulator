@@ -135,6 +135,27 @@ public:
             // Use the real bar height, including any ImGui layout adjustment.
             menuHeight_=static_cast<int>(std::ceil(ImGui::GetWindowHeight()));
             if(ImGui::BeginMenu(fm11::i18n::translate("File"))) {
+                if(ImGui::BeginMenu(fm11::i18n::translate("Printer"))) {
+                    const auto status=settings.printerStatus();
+                    const auto& path=settings.printerPath();
+                    ImGui::TextWrapped("%s",status.connected?path.c_str():
+                        fm11::i18n::translate("(printer disconnected)"));
+                    if(status.connected) {
+                        ImGui::TextUnformatted(fm11::i18n::translate(status.failed?
+                            "Printer write failed":"Printer connected"));
+                        ImGui::Text(fm11::i18n::translate("Output file bytes: %llu"),
+                            static_cast<unsigned long long>(status.bytes));
+                    }
+                    ImGui::Separator();
+                    if(ImGui::MenuItem(fm11::i18n::translate("Create new RAW file...")))
+                        pendingPrinterChoose_=PrinterDevice::OpenMode::CreateNew;
+                    if(ImGui::MenuItem(fm11::i18n::translate("Open RAW file for append...")))
+                        pendingPrinterChoose_=PrinterDevice::OpenMode::Append;
+                    if(ImGui::MenuItem(fm11::i18n::translate("Disconnect printer"),nullptr,false,status.connected))
+                        settings.stagePrinter({});
+                    ImGui::EndMenu();
+                }
+                ImGui::Separator();
                 for(unsigned channel=0;channel<2;++channel) {
                     if(ImGui::BeginMenu(channel?fm11::i18n::translate("2HD floppy"):fm11::i18n::translate("2D floppy"))) {
                         for(unsigned drive=0;drive<4;++drive) {
@@ -355,6 +376,16 @@ public:
             if(ImGui::Button(fm11::i18n::translate("OK")))ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
         }
+        if(const auto error=settings.takePrinterError()) {
+            printerError_=*error;
+            ImGui::OpenPopup(fm11::i18n::translate("Printer operation failed"));
+        }
+        if(ImGui::BeginPopupModal(fm11::i18n::translate("Printer operation failed"),nullptr,
+                                  ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextWrapped("%s",printerError_.c_str());
+            if(ImGui::Button(fm11::i18n::translate("OK")))ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
         if(showKeys_)ImGui::OpenPopup(fm11::i18n::translate("Keyboard shortcuts"));
         if(ImGui::BeginPopupModal(fm11::i18n::translate("Keyboard shortcuts"),&showKeys_,
                                   ImGuiWindowFlags_AlwaysAutoResize)) {
@@ -394,6 +425,16 @@ public:
                 current,[&settings,channel,drive](const std::string& path) {
                     settings.stageFddPath(channel,drive,path);
                 },"Floppy images (D88 / D77 / RAW){.d88,.D88,.d77,.D77,.raw,.RAW,.img,.IMG,.dsk,.DSK,.2d,.2D,.2hd,.2HD,.bin,.BIN},All files{.*}");
+        }
+        if(pendingPrinterChoose_) {
+            const auto mode=*pendingPrinterChoose_;
+            pendingPrinterChoose_.reset();
+            if(filePicker_)filePicker_->open(window_,
+                fm11::i18n::translate(mode==PrinterDevice::OpenMode::CreateNew?
+                    "Create new RAW file...":"Open RAW file for append..."),
+                settings.printerPath(),[&settings,mode](const std::string& path) {
+                    if(!path.empty())settings.stagePrinter({path,mode});
+                },"RAW files{.raw,.RAW},All files{.*}");
         }
         if(pendingCmtChoose_>=0) {
             pendingCmtChoose_=-1;
@@ -464,6 +505,8 @@ private:
     std::string fontStatus_;
     bool showAbout_=false,showKeys_=false;
     bool continuousFrames_=false;
+    std::optional<PrinterDevice::OpenMode> pendingPrinterChoose_;
+    std::string printerError_;
     int pendingCmtChoose_=-1;
     std::string cmtError_;
     FilePickerGui* filePicker_=nullptr;

@@ -159,6 +159,18 @@ int main() {
     state.setMountedCassette("",false,editor);
     if(!editor.cmtImage.empty() || !state.applied().cmtImage.empty() ||
        !state.hasPendingReset())return 43;
+    // Live printer selection updates only the output path, not other
+    // unapplied edits or the pending Reset flag.
+    editor.ramKiB=768;
+    state.setPrinterOutput("live.raw",editor);
+    if(state.applied().printerOutput!="live.raw" || editor.printerOutput!="live.raw" ||
+       state.applied().ramKiB!=384 || editor.ramKiB!=768 || !state.hasPendingReset())return 44;
+    state.discardEdits(editor);
+    if(editor.printerOutput!="live.raw" || editor.ramKiB!=384)return 45;
+    state.resetSucceeded(true);
+    state.setPrinterOutput("",editor);
+    if(!state.applied().printerOutput.empty() || !editor.printerOutput.empty() ||
+       state.hasPendingReset())return 46;
     // Reset-and-run must not inherit an inspection pause from the old CPU.
     for(bool prior:{false,true}) {
         if(guiResetPausedAfter(prior,true))return 25;

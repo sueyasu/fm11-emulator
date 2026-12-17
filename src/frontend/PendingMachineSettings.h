@@ -86,6 +86,10 @@ public:
         form[drive]=path;
     }
 
+    void setPrinterOutput(const std::string& path,MachineConfig& edited) {
+        applied_.printerOutput=edited.printerOutput=path;
+    }
+
     void setMountedCassette(const std::string& path,bool record,MachineConfig& edited) {
         if(path.empty() && record)
             throw std::invalid_argument("record mode requires a cassette image");
