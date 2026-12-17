@@ -7,7 +7,8 @@
 #include "AuxiliaryWindow.h"
 #include "imgui_impl_sdl2.h"
 #include "imgui_impl_sdlrenderer2.h"
-#include "ImGuiFileDialog.h"
+#include "EditableFileDialog.h"
+#include "imgui_internal.h"
 #include <algorithm>
 #include <filesystem>
 #include <functional>
@@ -68,6 +69,7 @@ public:
         // The caller may still be rendering its own ImGui frame (including
         // a PushID/PopID pair). Restore its context on every exit.
         ContextScope context(context_);
+        resetInput();
         accept_=std::move(accept);
         parent_=parent;
         active_=true;
@@ -91,7 +93,6 @@ public:
         }
     }
     bool processEvent(const SDL_Event& event) {
-        if(!active_)return false;
         Uint32 id=0;
         switch(event.type) {
         case SDL_WINDOWEVENT:id=event.window.windowID;break;
@@ -104,11 +105,18 @@ public:
         default:break;
         }
         if(id!=SDL_GetWindowID(window_))return false;
+        // Late releases/text events from a hidden picker must not reach the guest.
+        if(!active_)return true;
         if(event.type==SDL_WINDOWEVENT && event.window.event==SDL_WINDOWEVENT_CLOSE) {
             close();
             return true;
         }
         ImGui::SetCurrentContext(context_);
+        // The SDL2 backend queues button state but not the button event's
+        // position. A first click after showing/focusing can otherwise use
+        // the previous pointer position (e.g. over OK or Cancel).
+        if(event.type==SDL_MOUSEBUTTONDOWN || event.type==SDL_MOUSEBUTTONUP)
+            ImGui::GetIO().AddMousePosEvent(float(event.button.x),float(event.button.y));
         ImGui_ImplSDL2_ProcessEvent(&event);
         return true;
     }
@@ -157,6 +165,24 @@ private:
         ContextScope(const ContextScope&)=delete;
         ContextScope& operator=(const ContextScope&)=delete;
     };
+    void resetInput() {
+        // A dialog can close on mouse-down (double-click), before SDL sends
+        // its release. Clear the SDL backend's button mask as well as ImGui's
+        // queued and active input before the next use of this context.
+        for(Uint8 button : {SDL_BUTTON_LEFT,SDL_BUTTON_MIDDLE,SDL_BUTTON_RIGHT,
+                            SDL_BUTTON_X1,SDL_BUTTON_X2}) {
+            SDL_Event release{};
+            release.type=SDL_MOUSEBUTTONUP;
+            release.button.windowID=SDL_GetWindowID(window_);
+            release.button.button=button;
+            ImGui_ImplSDL2_ProcessEvent(&release);
+        }
+        auto& io=ImGui::GetIO();
+        io.ClearEventsQueue();
+        io.ClearInputKeys();
+        io.ClearInputMouse();
+        ImGui::ClearActiveID();
+    }
     void close() {
         if(!active_)return;
         ImGui::SetCurrentContext(context_);
@@ -170,7 +196,7 @@ private:
     SDL_Window* window_=nullptr;
     SDL_Renderer* renderer_=nullptr;
     ImGuiContext* context_=nullptr;
-    ImGuiFileDialog picker_;
+    EditableFileDialog picker_;
     SelectionFn accept_;
     bool active_=false;
 };
