@@ -19,7 +19,7 @@ inline bool sdlGuestKeyDownAllowed(const SDL_KeyboardEvent& key,
     if(!key.repeat)return true;
     const auto sym=key.keysym.sym;
     const auto mod=key.keysym.mod;
-    if(testKanji || (sdlHostShortcutModifiers(mod) &&
+    if(sym==SDLK_PAUSE || sym==SDLK_CANCEL || testKanji || (sdlHostShortcutModifiers(mod) &&
        (sym==SDLK_F1 || sym==SDLK_F2 || sym==SDLK_F12 ||
         (settingsShortcuts && sym==SDLK_F10))))return false;
     return true;
@@ -28,7 +28,8 @@ inline bool sdlGuestKeyDownAllowed(const SDL_KeyboardEvent& key,
 inline std::uint16_t sdlGuestKeyCode(SDL_Keycode sym, Uint16 mod)
 {
     std::uint16_t code=0;
-    if(sym==SDLK_RETURN || sym==SDLK_KP_ENTER)code=0x000d;
+    if(sym==SDLK_PAUSE || sym==SDLK_CANCEL)code=0x0201; // FM-11 BREAK
+    else if(sym==SDLK_RETURN || sym==SDLK_KP_ENTER)code=0x000d;
     else if(sym==SDLK_BACKSPACE)code=0x0008;
     else if(sym==SDLK_TAB)code=0x0009;
     else if(sym==SDLK_ESCAPE)code=0x001b;

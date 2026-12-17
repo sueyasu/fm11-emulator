@@ -61,5 +61,10 @@ int main()
            !allowed(sym,0,true))return 11;
     if(allowed(SDLK_PAGEDOWN,0,true,true) ||
        allowed(SDLK_F3,0,true,true))return 8;
+    for(auto sym:{SDLK_PAUSE,SDLK_CANCEL})
+        if(sdlGuestKeyCode(sym,0)!=0x0201 ||
+           !allowed(sym,0,false) || allowed(sym,0,true))return 13;
+    // Ctrl-C remains an ordinary guest control code.
+    if(sdlGuestKeyCode(SDLK_c,KMOD_CTRL)!=3)return 14;
     return 0;
 }

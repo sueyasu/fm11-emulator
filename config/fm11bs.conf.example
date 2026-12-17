@@ -115,3 +115,9 @@ drive0 =
 drive1 =
 drive2 =
 drive3 =
+
+[hardware]
+# CMT and printer retain legacy defaults. Mouse light pen is opt-in.
+cmt = true
+printer = true
+light_pen = false

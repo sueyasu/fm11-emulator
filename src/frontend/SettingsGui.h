@@ -290,7 +290,7 @@ public:
             if(ImGui::BeginTabItem("HDD")) {hdds();ImGui::EndTabItem();}
             if(ImGui::BeginTabItem(fm11::i18n::translate("Bubble memory"))) {bubbles();ImGui::EndTabItem();}
             if(ImGui::BeginTabItem(fm11::i18n::translate("Serial"))) {serial();ImGui::EndTabItem();}
-            if(ImGui::BeginTabItem(fm11::i18n::translate("Printer"))) {printer();ImGui::EndTabItem();}
+            if(ImGui::BeginTabItem(fm11::i18n::translate("Hardware"))) {hardware();ImGui::EndTabItem();}
             if(ImGui::BeginTabItem(fm11::i18n::translate("DIP switches"))) {dips();ImGui::EndTabItem();}
             if(ImGui::BeginTabItem(fm11::i18n::translate("Timing"))) {timing();ImGui::EndTabItem();}
             ImGui::EndTabBar();
@@ -483,9 +483,15 @@ private:
         if(ImGui::RadioButton(fm11::i18n::translate("Native (8:5)"),edited_.displayAspect==MachineConfig::DisplayAspect::Native))
             edited_.displayAspect=MachineConfig::DisplayAspect::Native;
     }
-    void printer() {
+    void hardware() {
+        ImGui::Checkbox(fm11::i18n::translate("Cassette (CMT)"),&edited_.cmtEnabled);
+        ImGui::Checkbox(fm11::i18n::translate("Printer"),&edited_.printerEnabled);
+        ImGui::Checkbox(fm11::i18n::translate("Light pen"),&edited_.lightPenEnabled);
+        ImGui::Separator();
+        ImGui::BeginDisabled(!edited_.printerEnabled);
         fileEntry(fm11::i18n::translate("RAW output path"),edited_.printerOutput,"RAW files{.raw,.RAW},All files{.*}");
         ImGui::TextWrapped("%s",fm11::i18n::translate("Empty: disconnected. Existing files are appended."));
+        ImGui::EndDisabled();
     }
     void serial() {
         editText(fm11::i18n::translate("Serial0: pty, none or /dev/..."),edited_.serial0);

@@ -69,7 +69,7 @@ void gestures() {
     unsigned deliveries=0;
     auto sink=[&](bool down,unsigned col,unsigned row) {
         ++deliveries;
-        m.setDisplayLightPen(down,col,row);
+        m.setDisplayPointerLightPen(down,col,row);
     };
     auto at=[](int x,int y) {return lightPenCellAt(x,y,642,430,642,430,28,80,25);};
     // Menu-originated or captured press must never start a gesture
@@ -78,17 +78,17 @@ void gestures() {
     pen.update(false,true,at(9,29),sink);
     require(!pen.active() && deliveries==0 && !d.subFirqPending(),"drag from menu");
     pen.update(true,true,at(9,29),sink);
-    require(pen.active() && (d.readMemory(0xafe6)&3)==3 &&
-            d.crtcRegister(16)==0 && d.crtcRegister(17)==0 &&
+    require(pen.active() && (d.readMemory(0xafe6)&3)==1 &&
+            d.crtcRegister(16)==0 && d.crtcRegister(17)==5 &&
             d.readMemory(0xafe4)==0x80,"odd cell press reaches hardware");
     pen.update(false,true,at(17,45),sink);
-    require((d.readMemory(0xafe6)&3)==1 && d.crtcRegister(17)==41 &&
+    require((d.readMemory(0xafe6)&3)==3 && d.crtcRegister(17)==45 &&
             d.readMemory(0xafe4)==0x80,"drag reaches hardware");
     pen.update(false,true,at(17,45),sink);
     require(!d.subFirqPending(),"stationary cell");
     pen.update(false,true,at(642,45),sink);
     require(!pen.active() && !(d.readMemory(0xafe6)&1) &&
-            d.crtcRegister(17)==41 && !d.subFirqPending(),"outside releases contact");
+            d.crtcRegister(17)==45 && !d.subFirqPending(),"outside releases contact");
     pen.update(false,true,at(17,45),sink);
     require(!pen.active() && !d.subFirqPending(),"drag reentry needs fresh press");
     pen.update(true,true,at(17,45),sink);

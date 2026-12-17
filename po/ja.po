@@ -543,3 +543,9 @@ msgstr "プリンタ操作に失敗しました"
 
 msgid "Printer operation failed: "
 msgstr "プリンタ操作に失敗しました: "
+
+msgid "Hardware"
+msgstr "ハードウェア"
+
+msgid "Light pen"
+msgstr "ライトペン"
