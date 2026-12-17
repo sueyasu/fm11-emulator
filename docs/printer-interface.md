@@ -20,8 +20,9 @@ the Settings editor and next-reset configuration; use Save user configuration
 to persist it across application restarts. The creation mode is a one-time
 operation, not a persistent setting.
 
-In Settings → Hardware, enter a path (including a new filename) and Apply,
-then Reset to configure the startup destination. Alternatively configure:
+The output path is selected exclusively through File → Printer in the GUI.
+Save user configuration to reuse the live destination on startup.
+Alternatively configure:
 
 ```ini
 [hardware]

@@ -307,8 +307,8 @@ msgstr "HDD から起動"
 msgid "Boot drive"
 msgstr "起動ドライブ"
 
-msgid "Bubble boot"
-msgstr "バブルメモリーブート"
+msgid "Boot from bubble memory"
+msgstr "バブルメモリーから起動"
 
 msgid "Bubble memory"
 msgstr "バブルメモリー"
@@ -316,8 +316,8 @@ msgstr "バブルメモリー"
 msgid "Bubble memory changes take effect on Reset."
 msgstr "バブルメモリーの変更はリセット時に反映されます。"
 
-msgid "ROM boot"
-msgstr "ROM起動"
+msgid "Boot from code ROM"
+msgstr "コードROMから起動"
 
 msgid "Require CD/DSR"
 msgstr "CD/DSR を要求"
@@ -513,12 +513,6 @@ msgstr "次のデータの先頭へ"
 msgid "Printer"
 msgstr "プリンタ"
 
-msgid "RAW output path"
-msgstr "RAW出力ファイル"
-
-msgid "Empty: disconnected. Existing files are appended."
-msgstr "空欄は未接続。既存ファイルには追記します。"
-
 msgid "(printer disconnected)"
 msgstr "（プリンタ未接続）"
 
@@ -549,6 +543,9 @@ msgstr "プリンタ操作に失敗しました: "
 
 msgid "Hardware"
 msgstr "ハードウェア"
+
+msgid "Other devices"
+msgstr "その他の機器"
 
 msgid "Light pen"
 msgstr "ライトペン"
