@@ -346,13 +346,6 @@ private:
                 status_=std::string(fm11::i18n::translate("Selected "))+path+fm11::i18n::translate(" (save to persist)");
             },filters);
     }
-    void fileEntry(const char* label,std::string& value,const char* filter,const char* action="Browse") {
-        editText(label,value);
-        ImGui::SameLine();
-        ImGui::PushID(label);
-        if(ImGui::Button(fm11::i18n::translate(action)))chooseFile(&value,label,filter);
-        ImGui::PopID();
-    }
     static bool editText(const char* label,std::string& value) {
         std::array<char,4096> input{};
         const auto size=std::min(value.size(),input.size()-1);
@@ -479,15 +472,11 @@ private:
         ImGui::TextUnformatted(fm11::i18n::translate("Serial"));
         serial();
         ImGui::Separator();
+        ImGui::TextUnformatted(fm11::i18n::translate("Other devices"));
         ImGui::Checkbox(fm11::i18n::translate("Bubble memory"),&edited_.bubbleEnabled);
         ImGui::Checkbox(fm11::i18n::translate("Cassette (CMT)"),&edited_.cmtEnabled);
         ImGui::Checkbox(fm11::i18n::translate("Printer"),&edited_.printerEnabled);
         ImGui::Checkbox(fm11::i18n::translate("Light pen"),&edited_.lightPenEnabled);
-        ImGui::Separator();
-        ImGui::BeginDisabled(!edited_.printerEnabled);
-        fileEntry(fm11::i18n::translate("RAW output path"),edited_.printerOutput,"RAW files{.raw,.RAW},All files{.*}");
-        ImGui::TextWrapped("%s",fm11::i18n::translate("Empty: disconnected. Existing files are appended."));
-        ImGui::EndDisabled();
     }
     void serial() {
         editText(fm11::i18n::translate("Serial0: pty, none or /dev/..."),edited_.serial0);
@@ -505,8 +494,8 @@ private:
         ImGui::Checkbox(fm11::i18n::translate("Boot from 2HD FDD"),&edited_.boot2hdFdd);
         ImGui::Checkbox(fm11::i18n::translate("Boot from HDD"),&edited_.bootHdd);
         range(fm11::i18n::translate("Boot drive"),edited_.dipBootDrive,0,3);
-        ImGui::Checkbox(fm11::i18n::translate("Bubble boot"),&edited_.dipBootBubble);
-        ImGui::Checkbox(fm11::i18n::translate("ROM boot"),&edited_.dipBootRom);
+        ImGui::Checkbox(fm11::i18n::translate("Boot from bubble memory"),&edited_.dipBootBubble);
+        ImGui::Checkbox(fm11::i18n::translate("Boot from code ROM"),&edited_.dipBootRom);
         bool cd=edited_.dipSerialCd==MachineConfig::SerialCd::CdAndDsr;
         if(ImGui::Checkbox(fm11::i18n::translate("Require CD/DSR"),&cd))
             edited_.dipSerialCd=cd?MachineConfig::SerialCd::CdAndDsr:MachineConfig::SerialCd::Ignore;
