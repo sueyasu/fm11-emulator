@@ -1,7 +1,7 @@
-# Light pen: display hardware and compatible firmware (LP-1B/LP-1C)
+# Light pen: display hardware, firmware and SDL input (LP-1B/LP-1C/LP-1D)
 
-The display-subsystem hardware and the independent compatible firmware
-are implemented. SDL mouse binding is not included yet.
+The display-subsystem hardware, independent compatible firmware and SDL
+mouse input are implemented.
 
 ## Interface
 
@@ -81,5 +81,30 @@ The two new CTest cases (`display_lightpen6809` and
 `display_lightpen6309`) verify both builds against the emulated hardware,
 including scrolled text address wrap, keyboard/pen FIRQ coexistence,
 event acknowledgement, pending-event coalescing, disabled events,
-blocking keyboard reads and CRTC selector preservation. LP-1D will
-connect SDL mouse input.
+blocking keyboard reads and CRTC selector preservation.
+
+## SDL mouse input (LP-1D)
+
+In the running emulator, press the left mouse button inside the guest
+screen to make contact. Drag with the button held to change position;
+release it to end contact. Hovering and other mouse buttons do not
+generate pen events. Leaving the screen (including its outline), losing
+focus, resizing, pausing, resetting or opening menus/settings/file
+dialogs releases contact. After cancellation a new press is required;
+dragging in from outside never activates the pen. No new setting or
+main-CPU-specific input path is needed. Both standard and compatible
+display ROMs use the same emulated hardware.
+
+The SDL window coordinates are translated to drawable pixels using
+the actual renderer output size. The menu inset and 1-pixel outline
+are excluded using the same geometry as the OpenGL and software
+renderers. The active CRTC grid, not the host window size or an
+assumed 80-column mode, determines the resulting cell. The 200- and
+400-line graphics modes share a 640x400 logical text raster.
+
+The headless `frontend_lightpen` test exercises multiple scales and
+aspects, HiDPI mapping, 40/80-column and 20/25-row grids, edges,
+gesture cancellation and actual device delivery. Interactive SDL
+operation should additionally be checked locally with both renderers
+and a guest program that uses the pen. The model still represents
+character-cell precision rather than pixel-level optical detection.

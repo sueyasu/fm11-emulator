@@ -1,6 +1,6 @@
 # Compatible display subsystem — implementation status
 
-Updated 2026-12-15, after COMPAT-1..5 and the FM-JWP display fixes. This is the current command inventory; the chronological
+Updated after COMPAT-1..5, the FM-JWP display fixes and LP-1A..D. This is the current command inventory; the chronological
 implementation notes below describe earlier states, not current omissions.
 "Implemented" means the principal documented operation is available,
 not proof of complete stock ABI equivalence. "Partial" means supported
@@ -17,7 +17,7 @@ Console detail: CONSOLE-COMMANDS.md; graphics details: DISPLAY.md.
 
 All 56 listed commands have explicit handlers in the common
 6809/HD6309 firmware source. No listed command is wholly absent.
-13h is deliberately idle-only; unknown command numbers still return 46h.
+13h supports active light-pen input; unknown command numbers still return 46h.
 
 | Hex | Stock entry | Function | Status / evidence |
 |---|---|---|---|
@@ -39,7 +39,7 @@ All 56 listed commands have explicit handlers in the common
 | 10 | DFDC | Copy console | Partial; overlap-safe ANK copy; complete JIS glyphs in mode 3, 40/80 columns; clipping and JIS component-only copy pending |
 | 11 | D026 | Command end mode | Partial; original-command final completion, 64h intermediate SUB EVENT, shared ACK; exact timing differs |
 | 12 | D1AC | Character out | Partial; native and ESC control/character output; user verified |
-| 13 | E3B1 | Light pen | Idle only; no light-pen device or coordinate capture (intentionally deferred) |
+| 13 | E3B1 | Light pen | Implemented; contact and cell coordinates, flag 11 / SUB EVENT 04h; see [light pen](../../docs/light-pen.md) |
 | 15 | EE5C | Line | Partial; solid/patterned lines, outline/filled rectangles, logical operations; BASIC drawing verified; patterned outline follows perimeter; exact raster ties and clipping not established |
 | 16 | F211 | Chain | Partial; connected segments and logical modes; shared-vertex handling, including XOR; exact raster ties not established |
 | 17 | F427 | Point | Partial; counted points and logical modes; BASIC PSET verified |
@@ -110,7 +110,7 @@ final review.
 
 The dispatch inventory was checked against the current assembly:
 56 distinct command numbers, all with explicit handlers, including
-64h continuation and 13h idle-only light pen. No wholly absent
+64h continuation and 13h active light pen. No wholly absent
 listed command. Unknown commands return 46h.
 
 Remaining limitations (deferred unless a real guest issue warrants
@@ -125,7 +125,7 @@ reopening):
   1Fh undo/blink/termination and finite PAINT seed capacity.
 - Keyboard/events: expanded-byte count instead of exact stock raw
   count, FIFO capacities, PF redefinition policy, arbitration and
-  exact READY/ACK timing. Active light pen intentionally unsupported.
+  exact READY/ACK timing. Light-pen optical and beam timing are approximate.
 - Internal ABI: private stock ROM/RAM entry points and arbitrary
   machine-code callers depending on them are not compatible.
   JIS/attribute metadata uses 3000 bytes at A100..ACB7 in emulator
