@@ -2486,16 +2486,18 @@ sj_lead
         orcc    #1
         rts
 
-* Stock EB71..EBBC output conversion for a well-formed pair.
-* A=lead, B=trail. Return C=0 with ANK in A, or C=1 with JIS in D.
-* Independent arithmetic; no parser, cursor or font side effects.
+* Convert a Shift-JIS pair by classifying the lead and trail separately.
+* A=lead, B=trail. C=0: ANK in A; C=1: JIS in D.
+* F9C0..F9DF encode ANK 80..9F, F9E0..F9FC encode ANK E0..FC.
 sj_decode_pair
-        cmpd    #$f9c0
+        cmpa    #$f9
+        bne     sj_to_jis
+        cmpb    #$c0
         blo     sj_to_jis
-        cmpd    #$f9fd
+        cmpb    #$fd
         bhs     sj_to_jis
-        cmpb    #$e0
-        bhs     sj_special_ank
+        bitb    #$20
+        bne     sj_special_ank
         andb    #$bf
 sj_special_ank
         tfr     b,a
@@ -2506,31 +2508,34 @@ sj_to_jis
         beq     sj_blank_pair
         cmpa    #$f0
         bhs     sj_blank_pair
+* Normalize the upper lead range into the consecutive lower range,
+* then convert the zero-based lead index to the first JIS row.
         cmpa    #$e0
-        blo     sj_low_lead
-        suba    #$c1
-        bra     sj_row
-sj_low_lead
+        blo     sj_normalized_lead
+        suba    #$40
+sj_normalized_lead
         suba    #$81
-sj_row
         lsla
         adda    #$21
+* The high trail range is the second row; subtract its extra offset.
+* In the first row, omit the unused 7F trail. Both share the 1F bias.
         cmpb    #$9f
-        blo     sj_odd_row
+        blo     sj_first_row
         inca
-        subb    #$7e
-        bra     sj_remap
-sj_odd_row
+        subb    #$5f
+        bra     sj_trail_bias
+sj_first_row
         cmpb    #$7f
-        blo     sj_odd_low
+        blo     sj_trail_bias
         decb
-sj_odd_low
+sj_trail_bias
         subb    #$1f
-sj_remap
 * FM-11 external glyph alias: JIS 2242..227F -> 7542..757F.
-        cmpd    #$2242
+        cmpa    #$22
+        bne     sj_jis_result
+        cmpb    #$42
         blo     sj_jis_result
-        cmpd    #$2280
+        cmpb    #$80
         bhs     sj_jis_result
         lda     #$75
         bra     sj_jis_result
@@ -2539,35 +2544,44 @@ sj_blank_pair
 sj_jis_result
         orcc    #1
         rts
-* EB42..EB70: JIS to Shift-JIS. Valid JIS in D, pair in D.
+
+* JIS to Shift-JIS. Valid JIS in D, pair in D.
+* Preserve the FM-11 full-width space and external glyph alias.
 sj_encode_jis
         cmpd    #$2121
         bne     sj_encode_alias
         ldd     #$2020
         rts
 sj_encode_alias
-        cmpd    #$7542
+        cmpa    #$75
+        bne     sj_encode_row
+        cmpb    #$42
         blo     sj_encode_row
-        cmpd    #$7580
+        cmpb    #$80
         bhs     sj_encode_row
         lda     #$22
 sj_encode_row
-        addb    #$1f
+* Pair adjacent JIS rows into a lead index. Calculate the entire
+* trail offset for each row parity, then omit the 7F trail value.
         lsra
-        bcs     sj_encode_odd
+        bcs     sj_encode_first
         deca
-        addb    #$5e
-sj_encode_odd
+        addb    #$7d
+        bra     sj_encode_gap
+sj_encode_first
+        addb    #$1f
+sj_encode_gap
         cmpb    #$7f
         blo     sj_encode_lead
         incb
 sj_encode_lead
+* Normalize the upper lead index by the gap between the ranges,
+* then apply the shared lead bias.
         cmpa    #$2f
-        bhs     sj_encode_upper
+        blo     sj_encode_bias
+        adda    #$40
+sj_encode_bias
         adda    #$71
-        rts
-sj_encode_upper
-        adda    #$b1
         rts
 * EBBD..EBD6: A=ANK, B=selected escape lead (81 or F9).
 * Return carry clear for a single byte, set for a pair in D.
