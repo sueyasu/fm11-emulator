@@ -88,3 +88,58 @@ boot ROMs are not distributed or included in automated CTest fixtures.
   With locally supplied standard ROMs the same test can be run as
   `machine_bubble 6809 boot6809_std.bin display6809_std.bin` and
   `machine_bubble 8088 boot8088_std.bin`.
+
+## Bootable guest diagnostics (BUB-2A)
+
+The independent MIT-licensed programs in `roms/bubble/` exercise the
+controller from guest machine code rather than through host I/O calls.
+When Python 3.10+ and the relevant assembler (lwasm or NASM) are installed,
+the standard CMake build generates:
+
+- `build/roms/bubble/bubble-test6809.bub` (6809/6309)
+- `build/roms/bubble/bubble-test8088.bub` (8088/V20)
+
+They may also be built explicitly with the targets
+`fm11-bubble-test6809` and `fm11-bubble-test8088`. Both images are
+131072 bytes and contain no proprietary ROM or OS data.
+
+Mount a **writable copy** in any slot and enable bubble boot only,
+with the boot-drive DIP setting matching that slot. Reset the machine.
+The test automatically selects that cassette, loads its continuation
+from pages beyond the initial IPL and reports:
+
+```
+FM-11 BUBBLE TEST 6809
+READ 2048 PAGES OK
+WRITE/RESTORE OK - PASS
+```
+
+The x86 version reports 8088 instead. Each program checks DMA status
+and terminal count, reads the complete cassette in 16-page blocks,
+compares the first 32 pages with the loaded code, checks the remaining
+pages against their individual page-number patterns, inverts and
+writes the last 16 pages, reads them back, and restores and verifies
+their original contents. PASS means the test completed; FAIL indicates
+an I/O or comparison error. The diagnostic is not a filesystem and
+must never be run on a valuable data cassette. On failure or reset
+during the write test the scratch block may remain modified; recreate
+the image before retrying. Use a copy to preserve the generated file.
+
+CTest adds `bubble_diagnostic6809`, `bubble_diagnostic6309`,
+`bubble_diagnostic8088`, and `bubble_diagnosticv20`. Each test uses
+a temporary writable copy (slots 0, 1, 2, and 3 respectively), checks
+the guest's messages and result marker, observes the actual changed
+scratch block, and verifies that every byte is restored. The default
+tests acknowledge the display mailbox without running a display ROM.
+With privately supplied standard boot and display ROMs, for example:
+
+```sh
+build/machine_bubble_diagnostic 6809 boot6809_std.bin \
+    build/roms/bubble/bubble-test6809.bub 0 display6809_std.bin
+build/machine_bubble_diagnostic 8088 boot8088_std.bin \
+    build/roms/bubble/bubble-test8088.bub 0 display6809_std.bin
+```
+
+The optional display-ROM argument runs the real display CPU rather
+than the mailbox acknowledgment stub. The supplied ROMs are not
+required for CTest and are not distributed with the diagnostics.

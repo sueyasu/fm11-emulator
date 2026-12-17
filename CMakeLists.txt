@@ -288,6 +288,36 @@ else()
     message(STATUS "Python 3.10+ not found: compatible font ROM generation disabled")
 endif()
 
+# BUB-2A: bootable, redistributable bubble diagnostic images. The first
+# 32 pages are guest code; the generator fills the rest with page patterns.
+if(Python3_Interpreter_FOUND)
+    foreach(cpu 6809 8088)
+        set(bubble_dir ${CMAKE_CURRENT_BINARY_DIR}/roms/bubble)
+        set(bubble_program ${bubble_dir}/test${cpu}.bin)
+        set(bubble_source ${CMAKE_CURRENT_SOURCE_DIR}/roms/bubble/test${cpu}.asm)
+        if(cpu STREQUAL "6809")
+            set(bubble_assembler ${FM11_LWASM_EXECUTABLE})
+            set(bubble_args --6809 --format=raw --output=${bubble_program} ${bubble_source})
+        else()
+            set(bubble_assembler ${FM11_NASM_EXECUTABLE})
+            set(bubble_args -f bin -o ${bubble_program} ${bubble_source})
+        endif()
+        if(bubble_assembler)
+            set(FM11_BUBBLE_IMAGE${cpu} ${bubble_dir}/bubble-test${cpu}.bub)
+            add_custom_command(OUTPUT ${FM11_BUBBLE_IMAGE${cpu}}
+                BYPRODUCTS ${bubble_program}
+                COMMAND ${CMAKE_COMMAND} -E make_directory ${bubble_dir}
+                COMMAND ${bubble_assembler} ${bubble_args}
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/roms/bubble/make_image.py
+                        ${bubble_program} ${FM11_BUBBLE_IMAGE${cpu}}
+                DEPENDS ${bubble_source} roms/bubble/make_image.py
+                COMMENT "Generating bootable bubble diagnostic (${cpu})"
+                VERBATIM)
+            add_custom_target(fm11-bubble-test${cpu} ALL DEPENDS ${FM11_BUBBLE_IMAGE${cpu}})
+        endif()
+    endforeach()
+endif()
+
 # SDL2 is optional. Headless targets and existing regression tests remain
 # buildable on systems without the development package.
 option(FM11_BUILD_SDL "Build SDL2 window frontend when SDL2 is available" ON)
@@ -550,6 +580,24 @@ if(FM11_BUILD_TESTS)
         add_test(NAME compatible_bubble_boot8088 COMMAND machine_bubble 8088 ${FM11_COMPAT_BOOT8088})
         add_test(NAME compatible_bubble_bootv20 COMMAND machine_bubble v20 ${FM11_COMPAT_BOOT8088})
         set_tests_properties(compatible_bubble_boot8088 compatible_bubble_bootv20 PROPERTIES TIMEOUT 60)
+    endif()
+    add_executable(machine_bubble_diagnostic tests/machine_bubble_diagnostic.cpp)
+    target_link_libraries(machine_bubble_diagnostic PRIVATE fm11_core)
+    if(TARGET fm11-bubble-test6809)
+        add_dependencies(machine_bubble_diagnostic fm11-bubble-test6809 fm11-compatible-boot6809)
+        add_test(NAME bubble_diagnostic6809 COMMAND machine_bubble_diagnostic
+                 6809 ${FM11_COMPAT_BOOT6809} ${FM11_BUBBLE_IMAGE6809} 0)
+        add_test(NAME bubble_diagnostic6309 COMMAND machine_bubble_diagnostic
+                 6309 ${FM11_COMPAT_BOOT6809} ${FM11_BUBBLE_IMAGE6809} 1)
+        set_tests_properties(bubble_diagnostic6809 bubble_diagnostic6309 PROPERTIES TIMEOUT 90)
+    endif()
+    if(TARGET fm11-bubble-test8088)
+        add_dependencies(machine_bubble_diagnostic fm11-bubble-test8088 fm11-compatible-boot8088)
+        add_test(NAME bubble_diagnostic8088 COMMAND machine_bubble_diagnostic
+                 8088 ${FM11_COMPAT_BOOT8088} ${FM11_BUBBLE_IMAGE8088} 2)
+        add_test(NAME bubble_diagnosticv20 COMMAND machine_bubble_diagnostic
+                 v20 ${FM11_COMPAT_BOOT8088} ${FM11_BUBBLE_IMAGE8088} 3)
+        set_tests_properties(bubble_diagnostic8088 bubble_diagnosticv20 PROPERTIES TIMEOUT 90)
     endif()
     # Optional local diagnostic: requires a user-supplied F-BASIC V4.0
     # disk, therefore is never registered as a default CTest.
