@@ -341,6 +341,10 @@ if(FM11_BUILD_SDL)
             target_include_directories(fm11_imgui_lib PUBLIC
                 ${fm11_imgui_SOURCE_DIR} ${fm11_imgui_SOURCE_DIR}/backends
                 ${fm11_file_dialog_SOURCE_DIR})
+            # ImGuiFileDialog enables the math operators in its header.
+            # Consumers may already have included imgui.h before that header,
+            # so enable them from the start of each consumer translation unit.
+            target_compile_definitions(fm11_imgui_lib INTERFACE IMGUI_DEFINE_MATH_OPERATORS)
             if(TARGET SDL2::SDL2)
                 target_link_libraries(fm11_imgui_lib PUBLIC SDL2::SDL2)
             else()
