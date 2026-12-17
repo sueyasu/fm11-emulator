@@ -30,8 +30,9 @@ int main() {
        cfg.dipSerialMode!=MachineConfig::SerialMode::Sync ||
        cfg.dipSerialBaudSwitches!=26 || cfg.dipSystemDisplayLines!=200 ||
        cfg.boot2dFdd || !cfg.boot2hdFdd || !cfg.bootHdd)return 1;
-    // Drive switches affect FD23; unrelated settings do not.
-    if(cfg.bootDip()!=0x34 || cfg.displayHeight!=400)return 2;
+    // Drive and boot-medium switches affect FD23; unrelated settings do not.
+    // SW5 (bubble boot) clears bit 4, independently of SW4 (ROM boot).
+    if(cfg.bootDip()!=0x24 || cfg.displayHeight!=400)return 2;
     auto defaults=parse("");
     if(!defaults.romCardImage.empty() || defaults.dipBootDrive!=0 || defaults.dipBootBubble || defaults.dipBootRom ||
        defaults.dipSerialBaudSwitches!=0 ||
@@ -41,6 +42,10 @@ int main() {
         if(drive.bootDip()!=0x9f-n)return 6;
         auto rom=parse("rom_boot=true\nboot_drive="+std::to_string(n)+"\n");
         if(rom.bootDip()!=0x97-n)return 7;
+        auto bubble=parse("bubble=true\nboot_drive="+std::to_string(n)+"\n");
+        if(bubble.bootDip()!=0x8f-n)return 11;
+        auto both=parse("bubble=true\nrom_boot=true\nboot_drive="+std::to_string(n)+"\n");
+        if(both.bootDip()!=0x87-n)return 12;
     }
     for(unsigned n=0;n<32;++n) {
         if(parse("serial_baud_sw4_8="+std::to_string(n)+"\n").dipSerialBaudSwitches!=n)return 4;
@@ -53,11 +58,11 @@ int main() {
       "serial_baud_sw4_8=999999999999999999999\n",
       "display_lines=300\n","system_sw3=false\n","printer_sw4=true\n"};
     for(const char* s:invalid)if(!rejected(s))return 5;
-    auto card=parse("rom_boot=true\n[rom_card]\nimage=test.rom\n");
-    if(card.romCardImage!="test.rom" || card.bootDip()!=0x97)return 8;
+    auto card=parse("rom_boot=true\nbubble=true\n[rom_card]\nimage=test.rom\n");
+    if(card.romCardImage!="test.rom" || card.bootDip()!=0x87)return 8;
     {std::ofstream file(path);file<<serializeMachineConfig(card);}
     auto saved=parseMachineConfigFile(path);
-    if(saved.romCardImage!=card.romCardImage || saved.bootDip()!=card.bootDip())return 10;
+    if(saved.romCardImage!=card.romCardImage || !saved.dipBootBubble || !saved.dipBootRom || saved.bootDip()!=card.bootDip())return 10;
     if(!rejected("[rom_card]\nunknown=true\n"))return 9;
     return 0;
 }
