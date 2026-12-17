@@ -43,7 +43,7 @@ inline constexpr const char* guiMessages[]={
     "Ctrl+Shift+F10: settings   Ctrl+Shift+F2: pause/resume",
     "Ctrl+Shift+F1: 200/400-line view   Ctrl+Shift+F12: exit",
     "About FM-11 Emulator",
-    "Version 0.4",
+    "Version 0.5",
     "FM-11 Emulator",
     "Settings GUI: Dear ImGui + ImGuiFileDialog",
     "FDD hot-swap / Apply / Reset enabled",
