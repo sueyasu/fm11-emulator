@@ -682,6 +682,9 @@ BYTE Main6809Board::readIoUnobserved(WORD address)
     BYTE romValue=0xff;
     if(mainBoard_ && mainBoard_->romBootCard().readIo(address,romValue))return romValue;
     switch (reg) {
+    case 0xd0: case 0xd1: case 0xd2: case 0xd3:
+    case 0xd4: case 0xd5: case 0xd6: case 0xd7:
+        return mainBoard_?mainBoard_->bubbleDevice().read(reg-0xd0):ioRegisters_[reg];
     case 0xc0: case 0xc1: case 0xc2: case 0xc3: {
         BYTE value=ioRegisters_[reg];
         if(mainBoard_) {
@@ -946,6 +949,26 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
     lastIoWrites_[reg]=value;
     if(mainBoard_ && mainBoard_->romBootCard().writeIo(address,value))return;
     switch (reg) {
+    case 0xd0: case 0xd1: case 0xd2: case 0xd3:
+    case 0xd4: case 0xd5: case 0xd6: case 0xd7:
+        if(mainBoard_)mainBoard_->bubbleDevice().write(reg-0xd0,value,
+            [this](bool writing,std::vector<BYTE>& bytes) {
+                constexpr unsigned channel=3,base=0x4c;
+                const unsigned ctrl=ioRegisters_[0x53];
+                const unsigned count=(unsigned(ioRegisters_[base+2])<<8)|ioRegisters_[base+3];
+                if(!(ctrl&4) || bool(ctrl&1)!=writing || count<bytes.size())return false;
+                for(unsigned i=0;i<bytes.size();++i)
+                    if(dmaPhysicalAddress(channel,i)>=memory_->size())return false;
+                for(unsigned i=0;i<bytes.size();++i) {
+                    const auto addr=dmaPhysicalAddress(channel,i);
+                    if(writing)bytes[i]=readPhysical(addr);
+                    else writePhysical(addr,bytes[i]);
+                }
+                advanceDmaChannel(channel,static_cast<unsigned>(bytes.size()));
+                return true;
+            });
+        else ioRegisters_[reg]=value;
+        break;
     case 0xc0: case 0xc1: case 0xc2: case 0xc3:
         ioRegisters_[reg]=value;
         if(mainBoard_) {

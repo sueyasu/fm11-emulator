@@ -204,6 +204,24 @@ public:
                     }
                     ImGui::EndMenu();
                 }
+                if(ImGui::BeginMenu(fm11::i18n::translate("Bubble memory"))) {
+                    for(unsigned slot=0;slot<settings.applied().bubbleImages.size();++slot) {
+                        ImGui::PushID(int(slot));
+                        const auto& image=settings.applied().bubbleImages[slot];
+                        const auto label=std::to_string(slot)+": "+
+                            (image.empty()?fm11::i18n::translate("(empty)"):std::filesystem::path(image).filename().string());
+                        if(ImGui::BeginMenu(label.c_str())) {
+                            ImGui::TextWrapped("%s",image.c_str());
+                            ImGui::TextDisabled("%s",fm11::i18n::translate("Bubble memory changes take effect on Reset."));
+                            if(ImGui::MenuItem(fm11::i18n::translate("Choose image...")))pendingBubble_=int(slot);
+                            if(ImGui::MenuItem(fm11::i18n::translate("Eject on Reset"),nullptr,false,!image.empty()))
+                                pendingBubbleEject_=int(slot);
+                            ImGui::EndMenu();
+                        }
+                        ImGui::PopID();
+                    }
+                    ImGui::EndMenu();
+                }
                 if(ImGui::BeginMenu(fm11::i18n::translate("Cassette (CMT)"))) {
                     using Action=SettingsGui::CmtRequest::Action;
                     const auto status=settings.cmtStatus();
@@ -444,6 +462,19 @@ public:
                     settings.stageCmt({SettingsGui::CmtRequest::Action::Mount,path,false});
                 },"Tape images (T77 / WAV){.t77,.T77,.wav,.WAV},All files{.*}");
         }
+        if(pendingBubble_>=0) {
+            const unsigned slot=static_cast<unsigned>(pendingBubble_);
+            pendingBubble_=-1;
+            if(filePicker_)filePicker_->open(window_,
+                std::string(fm11::i18n::translate("Bubble memory"))+" "+std::to_string(slot),
+                settings.applied().bubbleImages[slot],
+                [&settings,slot](const std::string& path){settings.stageBubblePath(slot,path);},
+                "Bubble images{.bub,.bin,.img,.raw},All files{.*}");
+        }
+        if(pendingBubbleEject_>=0) {
+            settings.stageBubblePath(static_cast<unsigned>(pendingBubbleEject_),{});
+            pendingBubbleEject_=-1;
+        }
         if(pendingHdd_>=0) {
             const unsigned drive=static_cast<unsigned>(pendingHdd_);
             pendingHdd_=-1;
@@ -512,6 +543,7 @@ private:
     FilePickerGui* filePicker_=nullptr;
     int pendingChoose_=-1,pendingEject_=-1;
     int pendingHdd_=-1,pendingHddEject_=-1;
+    int pendingBubble_=-1,pendingBubbleEject_=-1;
     bool pendingSettingsToggle_=false;
     bool openDiskError_=false;
     bool openResetError_=false;

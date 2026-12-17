@@ -3,13 +3,13 @@
 ;
 ; Linked at physical FF000h-FFFFFh (CS=FF00h). Reset vector FFFF0h.
 ; Boot DIP FD23h: bit 5=0 enables 2D, bit 6=0 enables 2HD,
-;                 bit 7=0 enables MDC HDD, bit 3=0 enables ROM.
-; Priority: HDD -> 2HD -> 2D -> ROM. ROM8 executes at F000:0000.
+;                 bit 7=0 enables MDC HDD, bit 4=0 enables bubble, bit 3=0 enables ROM.
+; Priority: HDD -> 2HD -> 2D -> bubble -> ROM. ROM8 executes at F000:0000.
 ; 2D IPL: T0/H0/S1..S2 (2 x 256 bytes), physical 07C00h.
 ; 2HD IPL: T0/H0/S1..S4 (4 x 128 bytes), physical 07C00h.
 ; HDD IPL: LBA0..1 (2 x 256 bytes), physical 07C00h.
 ; Disk IPLs enter at CS:IP = 07C0:0000.
-; No bubble-memory support or destructive RAM test; clear detected RAM at boot.
+; No destructive RAM test; clear detected RAM at boot.
 ;
 ; Depends only on the normal FM-11 I/O registers and DMA, NOT emulator HLE.
 cpu 8086
@@ -160,13 +160,35 @@ restart:
     jmp near enter_2hd
 .no2hd:
     test bl,0x20
-    jnz .try_rom
+    jnz .try_bubble
     mov si,msg_2d
     call boot_attempt
     call boot2d
     jc .2d_failed
     jmp near enter_2d
 .2d_failed:
+    call boot_failed
+.try_bubble:
+    mov dx,DIPSW
+    in al,dx
+    test al,0x10
+    jnz .try_rom
+    mov si,msg_bubble
+    call boot_attempt
+    mov word [0x0fc2],0
+    mov word [0x0fc4],BOOT_SEG
+    xor ax,ax
+    mov al,[0x0f85]
+    mov cl,11
+    shl ax,cl
+    mov [0x0fc6],ax
+    mov word [0x0fc8],8
+    mov dx,0x0fc0
+    call bubble_read
+    jc .bubble_failed
+    mov bl,4
+    jmp near boot_ipl
+.bubble_failed:
     call boot_failed
 .try_rom:
     mov dx,DIPSW                 ; 2D boot can clobber BX
@@ -509,6 +531,7 @@ msg_banner: db "FM-11 Compatible IPL",13,10,13,10,0
 msg_hdd: db "Booting from HDD",0
 msg_2hd: db "Booting from 2HD FDD",0
 msg_2d: db "Booting from 2D FDD",0
+msg_bubble: db "Booting from bubble memory",0
 msg_rom: db "Booting from ROM... ",0
 msg_dots: db "... ",0
 msg_failed: db "Failed",13,10,0
@@ -1121,15 +1144,103 @@ string_release:
     out dx,al
     ret
 
-; Bubble memory is not emulated. Expose the entry positions but report
-; failure rather than silently return success for an unsupported read.
+; Bubble read ABI DS:DX -> block: +1 status, +2 offset, +4 segment,
+; +6 first page, +8 count. 64-byte pages on 8237 channel 3.
 api_bubble_read:
-    push bx
-    mov bx,dx
-    mov byte [bx+1],0x0a
-    pop bx
-    stc
+    call bubble_read
     retf
+bubble_read:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    mov bx,dx
+    mov dx,0xfdd2
+    in al,dx
+    test al,1
+    jnz .early_error
+    mov cx,[bx+8]
+    jcxz .early_error
+    cmp cx,1024
+    jbe .valid_count
+.early_error:
+    jmp near .error
+.valid_count:
+    mov cl,6
+    mov si,[bx+8]
+    shl si,cl
+    dec si                      ; 8237 count is bytes minus one
+    mov ax,[bx+4]
+    mov dx,ax
+    mov cl,4
+    shl ax,cl
+    mov cl,12
+    shr dx,cl
+    add ax,[bx+2]
+    adc dx,0
+    mov cx,ax
+    add cx,si
+    jc .error
+    and dl,0xf
+    push dx
+    push ax
+    mov dx,0xfdd4
+    mov al,[bx+7]
+    out dx,al
+    inc dx
+    mov al,[bx+6]
+    out dx,al
+    inc dx
+    mov al,[bx+9]
+    out dx,al
+    inc dx
+    mov al,[bx+8]
+    out dx,al
+    mov al,7
+    out 0x1a,al
+    out 0x1c,al
+    pop ax
+    out 0x16,al
+    mov al,ah
+    out 0x16,al
+    pop ax
+    out 0x23,al
+    mov ax,si
+    out 0x17,al
+    mov al,ah
+    out 0x17,al
+    mov al,0x47
+    out 0x1b,al
+    mov al,3
+    out 0x1a,al
+    mov dx,0xfdd1
+    mov al,0xc1
+    out dx,al
+    inc dx
+    mov cx,0xffff
+.wait:
+    in al,dx
+    test al,0x80
+    jnz .done
+    loop .wait
+    jmp short .error
+.done:
+    test al,2
+    jnz .error
+    mov byte [bx+1],0
+    clc
+    jmp short .return
+.error:
+    mov byte [bx+1],0x0a
+    stc
+.return:
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
 api_bubble_reset:
     push ax
     push dx

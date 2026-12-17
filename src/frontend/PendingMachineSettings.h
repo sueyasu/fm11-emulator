@@ -73,6 +73,13 @@ public:
         edited.hddImages.at(drive)=path;
     }
 
+    void stageBubble(const std::string& path,MachineConfig& edited,unsigned slot) {
+        MachineConfig next=applied_;
+        next.bubbleImages.at(slot)=path;
+        apply(next);
+        edited.bubbleImages.at(slot)=path;
+    }
+
     // A live FDD exchange is NOT a Reset or Apply. It is immediately
     // reflected in both the editor and the staged machine configuration;
     // other pending hardware edits are unaffected.

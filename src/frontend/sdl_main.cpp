@@ -473,6 +473,18 @@ int main(int argc,char** argv) {
         machine->setDisplayIdleMode(config.displayIdle);
         machine->setMainIdleHintEnabled(config.mainIdleHint);
         machine->reset();
+        if(!testKanji)for(unsigned slot=0;slot<config.bubbleImages.size();++slot) {
+            auto& path=config.bubbleImages[slot];
+            if(path.empty())continue;
+            try {
+                machine->systemBoard().bubbleDevice().mount(slot,path);
+                std::cerr<<"Mounted bubble "<<slot<<": "<<path<<"\n";
+            } catch(const std::exception& e) {
+                if(!startup)throw;
+                std::cerr<<"Warning: ejecting bubble "<<slot<<": "<<path<<" ("<<e.what()<<")\n";
+                path.clear();
+            }
+        }
         if(!testKanji && !config.printerOutput.empty()) {
             machine->systemBoard().attachPrinter(config.printerOutput);
             std::cerr<<"Attached printer output: "<<config.printerOutput<<"\n";
@@ -585,6 +597,7 @@ int main(int argc,char** argv) {
         if(bootDipOverridden) {
             effectiveConfig.dipBootDrive=(~bootDip)&3u;
             effectiveConfig.dipBootRom=(bootDip&0x08)==0;
+            effectiveConfig.dipBootBubble=(bootDip&0x10)==0;
             effectiveConfig.boot2dFdd=(bootDip&0x20)==0;
             effectiveConfig.boot2hdFdd=(bootDip&0x40)==0;
             effectiveConfig.bootHdd=(bootDip&0x80)==0;

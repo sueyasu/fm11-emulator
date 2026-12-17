@@ -1,7 +1,7 @@
 # FM-11 BS: 8088 main CPU, 6809 display subsystem only.
 
 # Boot ROM device search switches (FD23, active-low).
-# Enabled devices are tried in hardware priority: HDD, 2HD, 2D, then ROM (bubble unsupported).
+# Enabled devices are tried in hardware priority: HDD, 2HD, 2D, bubble, then ROM.
 # This affects boot eligibility, not whether media are mounted.
 [DIPSW]
 main_cpu = 8088
@@ -9,6 +9,7 @@ main_cpu = 8088
 2HD_FDD = false
 HDD = false
 boot_drive = 0          # BootLoader SW1-2: physical unit 0..3 for all boot media
+bubble = false          # BootLoader SW5 (128 KiB bubble)
 rom_boot = false        # BootLoader SW4 (ROM boot)
 
 # Installed RAM of the FM-11 main CPU, in 128 KiB increments.
@@ -107,3 +108,10 @@ mode = play
 [printer]
 # RAW printer output file; empty = disconnected. Existing file is appended.
 output =
+
+# 128 KiB RAW bubble cassette images; empty = no cassette.
+[bubble]
+drive0 =
+drive1 =
+drive2 =
+drive3 =

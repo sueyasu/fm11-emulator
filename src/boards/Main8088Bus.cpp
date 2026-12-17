@@ -313,6 +313,8 @@ BYTE Main8088Bus::readIoUnobserved(WORD port) const
             if(floppy_->has2hd(d))ready=BYTE(ready|(1u<<d));
         return ready;
     }
+    if(port>=0xfdd0 && port<=0xfdd7 && mainBoard_)
+        return mainBoard_->bubbleDevice().read(port-0xfdd0);
     if(port>=0xfdc0 && port<=0xfdc3 && mainBoard_) {
         BYTE value=0;
         mainBoard_->readIo(port,value);
@@ -436,6 +438,36 @@ void Main8088Bus::writeIoUnobserved(WORD port,BYTE value)
             picAutoEoi_=(value&0x02)!=0; // ICW4 automatic EOI
             picInitStep_=0;
         } else picMask_=value;
+        return;
+    }
+    if(port>=0xfdd0 && port<=0xfdd7 && mainBoard_) {
+        mainBoard_->bubbleDevice().write(port-0xfdd0,value,
+            [this](bool writing,std::vector<BYTE>& bytes) {
+                constexpr unsigned channel=3;
+                auto& ch=dmaChannels_[channel];
+                if((dmaCommand_&4) || (dmaMask_&8) ||
+                   ((ch.mode>>2)&3)!=(writing?2u:1u) ||
+                   (ch.mode&0xc0)==0xc0 || unsigned(ch.count)+1<bytes.size())return false;
+                // Run the dedicated 8237 channel through its ordinary DMA
+                // service path; restore other peripherals' callbacks.
+                auto oldReader=dmaReaders_[channel];
+                auto oldWriter=dmaWriters_[channel];
+                std::size_t index=0;
+                setDmaDevice(channel,[&](){return index<bytes.size()?bytes[index++]:BYTE(0xff);},
+                    [&](BYTE data){if(index<bytes.size())bytes[index++]=data;});
+                setDmaRequest(channel,true);
+                const auto restore=[&] {
+                    setDmaRequest(channel,false);
+                    setDmaDevice(channel,std::move(oldReader),std::move(oldWriter));
+                };
+                try {
+                    for(std::size_t i=0;index<bytes.size() && i<bytes.size()*4+16;++i)
+                        if(!serviceDma())break;
+                } catch(...) {restore();throw;}
+                restore();
+                return index==bytes.size();
+            });
+        refreshSystemIrq();
         return;
     }
     if(port>=0xfdc0 && port<=0xfdc3 && mainBoard_) {
