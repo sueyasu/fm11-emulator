@@ -493,121 +493,102 @@ dispatch_cmd
         clr     blk_kind
         clr     strmore
 dispatch_continue
-        cmpa    #$01
-        lbeq    cmd_console_init
-        cmpa    #$02
-        lbeq    cmd_erase_console
-        cmpa    #$0d
-        lbeq    cmd_erase2
-        cmpa    #$10
-        lbeq    cmd_copy_console
-        cmpa    #$15
-        lbeq    cmd_linegfx
-        cmpa    #$36
-        lbeq    cmd_line2gfx
-        cmpa    #$16
-        lbeq    cmd_connectgfx
-        cmpa    #$17
-        lbeq    cmd_pointgfx
-        cmpa    #$18
-        lbeq    cmd_paintgfx
-        cmpa    #$1a
-        lbeq    cmd_change_color
-        cmpa    #$1f
-        lbeq    cmd_graphics_cursor
-        cmpa    #$20
-        lbeq    cmd_character_line
-        cmpa    #$33
-        lbeq    cmd_copy_graphics
-        cmpa    #$1b
-        lbeq    cmd_mask_get
-        cmpa    #$1c
-        lbeq    cmd_mask_put
-        cmpa    #$1d
-        lbeq    cmd_block_get
-        cmpa    #$1e
-        lbeq    cmd_block_put
-        cmpa    #$23
-        lbeq    cmd_composite_get
-        cmpa    #$21
-        lbeq    cmd_activegfx
-        cmpa    #$22
-        lbeq    cmd_displaygfx
-        cmpa    #$25
-        lbeq    cmd_erasegfx
-        cmpa    #$26
-        lbeq    cmd_gfx_origin
-        cmpa    #$03
-        lbeq    cmd_string
-        cmpa    #$04
-        lbeq    cmd_line_input
-        cmpa    #$05
-        lbeq    cmd_read_line
-        cmpa    #$06
-        lbeq    cmd_text_get
-        cmpa    #$08
-        lbeq    cmd_text_get
-        cmpa    #$07
-        lbeq    cmd_text_put
-        cmpa    #$09
-        lbeq    cmd_text_put
-        cmpa    #$11
-        lbeq    cmd_end_mode
-        cmpa    #$13
-        lbeq    cmd_lightpen
+* Most commands occupy 01h..40h. Keep the two high-numbered commands
+* outside the dense table and reject anything else before indexing.
         cmpa    #$64
         lbeq    cmd_string_continue
-        cmpa    #$0a
-        lbeq    cmd_console_params
-        cmpa    #$0b
-        lbeq    cmd_tabs
-        cmpa    #$0c
-        lbeq    cmd_conflags
-        cmpa    #$0e
-        lbeq    cmd_flag_clear
-        cmpa    #$0f
-        lbeq    cmd_flag_set
-        cmpa    #$12
-        lbeq    cmd_out
-        cmpa    #$24
-        lbeq    cmd_graphics_status
-        cmpa    #$19
-        lbeq    cmd_ank_symbol
-        cmpa    #$27
-        lbeq    cmd_kanji_symbol
-        cmpa    #$28
-        lbeq    cmd_read_font
-        cmpa    #$35
-        lbeq    cmd_define_font
-        cmpa    #$34
-        lbeq    cmd_kanji
-        cmpa    #$37
-        lbeq    cmd_sjis
-        cmpa    #$29
-        lbeq    cmd_cooked
-        cmpa    #$2a
-        lbeq    cmd_pf_define
-        cmpa    #$2b
-        lbeq    cmd_pf_read
-        cmpa    #$2c
-        lbeq    cmd_pf_irq
-        cmpa    #$2d
-        lbeq    cmd_key
-        cmpa    #$2e
-        lbeq    cmd_keyalloc
-        cmpa    #$3d
-        beq     cmd_timer_set
-        cmpa    #$3e
-        lbeq    cmd_timer_read
-        cmpa    #$3f
-        lbeq    cmd_test
         cmpa    #$7f
         lbeq    cmd_call_machine
+        cmpa    #$01
+        blo     dispatch_invalid
         cmpa    #$40
-        lbeq    cmd_clock
+        bhi     dispatch_invalid
+* A=(command-1)*2 is at most 126, within signed A,X indexing.
+* Reserve a target word under the saved D/X so PULS transfers control
+* with the original command, request flags and X intact. Interrupt
+* frames may use the stack normally; no shared dispatch scratch needed.
+        leas    -2,s
+        pshs    d,x
+        deca
+        lsla
+        ldx     #dispatch_table
+        ldx     a,x
+        stx     4,s
+        clra                    * Z=1, N=V=C=0, as a matching CMPA
+        puls    d,x,pc
+dispatch_invalid
         lda     #$46
         sta     mail
         lbra    done
+dispatch_table
+        fdb     cmd_console_init * 01
+        fdb     cmd_erase_console * 02
+        fdb     cmd_string * 03
+        fdb     cmd_line_input * 04
+        fdb     cmd_read_line * 05
+        fdb     cmd_text_get * 06
+        fdb     cmd_text_put * 07
+        fdb     cmd_text_get * 08
+        fdb     cmd_text_put * 09
+        fdb     cmd_console_params * 0a
+        fdb     cmd_tabs * 0b
+        fdb     cmd_conflags * 0c
+        fdb     cmd_erase2 * 0d
+        fdb     cmd_flag_clear * 0e
+        fdb     cmd_flag_set * 0f
+        fdb     cmd_copy_console * 10
+        fdb     cmd_end_mode * 11
+        fdb     cmd_out * 12
+        fdb     cmd_lightpen * 13
+        fdb     dispatch_invalid * 14
+        fdb     cmd_linegfx * 15
+        fdb     cmd_connectgfx * 16
+        fdb     cmd_pointgfx * 17
+        fdb     cmd_paintgfx * 18
+        fdb     cmd_ank_symbol * 19
+        fdb     cmd_change_color * 1a
+        fdb     cmd_mask_get * 1b
+        fdb     cmd_mask_put * 1c
+        fdb     cmd_block_get * 1d
+        fdb     cmd_block_put * 1e
+        fdb     cmd_graphics_cursor * 1f
+        fdb     cmd_character_line * 20
+        fdb     cmd_activegfx * 21
+        fdb     cmd_displaygfx * 22
+        fdb     cmd_composite_get * 23
+        fdb     cmd_graphics_status * 24
+        fdb     cmd_erasegfx * 25
+        fdb     cmd_gfx_origin * 26
+        fdb     cmd_kanji_symbol * 27
+        fdb     cmd_read_font * 28
+        fdb     cmd_cooked * 29
+        fdb     cmd_pf_define * 2a
+        fdb     cmd_pf_read * 2b
+        fdb     cmd_pf_irq * 2c
+        fdb     cmd_key * 2d
+        fdb     cmd_keyalloc * 2e
+        fdb     dispatch_invalid * 2f
+        fdb     dispatch_invalid * 30
+        fdb     dispatch_invalid * 31
+        fdb     dispatch_invalid * 32
+        fdb     cmd_copy_graphics * 33
+        fdb     cmd_kanji * 34
+        fdb     cmd_define_font * 35
+        fdb     cmd_line2gfx * 36
+        fdb     cmd_sjis * 37
+        fdb     dispatch_invalid * 38
+        fdb     dispatch_invalid * 39
+        fdb     dispatch_invalid * 3a
+        fdb     dispatch_invalid * 3b
+        fdb     dispatch_invalid * 3c
+        fdb     cmd_timer_set * 3d
+        fdb     cmd_timer_read * 3e
+        fdb     cmd_test * 3f
+        fdb     cmd_clock * 40
+dispatch_table_end
+        ifne    dispatch_table_end-dispatch_table-128
+        error   "Command dispatch table must contain 64 words"
+        endc
 * Timer request: fixed layout, not a packed list of selected
 * fields. +3 mask, +4 control, +5..+20 four groups of four bytes.
 * Lock against the NMI (I/F masks alone cannot exclude NMI).
@@ -820,7 +801,7 @@ cmd_conflags
         std     conflags
         bra     flags_apply
 cmd_flag_clear
-        lbsr    flag_mask
+        bsr    flag_mask
         bcs     flags_bad
         coma
         comb
@@ -984,12 +965,12 @@ text_get_chunk
         clr     mail+3
 text_get_loop
         tst     ct_pair
-        lbeq     text_get_ank
+        beq     text_get_ank
         lda     ct_half
         cmpa    #2
-        lbhs    text_get_jis_tail
+        bhs    text_get_jis_tail
         tst     ct_half
-        lbne     text_get_ank
+        bne     text_get_ank
         ldd     ct_pos
         sta     kcol
         stb     krow
@@ -1010,13 +991,13 @@ text_get_jis_read
         ora     #$40
         ldb     #2
         stb     ct_half
-        lbra    text_get_store
+        bra    text_get_store
 text_get_ank
         lbsr    text_block_address
         tst     ct_pair
-        lbeq     text_get_char
+        beq     text_get_char
         tst     ct_half
-        lbne     text_get_char
+        bne     text_get_char
         lda     1,x
         bita    #$40
         beq     text_get_ank_attr
@@ -1040,7 +1021,7 @@ text_get_plain_attr
         anda    #$bf
 text_get_ank_attr
         inc     ct_half
-        lbra     text_get_store
+        bra     text_get_store
 text_get_jis_tail
         cmpa    #2
         bne     text_get_jis_attr2
@@ -1140,7 +1121,7 @@ text_put_jis_attr2
         cmpb    #3
         bne     text_put_jis_low
         inc     ct_half
-        lbra    text_put_next
+        bra    text_put_next
 text_put_jis_low
         sta     ct_jis+1
         pshs    y
@@ -1170,7 +1151,7 @@ text_put_jis_low
 text_put_jis_finish
         clr     ct_half
         lbsr    text_block_advance
-        lbra    text_put_next
+        bra    text_put_next
 text_put_jis_bad
         puls    a
         sta     attr
@@ -1338,7 +1319,7 @@ sjedit_limit_scan
         lda     row
         inca
         cmpa    region_top
-        lbeq    sjedit_limit_done
+        beq    sjedit_limit_done
         cmpa    region_end
         beq     sjedit_limit_bottom
         bhi     sjedit_limit_done
@@ -1375,7 +1356,7 @@ sjedit_wait
         tsta
         bne     sjedit_wait
         tst     editjis
-        lbne    sjedit_jis_arg
+        bne    sjedit_jis_arg
         tst     editlead
         beq     sjedit_key
         lda     editlead
@@ -1392,26 +1373,26 @@ sjedit_wait
         bcs     sjedit_validate
         tfr     a,b
         clra
-        lbra    sjedit_store
+        bra    sjedit_store
 sjedit_jis_arg
         lda     editjis
         cmpa    #1
         bne     sjedit_jis_low
         stb     editlead
         inc     editjis
-        lbra    sjedit_wait
+        bra    sjedit_wait
 sjedit_jis_low
         clr     editjis
         lda     editlead
         clr     editlead
-        lbra    sjedit_validate
+        bra    sjedit_validate
 sjedit_key
         cmpb    #1
         bne     sjedit_control
         tst     sjmode
         beq     sjedit_control
         inc     editjis
-        lbra    sjedit_wait
+        bra    sjedit_wait
 sjedit_control
         cmpb    #$0d
         lbeq    sjedit_finish
@@ -1452,7 +1433,7 @@ sjedit_store
 * Tentatively replace/append a glyph, then measure the resulting
 * layout including a spare cell before a wide glyph at a margin.
         pshs    d
-        lbsr    sjedit_pointer
+        bsr    sjedit_pointer
         ldd     ,x
         pshs    d,x
         ldd     4,s
@@ -1491,7 +1472,7 @@ sjedit_scroll_limit
 sjedit_accept
         leas    7,s
         inc     editpos
-        lbra    sjedit_redraw
+        bra    sjedit_redraw
 sjedit_reject
         puls    a
         sta     editlen
@@ -1763,7 +1744,7 @@ sj_read_field_next
         lda     1,x
         anda    #$c0
         cmpa    #$80
-        lbeq    sj_read_finish
+        beq    sj_read_finish
 sj_read_cell
         ldd     col
         sta     kcol
@@ -1820,12 +1801,12 @@ sj_read_next
         dec     editlimit
         beq     sj_read_finish
         lbsr    sjedit_next_cell
-        lbra    sj_read_field_next
+        bra    sj_read_field_next
 sj_read_row_next
         inc     col
         lda     col
         cmpa    ncols
-        lblo    sj_read_field_next
+        blo    sj_read_field_next
 sj_read_finish
         puls    d
         std     col
@@ -2093,7 +2074,7 @@ cmd_cooked
         lbne    cooked_denied
         lda     mail+3
         bita    #$04
-        lbne    cooked_status
+        bne    cooked_status
         pshs    a
         bita    #$02
         beq     cooked_poll
@@ -2158,40 +2139,40 @@ cooked_status_start
         lda     head
 cooked_status_loop
         cmpa    ,s
-        lbeq     cooked_status_end
+        beq     cooked_status_end
         pshs    a
         ldx     #fifo
         lsla
         leax    a,x
         ldd     ,x
         tsta
-        lbeq     cooked_status_ordinary
+        beq     cooked_status_ordinary
         cmpa    #1
-        lbne     cooked_status_next
+        bne     cooked_status_next
         bitb    #$10
         bne     cooked_status_special
         andb    #$0f
         cmpb    #1
-        lblo     cooked_status_next
+        blo     cooked_status_next
         cmpb    #10
-        lbhi     cooked_status_next
+        bhi     cooked_status_next
         lbsr    pf_slot
         lda     ,x+
         bita    #$80
-        lbne     cooked_status_next
+        bne     cooked_status_next
         tsta
-        lbeq     cooked_status_next
+        beq     cooked_status_next
         ldb     2,s
         bitb    #1
         beq     cooked_status_pf_peek
         leau    a,u
-        lbra     cooked_status_next
+        bra     cooked_status_next
 cooked_status_pf_peek
         ldb     ,x
         bra     cooked_status_char
 cooked_status_special
         lbsr    cooked_special
-        lbcs     cooked_status_next
+        bcs     cooked_status_next
         bra     cooked_status_char
 cooked_status_ordinary
         tfr     b,a
@@ -2224,7 +2205,7 @@ cooked_status_next
         puls    a
         inca
         anda    #$3f
-        lbra     cooked_status_loop
+        bra     cooked_status_loop
 cooked_status_end
         lda     1,s
         bita    #1
@@ -2237,16 +2218,16 @@ cooked_status_store
         leas    2,s
         andcc   #$bf
         std     mail+3
-        lbra    done
+        bra    done
 cooked_denied
 * Stock CB20 returns 46h without writing the argument/result bytes.
         lda     #$46
         sta     mail
-        lbra    done
+        bra    done
 cmd_keyalloc
         lda     mail+3
         sta     keyalloc
-        lbra    done
+        bra    done
 cmd_key
         bsr     dequeue_key
         std     mail+3
@@ -2305,15 +2286,15 @@ output
         cmpb    #1
         lbeq    escape
         cmpb    #2
-        lbeq    set_attr
+        beq    set_attr
         cmpb    #3
-        lbeq    set_x
+        beq    set_x
         cmpb    #5
         lbeq    shape_first
         cmpb    #6
         lbeq    shape_last
         cmpb    #7
-        lbeq    native_attr
+        beq    native_attr
         cmpb    #8
         beq     esc_position_row
         cmpb    #9
@@ -2327,10 +2308,10 @@ output
         cmpb    #13
         lbeq    jis_prefix_low
         cmpa    nrows
-        lbhs     output_ret
+        bhs     output_ret
         ldb     tmpx
         cmpb    ncols
-        lbhs     output_ret
+        bhs     output_ret
         sta     row
         stb     col
         rts
@@ -2614,7 +2595,7 @@ sj_key_encode
         bra     sj_encode_ank
 sj_key_81
         ldb     #$81
-        lbra    sj_encode_ank
+        bra    sj_encode_ank
 sj_key_single
         andcc   #$fe
         rts
@@ -2718,7 +2699,7 @@ normal_native
         cmpa    #$12
         lbeq    position
         cmpa    #$13
-        lbeq    repeat_begin
+        beq    repeat_begin
         cmpa    #$15
         lbeq    erasegfx_fill
         cmpa    #$16
@@ -2797,7 +2778,7 @@ repeat_byte
         beq     repeat_done
 repeat_loop
         pshs    d
-        lbsr    printable
+        bsr    printable
         puls    d
         decb
         bne     repeat_loop
@@ -3003,7 +2984,7 @@ cell_address
         tfr     d,x
         rts
 update_cursor
-        lbsr    cell_address
+        bsr    cell_address
         cmpx    oldcur
         beq     cursor_unchanged
         stx     oldcur
@@ -3090,7 +3071,7 @@ scroll
         sta     col
         puls    a
         lbsr    console_field_rows
-        lbra    update_start
+        bra    update_start
 
 * Partial-region scroll: preserve the text ring origin. Move
 * rows upwards in logical order, resolving each cell with wrap.
@@ -3130,7 +3111,7 @@ scroll_region_blank
         lda     col
         pshs    a
         clr     col
-        lbsr    erase_line
+        bsr    erase_line
         puls    a
         sta     col
         puls    a
@@ -3152,7 +3133,7 @@ clear_all
         std     start
         ldx     #$8000
         ldy     #2048
-        lbsr    blank_cells
+        bsr    blank_cells
         lbsr    update_start
         lbra    pf_display
 erase_line
@@ -3174,7 +3155,7 @@ erase_line_text
         subb    col
         clra
         tfr     d,y
-        lbra    blank_cells
+        bra    blank_cells
 erase_end
         ldd     kcount
         beq     erase_end_text
@@ -3253,7 +3234,7 @@ console_geometry_change
         bra     console_region_set
 console_same_geometry
         leas    2,s
-        lbsr    console_field_clear
+        bsr    console_field_clear
 console_region_set
         clr     readspan
         lda     mail+8
@@ -3282,7 +3263,7 @@ console_region_max
 console_region_end
         leas    1,s
         sta     region_end
-        lbsr    console_crtc_geometry
+        bsr    console_crtc_geometry
         lda     region_top
         sta     row
         clr     col
@@ -3443,23 +3424,23 @@ pf_display_attr
         sta     ,s
 pf_display_cell
         tst     1,s
-        lbeq    pf_display_blank
+        beq    pf_display_blank
         dec     1,s
         lda     ,u+
         tst     sjmode
-        lbpl    pf_display_ank
+        bpl    pf_display_ank
         lbsr    sj_is_lead
-        lbcc    pf_display_ank
+        bcc    pf_display_ank
         tst     1,s
-        lbeq    pf_display_blank
+        beq    pf_display_blank
         dec     1,s
         ldb     ,u+
         cmpb    #$40
-        lblo    pf_display_blank
+        blo    pf_display_blank
         cmpb    #$fc
-        lbhi    pf_display_blank
+        bhi    pf_display_blank
         cmpb    #$7f
-        lbeq    pf_display_blank
+        beq    pf_display_blank
         lbsr    sj_decode_pair
         bcc     pf_display_ank
 * In 40-column mode a JIS glyph occupies one logical cell.
@@ -3493,7 +3474,7 @@ pf_display_jis_bad
         cmpa    #40
         beq     pf_display_blank
         clra
-        lbsr    pf_display_store
+        bsr    pf_display_store
         inc     col
         dec     ,s
         bra     pf_display_blank
@@ -3506,7 +3487,7 @@ pf_display_ank
 pf_display_advance
         inc     col
         dec     ,s
-        lbne    pf_display_cell
+        bne    pf_display_cell
 * U cannot advance more than 14 bytes in a field (7 cells).
 * Round up to the next aligned 16-byte definition slot.
         tfr     u,d
@@ -3582,14 +3563,14 @@ erase_console_valid
         lbsr    set_attr
         lda     mail+3
         sta     erase_selector
-        lbsr    erase_text_region
+        bsr    erase_text_region
         lda     end_cmd
         cmpa    #$0d
         lbne    erase_console_finish
         lda     region_hi
         cmpa    region_lo
         lbeq    erase_console_finish
-        lbra    erase_console_graphics
+        bra    erase_console_graphics
 * Shared text erase; A=region selector, does not access mailbox.
 erase_text_region
         clr     readspan
@@ -3619,7 +3600,7 @@ erase_console_all
 erase_console_range
         lda     region_hi
         suba    region_lo
-        lbeq    erase_text_return
+        beq    erase_text_return
         ldb     ncols
         mul
         pshs    d
@@ -3655,7 +3636,7 @@ erase_text_return
 erase_console_graphics
         lda     activegfx
         anda    #7
-        lbeq    erase_console_finish
+        beq    erase_console_finish
         bsr     graphics_row_stride
         lda     region_lo
         bsr     region_graphics_offset
@@ -3786,7 +3767,7 @@ copy_preflight_edges
         lbeq    cooked_denied
         lda     ncols
         cmpa    #40
-        lbeq    copy_preflight_next
+        beq    copy_preflight_next
         lda     ct_last
         sta     kcol
         lbsr    kanji_cell
@@ -3869,7 +3850,7 @@ copy_console_row
 copy_console_x
         sta     ct_pos
 copy_console_cell
-        lbsr    copy_console_one
+        bsr    copy_console_one
 copy_console_next
         lda     ct_pos
         tst     copy_delta
@@ -3895,12 +3876,12 @@ copy_console_nextrow
         cmpa    ct_first+1
         lbeq    done
         dec     ct_pos+1
-        lbra    copy_console_row
+        bra    copy_console_row
 copy_console_down
         cmpa    ct_last+1
         lbeq    done
         inc     ct_pos+1
-        lbra    copy_console_row
+        bra    copy_console_row
 
 * One logical source cell (or complete glyph) to translated destination.
 * A positive X traversal starts at the right half; normalize to lead.
@@ -3909,13 +3890,13 @@ copy_console_one
         lda     #1
         sta     copy_step
         ldd     kcount
-        lbeq    copy_ank
+        beq    copy_ank
         ldd     ct_pos
         sta     kcol
         stb     krow
         lbsr    kanji_cell
         anda    #3
-        lbeq    copy_ank
+        beq    copy_ank
         cmpa    #2
         bne     copy_jis_lead
         dec     kcol
@@ -4086,14 +4067,14 @@ change_next
         beq     change_next_row
         addd    #1
         std     gx
-        lbra    change_pixel
+        bra    change_pixel
 change_next_row
         ldd     gy
         cmpd    gyend
         lbeq    done
         addd    #1
         std     gy
-        lbra    change_row
+        bra    change_row
 
 * E998: source page/planes +3, byte offset +4, width in bytes +6,
 * height in rasters +8, destination page/planes +10, byte offset +11.
@@ -4300,7 +4281,7 @@ cmd_character_line
         cmpa    #2
         lbhi    cooked_denied
         tsta
-        lbne     char_line_box
+        bne     char_line_box
 * Bresenham in text-cell coordinates. Signed error fits 16 bits.
         ldd     #1
         std     gsx
@@ -4350,14 +4331,14 @@ char_line_loop
 char_line_step_y
         ldd     ge2
         cmpd    gdx
-        lbgt     char_line_loop
+        bgt     char_line_loop
         ldd     gerr
         addd    gdx
         std     gerr
         lda     ct_pos+1
         adda    gsy+1
         sta     ct_pos+1
-        lbra     char_line_loop
+        bra     char_line_loop
 char_line_box
         lda     ct_first
         cmpa    ct_last
@@ -4404,7 +4385,7 @@ char_box_nextrow
         inc     ct_pos+1
         lda     ct_first
         sta     ct_pos
-        lbra     char_box_loop
+        bra     char_box_loop
 char_line_cell
         ldd     ct_pos
         sta     kcol
@@ -4493,9 +4474,9 @@ cursor_gfx_delta
         cmpb    #$1d
         beq     cursor_gfx_left
         cmpb    #$1e
-        lbeq     cursor_gfx_up
+        beq     cursor_gfx_up
         cmpb    #$1f
-        lbeq     cursor_gfx_down
+        beq     cursor_gfx_down
         cmpb    #6
         beq     cursor_gfx_right
         cmpb    #2
@@ -4504,9 +4485,9 @@ cursor_gfx_delta
         beq     cursor_gfx_up
         cmpb    #$1a
         beq     cursor_gfx_down
-        lbra     cursor_gfx_wait
+        bra     cursor_gfx_wait
 cursor_gfx_right
-        lbsr    cursor_gfx_marker
+        bsr    cursor_gfx_marker
         ldd     gfirstx
         addd    blk_addr
         cmpd    #639
@@ -4514,7 +4495,7 @@ cursor_gfx_right
         ldd     #0
         bra     cursor_gfx_store_x
 cursor_gfx_left
-        lbsr    cursor_gfx_marker
+        bsr    cursor_gfx_marker
         ldd     gfirstx
         subd    blk_addr
         bpl     cursor_gfx_store_x
@@ -4523,7 +4504,7 @@ cursor_gfx_store_x
         std     gfirstx
         bra     cursor_gfx_move
 cursor_gfx_up
-        lbsr    cursor_gfx_marker
+        bsr    cursor_gfx_marker
         ldd     gfirsty
         subd    blk_addr
         bpl     cursor_gfx_store_y
@@ -4536,7 +4517,7 @@ cursor_gfx_up_low
         ldd     #199
         bra     cursor_gfx_store_y
 cursor_gfx_down
-        lbsr    cursor_gfx_marker
+        bsr    cursor_gfx_marker
         lda     displaygfx
         bita    #$40
         bne     cursor_gfx_down_high
@@ -4554,10 +4535,10 @@ cursor_gfx_down_check
 cursor_gfx_store_y
         std     gfirsty
 cursor_gfx_move
-        lbsr    cursor_gfx_marker
+        bsr    cursor_gfx_marker
         lbra    cursor_gfx_wait
 cursor_gfx_accept
-        lbsr    cursor_gfx_marker
+        bsr    cursor_gfx_marker
         ldx     blk_ptr
         ldd     gfirstx
         std     ,x++
@@ -4566,10 +4547,10 @@ cursor_gfx_accept
         stx     blk_ptr
         dec     blk_count
         beq     cursor_gfx_finish
-        lbsr    cursor_gfx_marker
+        bsr    cursor_gfx_marker
         lbra    cursor_gfx_wait
 cursor_gfx_cancel
-        lbsr    cursor_gfx_marker
+        bsr    cursor_gfx_marker
 cursor_gfx_bad
         lbra    cooked_denied
 cursor_gfx_finish
@@ -4719,20 +4700,20 @@ cmd_connectgfx
         clr     gstyled
         ldd     mail+3
         cmpb    #5
-        lbhs    gfx_bad
-        lbsr    gfx_set_mode
+        bhs    gfx_bad
+        bsr    gfx_set_mode
         lda     mail+5
         cmpa    #2
-        lblo    gfx_bad
+        blo    gfx_bad
         cmpa    #30
-        lbhi    gfx_bad
+        bhi    gfx_bad
         deca
         sta     gn
         clr     gskip
         ldx     #mail+6
-        lbsr    gfx_read_start
+        bsr    gfx_read_start
 gfx_connect_loop
-        lbsr    gfx_read_end
+        bsr    gfx_read_end
         pshs    x
         lbsr    gfx_line
         puls    x
@@ -4890,10 +4871,10 @@ line_count
         tst     gline2
         lbne    line2_init
         tst     gskip
-        lbne     line_advance
+        bne     line_advance
 line_plot
         tst     gstyled
-        lbeq     line_collect
+        beq     line_collect
         ldd     gpattern
         ifdef   NATIVE6309
         lsld
@@ -4918,7 +4899,7 @@ line_advance
         ldd     linecount
         subd    #1
         std     linecount
-        lbeq    line_finish
+        beq    line_finish
 * Keep exactly the original Bresenham tie rules.
         ldd     gerr
         ifdef   NATIVE6309
@@ -4995,7 +4976,7 @@ line2_init
         ldd     #0
         std     gerr
 line2_column
-        lbsr    line2_collect
+        bsr    line2_collect
         ldd     gerr
         addd    gdy
         std     gerr
@@ -5004,38 +4985,38 @@ line2_y_test
         blo     line2_next_x
         std     gerr
         beq     line2_equal
-        lbsr    line2_step_y
-        lbsr    line2_collect
+        bsr    line2_step_y
+        bsr    line2_collect
         ldd     gerr
         bra     line2_y_test
 line2_equal
         ldd     linecount
         cmpd    #1
-        lbeq    line_finish
-        lbsr    line2_step_y
+        beq    line_finish
+        bsr    line2_step_y
 line2_next_x
         ldd     linecount
         subd    #1
         std     linecount
-        lbeq    line_finish
+        beq    line_finish
         tst     gsx
         bmi     line2_left
         lsr     linebit
-        lbcc     line2_column
+        bcc     line2_column
         lda     #$80
         sta     linebit
         ldx     lineaddr
         leax    1,x
         stx     lineaddr
-        lbra     line2_column
+        bra     line2_column
 line2_left
         lsl     linebit
-        lbcc     line2_column
+        bcc     line2_column
         inc     linebit
         ldx     lineaddr
         leax    -1,x
         stx     lineaddr
-        lbra     line2_column
+        bra     line2_column
 line2_step_y
         ldd     lineaddr
         addd    lineydelta
@@ -5201,7 +5182,7 @@ styled_h_mask_edges
 * kernel; plane-major paths reuse the same operation decision table.
         lbsr    line_prepare_ops
         clr     fastop       * 0=horizontal, 1=vertical
-        lbsr    styled_planes
+        bsr    styled_planes
         lbra    fast_line_return
 
 * Patterned vertical line: constant physical bit and +/-80 stride.
@@ -5262,13 +5243,13 @@ styled_plane_dispatch
         cmpa    #$43
         beq     styled_h_clear
         cmpa    #$a8
-        lbeq    styled_h_xor
+        beq    styled_h_xor
 * 8-bit periodic masks are especially common (8888, AAAA).
 * For the full middle region use a constant operand instead of
 * reading the mask buffer. Edge handling remains in the buffer.
         ldd     gpattern
         cmpa    gpattern+1
-        lbeq    styled_h_set_repeat
+        beq    styled_h_set_repeat
         ldb     fastwidth
 styled_h_set_loop
         lda     ,x
@@ -5280,7 +5261,7 @@ styled_h_set_loop
 styled_h_clear
         ldd     gpattern
         cmpa    gpattern+1
-        lbeq    styled_h_clear_repeat
+        beq    styled_h_clear_repeat
         ldb     fastwidth
 styled_h_clear_loop
         lda     ,y+
@@ -5293,7 +5274,7 @@ styled_h_clear_loop
 styled_h_xor
         ldd     gpattern
         cmpa    gpattern+1
-        lbeq    styled_h_xor_repeat
+        beq    styled_h_xor_repeat
         ldb     fastwidth
 styled_h_xor_loop
         lda     ,x
@@ -5314,7 +5295,7 @@ styled_h_set_repeat
         lbeq    styled_plane_done
         deca
         sta     fastn
-        lbeq    styled_h_set_last
+        beq    styled_h_set_last
         ldb     gpattern
 styled_h_set_middle
         tfr     b,a
@@ -5338,7 +5319,7 @@ styled_h_clear_repeat
         lbeq    styled_plane_done
         deca
         sta     fastn
-        lbeq    styled_h_clear_last
+        beq    styled_h_clear_last
         ldb     gpattern
         comb
 styled_h_clear_middle
@@ -5363,7 +5344,7 @@ styled_h_xor_repeat
         lbeq    styled_plane_done
         deca
         sta     fastn
-        lbeq    styled_h_xor_last
+        beq    styled_h_xor_last
         ldb     gpattern
 styled_h_xor_middle
         tfr     b,a
@@ -5389,7 +5370,7 @@ styled_plane_vertical
         cmpa    #$43
         beq     styled_v_clear_loop
         cmpa    #$a8
-        lbeq    styled_v_xor_loop
+        beq    styled_v_xor_loop
 styled_v_set_loop
         ldd     fastaddr
         lslb
@@ -5405,7 +5386,7 @@ styled_v_set_gap
         std     fastaddr
 styled_v_set_step
         leay    -1,y
-        lbeq     styled_plane_done
+        beq     styled_plane_done
         ldd     lineydelta
         leax    d,x
         bra     styled_v_set_loop
@@ -5491,24 +5472,24 @@ line_compile
 line_prepare_loop
         lda     activegfx
         bita    fastplane
-        lbeq    line_prepare_next
+        beq    line_prepare_next
         lda     gcolor
         bita    fastplane
-        lbeq    line_prepare_zero
+        beq    line_prepare_zero
         lda     gmode
         cmpa    #3
-        lbeq    line_prepare_next
+        beq    line_prepare_next
         ldb     #0
         cmpa    #4
-        lbne    line_prepare_store
+        bne    line_prepare_store
         ldb     #2
-        lbra    line_prepare_store
+        bra    line_prepare_store
 line_prepare_zero
         lda     gmode
         cmpa    #2
-        lbeq    line_prepare_next
+        beq    line_prepare_next
         cmpa    #4
-        lbeq    line_prepare_next
+        beq    line_prepare_next
         ldb     #1
 line_prepare_store
 * Emit LDA #control / STA >AFE1 (five bytes). The three
@@ -5550,7 +5531,7 @@ line_prepare_next
         adda    #$40
         sta     fastsel
         cmpa    #$f8
-        lblo    line_prepare_loop
+        blo    line_prepare_loop
         lda     #$39
         sta     ,u
         inc     line_cache_valid
@@ -5591,17 +5572,17 @@ gfx_fast_horizontal
         ldd     gx
         ldx     gxend
         tst     gskip
-        lbeq     fast_h_order
+        beq     fast_h_order
         cmpd    gxend
-        lbeq     fast_line_return
-        lblo     fast_h_skip_up
+        beq     fast_line_return
+        blo     fast_h_skip_up
         subd    #1
-        lbra     fast_h_order
+        bra     fast_h_order
 fast_h_skip_up
         addd    #1
 fast_h_order
         cmpd    gxend
-        lbls     fast_h_store
+        bls     fast_h_store
         exg     d,x
 fast_h_store
         std     fastleft
@@ -5610,7 +5591,7 @@ fast_h_store
         std     fasttop
         std     fastbottom
         lbsr    fast_rectangle
-        lbra     fast_line_return
+        bra     fast_line_return
 gfx_fast_vertical
         ldd     gy
         ldx     gyend
@@ -5633,7 +5614,7 @@ fast_v_store
         ldd     gx
         std     fastleft
         std     fastright
-        lbsr    fast_rectangle
+        bsr    fast_rectangle
 fast_line_return
         ldd     gxend
         std     gx
@@ -5656,15 +5637,15 @@ gfx_fast_box
         std     fastbottom
         lda     gkind
         cmpa    #2
-        lbeq    fast_rectangle
+        beq    fast_rectangle
         ldd     gx
         cmpd    gxend
-        lbeq    fast_rectangle
+        beq    fast_rectangle
         ldd     gy
         cmpd    gyend
-        lbeq    fast_rectangle
+        beq    fast_rectangle
         std     fastbottom
-        lbsr    fast_rectangle
+        bsr    fast_rectangle
         ldd     gyend
         std     fasttop
         std     fastbottom
@@ -5754,17 +5735,17 @@ fast_rect_row
         bne     fast_rect_left
         lda     fastlm
         anda    fastrm
-        lbsr    fast_byte
-        lbra     fast_rect_nextrow
+        bsr    fast_byte
+        bra     fast_rect_nextrow
 fast_rect_left
         lda     fastlm
-        lbsr    fast_byte
+        bsr    fast_byte
         leax    1,x
         dec     fastn
 * Interior bytes: replace needs no VRAM read or plane loop.
         lda     gmode
         cmpa    #2
-        lbhs     fast_rect_middle
+        bhs     fast_rect_middle
         lda     fastctl
         sta     $afe1
         lda     #$ff
@@ -5796,7 +5777,7 @@ fast_rect_nextrow
         ldd     fastaddr
         addd    #80
         std     fastaddr
-        lbra    fast_rect_row
+        bra    fast_rect_row
 fast_rect_done
         rts
 
@@ -5821,13 +5802,13 @@ fast_byte_planes
 fast_byte_loop
         lda     fastplanes
         bita    fastplane
-        lbeq     fast_byte_next
+        beq     fast_byte_next
         lda     gcolor
         bita    fastplane
         beq     fast_byte_zero
         lda     gmode
         cmpa    #3
-        lbeq     fast_byte_next
+        beq     fast_byte_next
         cmpa    #4
         beq     fast_byte_xor
         lda     #1
@@ -5835,9 +5816,9 @@ fast_byte_loop
 fast_byte_zero
         lda     gmode
         cmpa    #2
-        lbeq     fast_byte_next
+        beq     fast_byte_next
         cmpa    #4
-        lbeq     fast_byte_next
+        beq     fast_byte_next
         clra
         bra     fast_byte_op
 fast_byte_xor
@@ -5870,7 +5851,7 @@ fast_byte_next
         adda    #$40
         sta     fastsel
         cmpa    #$f8
-        lblo     fast_byte_loop
+        blo     fast_byte_loop
         rts
 
 * Pattern is MSB first and repeats every sixteen plotted points.
@@ -5903,7 +5884,7 @@ gfx_pixel
         bls     gfx_pixel_addr
         lda     displaygfx
         bita    #$40
-        lbeq    gfx_pixel_done
+        beq    gfx_pixel_done
 gfx_pixel_addr
         bsr     gfx_address
         lda     #1
@@ -6083,7 +6064,7 @@ paint_pred_skip
         inc     paintindex
         lda     paintindex
         cmpa    #8
-        lblo     paint_pred_next
+        blo     paint_pred_next
         stu     paintpredend
         ldd     #$ffff
         std     paintrowkey
@@ -6206,12 +6187,12 @@ paint_checkrow
 paint_scan
         ldd     paintscan
         std     gx
-        lbsr    paint_open
+        bsr    paint_open
         bcs     paint_closed
         tst     paintrun
         bne     paint_scan_open
-        lbsr    paint_push
-        lbcs    paint_overflow
+        bsr    paint_push
+        bcs    paint_overflow
         inc     paintrun
 paint_scan_open
         tst     paintbits
@@ -6243,7 +6224,7 @@ paint_side_done
         inc     paintside
         lda     paintside
         cmpa    #2
-        lblo    paint_side
+        blo    paint_side
         lbra    paint_pop
 paint_overflow
         lbra    gfx_bad
@@ -6486,7 +6467,7 @@ paint_tile_row
 paint_tile_plane
         lda     activegfx
         bita    gplane
-        lbeq     paint_tile_nextplane
+        beq     paint_tile_nextplane
         lda     gselect
         ora     gplane
         sta     $afe1
@@ -6498,10 +6479,10 @@ paint_tile_plane
         cmpx    painttileend
         bne     paint_tile_first
         anda    fastrm
-        lbsr    paint_tile_edge
+        bsr    paint_tile_edge
         bra     paint_tile_nextplane
 paint_tile_first
-        lbsr    paint_tile_edge
+        bsr    paint_tile_edge
         leax    1,x
         lda     painttilemask
 paint_tile_middle
@@ -6527,7 +6508,7 @@ paint_tile_nextplane
         adda    #$40
         sta     gselect
         cmpa    #$f8
-        lblo     paint_tile_plane
+        blo     paint_tile_plane
         tst     painttile_changed
         lbeq    paint_pop
         lbra    paint_neighbors
@@ -6720,13 +6701,13 @@ block_put_planar
         sta     blk_kind
         lda     mail+13
         cmpa    #114
-        lbhi    block_bad
+        bhi    block_bad
         ldx     #mail+14
         bra     block_put_begin
 block_put_continue
         lda     mail+3
         cmpa    #124
-        lbhi    block_bad
+        bhi    block_bad
         ldx     #mail+4
 block_put_begin
         sta     blk_count
@@ -6735,7 +6716,7 @@ block_put_loop
         tst     blk_count
         beq     block_put_end
         tst     blk_kind
-        lbeq    block_bad
+        beq    block_bad
         ldx     blk_ptr
         lda     ,x+
         stx     blk_ptr
@@ -6755,7 +6736,7 @@ block_put_advance
         lbsr    block_advance
 block_put_count
         dec     blk_count
-        lbra     block_put_loop
+        bra     block_put_loop
 block_put_end
         tst     blk_kind
         lbeq    done
@@ -6787,7 +6768,7 @@ block_setup
         cmpd    #639
         lbhi    block_invalid
         cmpd    gx
-        lblo    block_invalid
+        blo    block_invalid
         subd    gx
         addd    #1
         pshs    d
@@ -6812,16 +6793,16 @@ block_tail_count
         std     gy
         ldd     mail+9
         cmpd    #399
-        lbhi     block_invalid
+        bhi     block_invalid
         cmpd    #199
         bls     block_height_ok
         lda     displaygfx
         bita    #$40
-        lbeq     block_invalid
+        beq     block_invalid
         ldd     mail+9
 block_height_ok
         cmpd    gy
-        lblo     block_invalid
+        blo     block_invalid
         subd    gy
         addd    #1
         std     blk_height
@@ -6867,10 +6848,10 @@ block_valid_store
 block_masks
         fcb     0,$80,$c0,$e0,$f0,$f8,$fc,$fe,$ff
 block_read_packed
-        lbsr    block_valid_mask
+        bsr    block_valid_mask
         lda     ,x
         ldb     blk_shift
-        lbeq     block_read_mask
+        beq     block_read_mask
         sta     blk_temp
         lda     blk_valid
         clrb
@@ -6903,7 +6884,7 @@ block_read_mask
         rts
 * Shift data and mask together; merge only selected physical bits.
 block_write_packed
-        lbsr    block_valid_mask
+        bsr    block_valid_mask
         lda     blk_data
         anda    blk_valid
         sta     blk_data
@@ -7030,8 +7011,8 @@ mask_get_residual
         sta     blk_resn
 mask_get_append
         tst     blk_kind
-        lbeq    mask_get_finish
-        lbsr    mask_row_count
+        beq    mask_get_finish
+        bsr    mask_row_count
         stb     blk_unitn
         lbsr    mask_read
         clrb
@@ -7060,7 +7041,7 @@ mask_get_combine
         std     blk_resword
         lda     blk_resn
         cmpa    #8
-        lblo    mask_get_append
+        blo    mask_get_append
 mask_get_finish
         lda     blk_resn
         suba    #8
@@ -7116,7 +7097,7 @@ mask_put_consume
         lbsr    mask_row_count
         stb     blk_unitn
         cmpb    blk_resn
-        lbhi    mask_put_save
+        bhi    mask_put_save
         lda     blk_resword
         lbsr    mask_write
         lbsr    block_advance
@@ -7142,7 +7123,7 @@ mask_put_shifted
         lda     blk_resn
         suba    blk_unitn
         sta     blk_resn
-        lbne    mask_put_consume
+        bne    mask_put_consume
 mask_put_finish
         clr     blk_rown
         clr     blk_rowbyte
@@ -7159,7 +7140,7 @@ mask_put_save
 * last physical byte when a partial unit does not cross it.
 mask_read
         ldx     blk_addr
-        lbsr    mask_read_physical
+        bsr    mask_read_physical
         ldb     blk_shift
         beq     mask_read_valid
         pshs    a
@@ -7290,7 +7271,7 @@ composite_raster
         stb     symstep
         lda     krow
         cmpa    nrows
-        lbhs    composite_done
+        bhs    composite_done
         lda     ncols
         cmpa    #40
         bne     composite_cell
@@ -7303,7 +7284,7 @@ composite_cell
         ldu     #tab_masks
         lda     a,u
         bita    blk_text
-        lbeq    composite_done
+        beq    composite_done
         ldb     ,x
         lbsr    ank_select
         ldx     symfont
@@ -7437,7 +7418,7 @@ cmd_activegfx
         bita    #$18
         beq     activegfx_same
         pshs    b
-        lbsr    forget_kanji_map
+        bsr    forget_kanji_map
         puls    b
 activegfx_same
         stb     activegfx
@@ -7487,12 +7468,12 @@ gfx_origin_apply
         bsr     sync_active_origin
         lbra    done
 sync_active_origin
-        lbsr    load_access_origin
+        bsr    load_access_origin
         lda     activegfx
         eora    displaygfx
         bita    #$18
         bne     gfx_origin_return
-        lbsr    load_display_origin
+        bsr    load_display_origin
 gfx_origin_return
         rts
 * Drop ownership only, not graphics data. Used on explicit page/
@@ -7530,7 +7511,7 @@ cmd_displaygfx
 displaygfx_store
         sta     displaygfx
         sta     $afe2
-        lbsr    load_display_origin
+        bsr    load_display_origin
         lbsr    console_crtc_geometry
         lbra    done
 
@@ -7673,9 +7654,9 @@ ext_unmap
 * 35h DEFINE FONT. Invalid codes do not touch VRAM.
 cmd_define_font
         ldd     mail+3
-        lbsr    ext_offset
+        bsr    ext_offset
         lbcs    gfx_bad
-        lbsr    ext_map
+        bsr    ext_map
         ldu     #mail+5
         ifdef   NATIVE6309
 * TFM decrements W until zero; W is the byte count.
@@ -7689,7 +7670,7 @@ ext_define_loop
         decb
         bne     ext_define_loop
         endc
-        lbsr    ext_unmap
+        bsr    ext_unmap
         lbra    done
 
 * Load a JIS glyph source. Normal glyphs retain hardware AFF6
@@ -7699,9 +7680,9 @@ font_select_jis
         clr     extflag
         pshs    d
         lbsr    ext_offset
-        lbcs     font_select_builtin
+        bcs     font_select_builtin
         leas    2,s
-        lbsr    ext_map
+        bsr    ext_map
         ldu     #extbuf
         ifdef   NATIVE6309
 * TFM decrements W until zero; W is the byte count.
@@ -7715,7 +7696,7 @@ ext_fetch_loop
         decb
         bne     ext_fetch_loop
         endc
-        lbsr    ext_unmap
+        bsr    ext_unmap
         ldd     #extbuf
         std     extptr
         inc     extflag
@@ -7782,7 +7763,7 @@ cmd_read_font
         lda     mail+3
         bpl     font_read_ank_arg
         ldd     mail+4
-        lbsr    font_select_jis
+        bsr    font_select_jis
         bcs     font_read_blank
         ldx     #mail+3
 * The shared font source already handles the stock ROM sentinel.
@@ -7805,7 +7786,7 @@ font_read_generic
         ldb     #16
 font_read_loop
         pshs    b
-        lbsr    font_next_jis
+        bsr    font_next_jis
         std     ,x++
         puls    b
         decb
@@ -7990,7 +7971,7 @@ sym_start_raster
 * Unrotated glyphs use a raster mask or scaled horizontal runs.
 * Retain the general rotation path for all other orientations.
         tst     symfast
-        lbeq    sym_start_general
+        beq    sym_start_general
         ldd     symx
         cmpd    #639
         lbhi    sym_advance_glyph
@@ -8011,10 +7992,10 @@ sym_fast_limit
         lblo    sym_advance_glyph
         lda     symsx
         cmpa    #1
-        lbne    sym_start_general
+        bne    sym_start_general
         lda     symsy
         cmpa    #1
-        lbne    sym_start_general
+        bne    sym_start_general
         ldd     symx
         std     gx
         andb    #7
@@ -8091,7 +8072,7 @@ sym_raster_store
         ldd     symglyph
         clr     symtail
         tst     symshift
-        lbeq     sym_fast_flush
+        beq     sym_fast_flush
         pshs    a
         lda     symshift
         sta     symrepX
@@ -8105,7 +8086,7 @@ sym_fast_shift
         endc
         ror     symtail
         dec     symrepX
-        lbne     sym_fast_shift
+        bne     sym_fast_shift
 sym_fast_flush
         std     symglyph
         ldx     symaddr
@@ -8155,10 +8136,10 @@ sym_scaled_raster
         sta     symbitn
 sym_scaled_next
         tst     symbitn
-        lbeq    sym_scaled_nextrow
+        beq    sym_scaled_nextrow
         ldd     symrun
         cmpd    #639
-        lbhi    sym_scaled_nextrow
+        bhi    sym_scaled_nextrow
         lsl     symglyph+1
         rol     symglyph
         bcs     sym_scaled_start
@@ -8202,7 +8183,7 @@ sym_scaled_right
 sym_scaled_bottom
         std     fastbottom
         lbsr    fast_rectangle
-        lbra    sym_scaled_next
+        bra    sym_scaled_next
 sym_scaled_nextrow
         clra
         ldb     symsy
@@ -8211,7 +8192,7 @@ sym_scaled_nextrow
         inc     symrowidx
         dec     symrow
         lbne    sym_raster
-        lbra    sym_advance_glyph
+        bra    sym_advance_glyph
 sym_general_raster
 * gx/gy hold the current source pixel origin. The expanded pixel
 * routine preserves them (including when completely clipped).
@@ -8225,7 +8206,7 @@ sym_pixel
         lsl     symglyph+1
         rol     symglyph
         bcc     sym_skip
-        lbsr    sym_plot_scaled
+        bsr    sym_plot_scaled
 sym_skip
         lda     symsx
         sta     symrepX
@@ -8303,7 +8284,7 @@ sym_plot_pixel
         addd    symry
         std     gy
         dec     symrepY
-        lbne     sym_plot_row
+        bne     sym_plot_row
         puls    d,x
         std     gx
         stx     gy
@@ -8401,7 +8382,7 @@ kanji_metadata_done
 * Last raster at X+1200, second byte at X+1201. No wrap
 * when X <= 7B4Eh. Use a tight word-store loop in that case.
         cmpx    #$7b4e
-        lbhi    kanji_wrapped
+        bhi    kanji_wrapped
         lda     attr
         bita    #8
         bne     kanji_fast_reverse_select
@@ -8463,7 +8444,7 @@ kanji_fast_reverse
 kanji_wrapped
         lda     attr
         bita    #8
-        lbne    kanji_reverse
+        bne    kanji_reverse
 * Separate loops avoid an attribute test and stack traffic per raster.
 kanji_raster
         lbsr    font_next_jis
@@ -8555,19 +8536,19 @@ jis_selector
         cmpa    #$21
         lblo    jis_bad
         cmpa    #$73
-        lbhi    jis_bad
+        bhi    jis_bad
         cmpb    #$21
-        lblo    jis_bad
+        blo    jis_bad
         cmpb    #$7e
-        lbhi    jis_bad
+        bhi    jis_bad
         suba    #$20
         subb    #$20
         cmpa    #8
-        lblo    jis_symbols
+        blo    jis_symbols
         cmpa    #16
-        lblo    jis_bad
+        blo    jis_bad
         cmpa    #48
-        lblo    jis_first
+        blo    jis_first
 * Second level: group = 3*((ku-48)/16) + ten/32.
         pshs    d
         suba    #48
@@ -8704,7 +8685,7 @@ kanji_code_col
         rts
 kanji_code_store
         pshs    d,x,y,u
-        lbsr    kanji_code_address
+        bsr    kanji_code_address
         ldd     kanji_jis
         std     ,x
         lda     attr
@@ -8712,7 +8693,7 @@ kanji_code_store
         puls    d,x,y,u,pc
 kanji_code_read
         pshs    x,y,u
-        lbsr    kanji_code_address
+        bsr    kanji_code_address
         lda     2,x
         sta     ct_kattr
         ldd     ,x
@@ -8762,7 +8743,7 @@ erase_one
         pshs    d,x,y,u
         lbsr    kanji_cell
         anda    #3
-        lbeq    erase_one_done
+        beq    erase_one_done
         cmpa    #2
         bne     erase_pair
         dec     kcol
@@ -8782,9 +8763,9 @@ erase_metadata_done
         ldd     kcount
         subd    #1
         std     kcount
-        lbsr    graphics_address
+        bsr    graphics_address
         clra
-        lbsr    kanji_plane_control
+        bsr    kanji_plane_control
         ldy     #16
 erase_raster
         clra
@@ -8813,7 +8794,7 @@ range_loop
         beq     range_done
         lda     kcol
         pshs    a
-        lbsr    erase_one
+        bsr    erase_one
         puls    a
         inca
         cmpa    ncols
@@ -8847,7 +8828,7 @@ scroll_coupled
         clr     kcol
         clra
         ldb     ncols
-        lbsr    erase_range
+        bsr    erase_range
 scroll_map_origin
         inc     maprow
         lda     maprow
@@ -8870,7 +8851,7 @@ clear_kanji
         lda     ncols
         ldb     nrows
         mul
-        lbsr    erase_range
+        bsr    erase_range
 clear_gstart
         clr     maprow
         lda     activegfx
@@ -8914,7 +8895,7 @@ service_timer_event
         std     $aff1
         clr     end_pending
         lda     #1
-        lbra    service_event_publish
+        bra    service_event_publish
 service_timer_only
         com     timer_lock
         lda     timer_events
