@@ -130,6 +130,7 @@ struct Console {
         return true;
     }
     bool command(const std::string& line,const std::string& result="") {
+        std::cerr<<"Monitor command: "<<line<<"\n";
         output.clear();
         type(line);
         if(!until("> "))return false;
@@ -186,8 +187,9 @@ struct TapeDir {
     }
     ~TapeDir(){std::error_code ec;std::filesystem::remove_all(path,ec);}
 };
+enum class TapeSuite { All, Basic, Append, Labels, Fixtures };
 template<class Read,class Write>
-bool exerciseTape(Console& c,bool x86,unsigned base,Read read,Write write) {
+bool exerciseTape(Console& c,bool x86,unsigned base,Read read,Write write,TapeSuite suite) {
     TapeDir dir;
     auto& board=c.machine.systemBoard();
     const auto source=base+0x200, dest=base+0x600;
@@ -208,105 +210,115 @@ bool exerciseTape(Console& c,bool x86,unsigned base,Read read,Write write) {
         if(!c.command(line,result) || board.cassetteMotor())return false;
         return true;
     };
-    if(!command("SAVE 2281 2200","\r\n?\r\n") ||
-       !command("LOAD","CMT ERROR"))return false; // no media
-    for(const auto* name:{"monitor.t77","monitor.wav"}) {
-        const auto path=(dir.path/name).string();
+    if(suite==TapeSuite::All || suite==TapeSuite::Basic) {
+        if(!command("SAVE 2281 2200","\r\n?\r\n") ||
+           !command("LOAD","CMT ERROR"))return false; // no media
+        for(const auto* name:{"monitor.t77","monitor.wav"}) {
+            const auto path=(dir.path/name).string();
+            for(unsigned i=0;i<data.size();++i)write(source+i,data[i]);
+            board.exchangeCassette(path,CassetteDevice::Mode::Auto);
+            if(!command("SAVE 2200 2281","CMT OK") ||
+               !std::filesystem::exists(path) || std::filesystem::file_size(path)<=44)return false;
+            board.seekCassette({});
+            clear(source);
+            if(!command("LOAD","CMT OK") || !verify(source,data))return false;
+            board.seekCassette({});
+            clear(dest);
+            if(!command("LOAD 2600","CMT OK") || !verify(dest,data))return false;
+        }
+    }
+    if(suite==TapeSuite::All || suite==TapeSuite::Append) {
+        // Two sequential recordings: rewind once, then LOAD twice.
+        const auto appended=(dir.path/"append.t77").string();
+        board.exchangeCassette(appended,CassetteDevice::Mode::Auto);
         for(unsigned i=0;i<data.size();++i)write(source+i,data[i]);
-        board.exchangeCassette(path,CassetteDevice::Mode::Auto);
-        if(!command("SAVE 2200 2281","CMT OK") ||
-           !std::filesystem::exists(path) || std::filesystem::file_size(path)<=44)return false;
-        board.seekCassette({});
-        clear(source);
-        if(!command("LOAD","CMT OK") || !verify(source,data))return false;
+        if(!command("SAVE 2200 2281","CMT OK"))return false;
+        auto second=data;
+        for(unsigned i=0;i<second.size();++i) {
+            second[i]^=0xff;write(source+i,second[i]);
+        }
+        if(!command("SAVE 2200 2281","CMT OK"))return false;
         board.seekCassette({});
         clear(dest);
         if(!command("LOAD 2600","CMT OK") || !verify(dest,data))return false;
-    }
-    // Two sequential recordings: rewind once, then LOAD twice.
-    const auto appended=(dir.path/"append.t77").string();
-    board.exchangeCassette(appended,CassetteDevice::Mode::Auto);
-    for(unsigned i=0;i<data.size();++i)write(source+i,data[i]);
-    if(!command("SAVE 2200 2281","CMT OK"))return false;
-    auto second=data;
-    for(unsigned i=0;i<second.size();++i) {
-        second[i]^=0xff;write(source+i,second[i]);
-    }
-    if(!command("SAVE 2200 2281","CMT OK"))return false;
-    board.seekCassette({});
-    clear(dest);
-    if(!command("LOAD 2600","CMT OK") || !verify(dest,data))return false;
-    if(!command("LOAD 2600","CMT OK") || !verify(dest,second))return false;
-    board.seekCassette({});
-    board.seekCassetteRecord(true);
-    if(!command("LOAD 2600","CMT OK") || !verify(dest,second))return false;
-    board.seekCassette({});
-    for(unsigned i=0;i<data.size();++i)write(source+i,data[i]);
-    if(!command("SAVE 2200 220F","CMT OK"))return false;
-    board.seekCassette({});
-    clear(dest);
-    if(!command("LOAD 2600","CMT OK"))return false;
-    for(unsigned i=0;i<16;++i)if(read(dest+i)!=data[i])return false;
-    board.seekCassetteRecord(true);
-    if(!command("LOAD 2600","CMT OK") || !verify(dest,second))return false;
-    for(const auto* name:{"labels.t77","labels.wav"}) {
-        const auto path=(dir.path/name).string();
-        board.exchangeCassette(path,CassetteDevice::Mode::Auto);
-        if(!command("SAVE 2200 2281 @","\r\n?\r\n") ||
-           !command("SAVE 2200 2281 @TOO-LONG9","\r\n?\r\n"))return false;
+        if(!command("LOAD 2600","CMT OK") || !verify(dest,second))return false;
+        board.seekCassette({});
+        board.seekCassetteRecord(true);
+        if(!command("LOAD 2600","CMT OK") || !verify(dest,second))return false;
+        board.seekCassette({});
         for(unsigned i=0;i<data.size();++i)write(source+i,data[i]);
-        if(!command("SAVE 2200 2281","CMT OK") ||
-           !command("SAVE 2200 2281 @FIRST","CMT OK"))return false;
-        for(unsigned i=0;i<data.size();++i)write(source+i,second[i]);
-        if(!command("SAVE 2200 2281 @SECOND","CMT OK"))return false;
-        board.seekCassette({});
-        clear(source);clear(dest);
-        if(!command("LOAD 2600 @second","Found FIRST\r\nFound SECOND\r\nCMT OK") ||
-           !verify(dest,second) || !verify(source,std::vector<BYTE>(data.size(),0)))return false;
-        board.seekCassette({});
-        if(!command("LOAD @first","Found FIRST\r\nCMT OK") || !verify(source,data))return false;
-        clear(source);
-        if(!command("LOAD","Found SECOND\r\nCMT OK") || !verify(source,second))return false;
+        if(!command("SAVE 2200 220F","CMT OK"))return false;
         board.seekCassette({});
         clear(dest);
-        if(!command("LOAD 2600 @MISSING","Found FIRST\r\nFound SECOND\r\nCMT ERROR") ||
-           !verify(dest,std::vector<BYTE>(data.size(),0)))return false;
+        if(!command("LOAD 2600","CMT OK"))return false;
+        for(unsigned i=0;i<16;++i)if(read(dest+i)!=data[i])return false;
+        board.seekCassetteRecord(true);
+        if(!command("LOAD 2600","CMT OK") || !verify(dest,second))return false;
     }
-    {
-        const auto path=(dir.path/"nominal-m4.t77").string();
-        const auto bytes=CassetteDevice::encode(fixture(data,false,"REFERENC"));
-        // Exactly eight label bytes: independent named fixture.
-        std::ofstream f(path,std::ios::binary);
-        f.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
-        f.close();
-        board.exchangeCassette(path,CassetteDevice::Mode::Auto);
-        clear(dest);
-        if(!command("LOAD 2600 @REFERENC","Found REFERENC\r\nCMT OK") || !verify(dest,data))return false;
+    if(suite==TapeSuite::All || suite==TapeSuite::Labels) {
+        auto second=data;
+        for(auto& byte:second)byte^=0xff;
+        for(const auto* name:{"labels.t77","labels.wav"}) {
+            const auto path=(dir.path/name).string();
+            board.exchangeCassette(path,CassetteDevice::Mode::Auto);
+            if(!command("SAVE 2200 2281 @","\r\n?\r\n") ||
+               !command("SAVE 2200 2281 @TOO-LONG9","\r\n?\r\n"))return false;
+            for(unsigned i=0;i<data.size();++i)write(source+i,data[i]);
+            if(!command("SAVE 2200 2281","CMT OK") ||
+               !command("SAVE 2200 2281 @FIRST","CMT OK"))return false;
+            for(unsigned i=0;i<data.size();++i)write(source+i,second[i]);
+            if(!command("SAVE 2200 2281 @SECOND","CMT OK"))return false;
+            board.seekCassette({});
+            clear(source);clear(dest);
+            if(!command("LOAD 2600 @second","Found FIRST\r\nFound SECOND\r\nCMT OK") ||
+               !verify(dest,second) || !verify(source,std::vector<BYTE>(data.size(),0)))return false;
+            board.seekCassette({});
+            if(!command("LOAD @first","Found FIRST\r\nCMT OK") || !verify(source,data))return false;
+            clear(source);
+            if(!command("LOAD","Found SECOND\r\nCMT OK") || !verify(source,second))return false;
+            board.seekCassette({});
+            clear(dest);
+            if(!command("LOAD 2600 @MISSING","Found FIRST\r\nFound SECOND\r\nCMT ERROR") ||
+               !verify(dest,std::vector<BYTE>(data.size(),0)))return false;
+        }
     }
-    for(bool corrupt:{false,true}) {
-        const auto path=(dir.path/(corrupt?"bad.t77":"nominal.t77")).string();
-        const auto bytes=CassetteDevice::encode(fixture(data,corrupt,corrupt?"DAMAGED":""));
-        std::ofstream f(path,std::ios::binary);
-        f.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
-        f.close();
-        if(!f)return false;
-        board.exchangeCassette(path,CassetteDevice::Mode::Play);
-        clear(dest);
-        if(!command("LOAD 2600",corrupt?"Found DAMAGED\r\nCMT ERROR":"CMT OK"))return false;
-        if(!corrupt && c.output.find("Found ")!=std::string::npos)return false;
-        auto expected=data;
-        if(corrupt)expected[128]=expected[129]=0;
-        if(!verify(dest,expected))return false;
-        if(!corrupt) {
-            for(const auto* bad:{x86?"LOAD 0000":"LOAD 1400","LOAD FFFF"}) {
-                board.exchangeCassette(path,CassetteDevice::Mode::Play);
-                if(!command(bad,"CMT ERROR"))return false;
-            }
-            if(x86) {
-                // 128 KiB RAM mirror must not overwrite the monitor.
-                if(!c.command("S 2100"))return false;
-                board.exchangeCassette(path,CassetteDevice::Mode::Play);
-                if(!command("LOAD 0000","CMT ERROR") || !c.command("S 0100"))return false;
+    if(suite==TapeSuite::All || suite==TapeSuite::Fixtures) {
+        {
+            const auto path=(dir.path/"nominal-m4.t77").string();
+            const auto bytes=CassetteDevice::encode(fixture(data,false,"REFERENC"));
+            // Exactly eight label bytes: independent named fixture.
+            std::ofstream f(path,std::ios::binary);
+            f.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+            f.close();
+            board.exchangeCassette(path,CassetteDevice::Mode::Auto);
+            clear(dest);
+            if(!command("LOAD 2600 @REFERENC","Found REFERENC\r\nCMT OK") || !verify(dest,data))return false;
+        }
+        for(bool corrupt:{false,true}) {
+            const auto path=(dir.path/(corrupt?"bad.t77":"nominal.t77")).string();
+            const auto bytes=CassetteDevice::encode(fixture(data,corrupt,corrupt?"DAMAGED":""));
+            std::ofstream f(path,std::ios::binary);
+            f.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+            f.close();
+            if(!f)return false;
+            board.exchangeCassette(path,CassetteDevice::Mode::Play);
+            clear(dest);
+            if(!command("LOAD 2600",corrupt?"Found DAMAGED\r\nCMT ERROR":"CMT OK"))return false;
+            if(!corrupt && c.output.find("Found ")!=std::string::npos)return false;
+            auto expected=data;
+            if(corrupt)expected[128]=expected[129]=0;
+            if(!verify(dest,expected))return false;
+            if(!corrupt) {
+                for(const auto* bad:{x86?"LOAD 0000":"LOAD 1400","LOAD FFFF"}) {
+                    board.exchangeCassette(path,CassetteDevice::Mode::Play);
+                    if(!command(bad,"CMT ERROR"))return false;
+                }
+                if(x86) {
+                    // 128 KiB RAM mirror must not overwrite the monitor.
+                    if(!c.command("S 2100"))return false;
+                    board.exchangeCassette(path,CassetteDevice::Mode::Play);
+                    if(!command("LOAD 0000","CMT ERROR") || !c.command("S 0100"))return false;
+                }
             }
         }
     }
@@ -367,7 +379,7 @@ bool exerciseDisplayTape(Console& c,unsigned base,Read read,Write write) {
     return true;
 }
 template<class Read,class Write,class Pc>
-bool exercise(Machine& machine,bool x86,bool realDisplay,Read read,Write write,Pc pc) {
+bool exercise(Machine& machine,bool x86,bool realDisplay,Read read,Write write,Pc pc,TapeSuite suite) {
     Console console{machine,realDisplay};
     machine.reset();
     if(!realDisplay)machine.writeDisplayMemory(0xafe0,1);
@@ -451,7 +463,7 @@ bool exercise(Machine& machine,bool x86,bool realDisplay,Read read,Write write,P
     if(x86 && !console.command("S 10000","\r\n?\r\n"))return false;
     if(realDisplay) {
         if(!exerciseDisplayTape(console,base,read,write))return false;
-    } else if(!exerciseTape(console,x86,base,read,write))return false;
+    } else if(!exerciseTape(console,x86,base,read,write,suite))return false;
     if(!console.command(x86?"E 2000 EB":"E 2000 20"))return false;
     if(!console.command("E 2001 FE"))return false;
     console.type("G 2000");
@@ -472,15 +484,31 @@ bool exercise(Machine& machine,bool x86,bool realDisplay,Read read,Write write,P
 }
 
 int main(int argc,char** argv) {
-    if(argc!=4 && argc!=5)return 1;
-    const bool realDisplay=argc==5;
+    if(argc<4 || argc>6)return 1;
+    // Legacy invocations (architecture plus optional display ROM) still
+    // run the complete matrix. CTest selects one CPU and one tape suite.
+    bool realDisplay=false;
+    TapeSuite suite=TapeSuite::All;
+    if(argc==5)realDisplay=true;
+    if(argc==6) {
+        if(std::string(argv[4])!="--tape")return 1;
+        const std::string name=argv[5];
+        if(name=="basic")suite=TapeSuite::Basic;
+        else if(name=="append")suite=TapeSuite::Append;
+        else if(name=="labels")suite=TapeSuite::Labels;
+        else if(name=="fixtures")suite=TapeSuite::Fixtures;
+        else return 1;
+    }
     std::ifstream stream(argv[3],std::ios::binary);
     const std::vector<BYTE> image{std::istreambuf_iterator<char>(stream),{}};
     if(image.size()!=4096)return 2;
     const std::string kind=argv[1];
-    if(kind=="6809") {
+    if(kind=="6809" || kind=="6309") {
         const auto boot=RomFiles::load<Main6809Board::kBootRomSize>(argv[2]);
         for(auto cpu:{CpuType::MC6809,CpuType::HD6309}) {
+            if(suite!=TapeSuite::All && ((kind=="6309")!=(cpu==CpuType::HD6309)))continue;
+            if(kind=="6309" && cpu!=CpuType::HD6309)continue;
+            std::cerr<<"CPU: "<<(cpu==CpuType::MC6809?"6809":"6309")<<"\n";
             auto machine=std::make_unique<Machine>();
             auto board=std::make_unique<Main6809Board>(cpu);
             auto* card=board.get();
@@ -498,11 +526,14 @@ int main(int argc,char** argv) {
             }
             if(!exercise(*machine,false,realDisplay,[&](unsigned a){return card->peekCpu(a);},
                          [&](unsigned a,BYTE v){card->writeCpu(a,v);},
-                         [&]{return unsigned(card->cpu().pc());}))return 3;
+                         [&]{return unsigned(card->cpu().pc());},suite))return 3;
         }
-    } else if(kind=="8088") {
+    } else if(kind=="8088" || kind=="v20") {
         const auto boot=RomFiles::load<Main8088Bus::kRomSize>(argv[2]);
         for(auto cpu:{CpuType::I8088,CpuType::NECV20}) {
+            if(suite!=TapeSuite::All && ((kind=="v20")!=(cpu==CpuType::NECV20)))continue;
+            if(kind=="v20" && cpu!=CpuType::NECV20)continue;
+            std::cerr<<"CPU: "<<(cpu==CpuType::I8088?"8088":"V20")<<"\n";
             auto machine=std::make_unique<Machine>();
             auto board=std::make_unique<Main8088Board>(cpu);
             auto* card=board.get();
@@ -519,7 +550,7 @@ int main(int argc,char** argv) {
             }
             if(!exercise(*machine,true,realDisplay,[&](unsigned a){return card->bus().readRam(a);},
                          [&](unsigned a,BYTE v){card->bus().writeMemory(a,v);},
-                         [&]{return unsigned(core.pc());}) || core.faultReason())return 4;
+                         [&]{return unsigned(core.pc());},suite) || core.faultReason())return 4;
         }
     } else return 5;
     return 0;
