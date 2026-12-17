@@ -823,6 +823,11 @@ if(FM11_BUILD_TESTS)
     target_link_libraries(display_frame_gate PRIVATE fm11_core)
     add_test(NAME display_frame_gate COMMAND display_frame_gate)
 
+    add_executable(frontend_lightpen tests/frontend_lightpen.cpp)
+    target_include_directories(frontend_lightpen PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/frontend)
+    target_link_libraries(frontend_lightpen PRIVATE fm11_core)
+    add_test(NAME frontend_lightpen COMMAND frontend_lightpen)
+
     add_executable(display_control tests/display_control.cpp)
     target_link_libraries(display_control PRIVATE fm11_core)
     add_test(NAME display_control COMMAND display_control)

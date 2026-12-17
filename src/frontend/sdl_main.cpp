@@ -5,6 +5,7 @@
 #include "OpenGlRenderer.h"
 #include "DisplayFrameGate.h"
 #include "DisplayGeometry.h"
+#include "LightPenInput.h"
 #include "FrontendWait.h"
 #include "CpuSpeedMeter.h"
 #include "Main6809Board.h"
@@ -867,8 +868,67 @@ int main(int argc,char** argv) {
             });
 
         };
+        LightPenInput lightPen;
+        auto deliverLightPen=[&](bool pressed,unsigned column,unsigned row) {
+            machine->setDisplayLightPen(pressed,column,row);
+        };
+        auto cancelLightPen=[&] {lightPen.cancel(deliverLightPen);};
+        auto lightPenAllowed=[&] {
+            if(noGui || paused || testKanji || workerFaultReported)return false;
+#ifdef FM11_SETTINGS_GUI
+            if((filePickerGui && filePickerGui->active()) ||
+               (settingsGui && settingsGui->visible()) ||
+               (mainMenuGui && mainMenuGui->wantsContinuousFrames()))return false;
+#endif
+            return true;
+        };
+        // Process releases and cancellation even if ImGui consumed the
+        // event. Only an uncaptured guest-window button-down can start.
+        auto processLightPen=[&](const SDL_Event& event,bool consumed) {
+            const auto guestWindow=SDL_GetWindowID(ui.window);
+            if(event.type==SDL_WINDOWEVENT && event.window.windowID==guestWindow) {
+                switch(event.window.event) {
+                case SDL_WINDOWEVENT_LEAVE:case SDL_WINDOWEVENT_FOCUS_LOST:
+                case SDL_WINDOWEVENT_HIDDEN:case SDL_WINDOWEVENT_MINIMIZED:
+                case SDL_WINDOWEVENT_RESIZED:case SDL_WINDOWEVENT_SIZE_CHANGED:
+                case SDL_WINDOWEVENT_CLOSE:
+                    cancelLightPen();break;
+                default:break;
+                }
+                return;
+            }
+            if(event.type==SDL_MOUSEBUTTONUP && event.button.button==SDL_BUTTON_LEFT) {
+                cancelLightPen();
+                return;
+            }
+            const bool press=event.type==SDL_MOUSEBUTTONDOWN && event.button.button==SDL_BUTTON_LEFT;
+            const bool motion=event.type==SDL_MOUSEMOTION;
+            if(!press && (!motion || !lightPen.active()))return;
+            const bool guest=(press?event.button.windowID:event.motion.windowID)==guestWindow;
+            const bool leftDown=press || (event.motion.state&SDL_BUTTON_LMASK)!=0;
+            if(consumed || !guest || !leftDown || !lightPenAllowed()) {
+                cancelLightPen();
+                return;
+            }
+            int windowW=0,windowH=0,outputW=0,outputH=0;
+            SDL_GetWindowSize(ui.window,&windowW,&windowH);
+            if(ui.glRenderer)SDL_GL_GetDrawableSize(ui.window,&outputW,&outputH);
+            else if(SDL_GetRendererOutputSize(ui.renderer,&outputW,&outputH)!=0) {
+                cancelLightPen();
+                return;
+            }
+            // Sample the guest CRTC geometry and update the latch under
+            // one display-bus lock, so mode changes cannot race mapping.
+            auto guard=machine->lockDisplay();
+            const auto& display=machine->displaySubsystem();
+            const auto cell=lightPenCellAt(press?event.button.x:event.motion.x,
+                press?event.button.y:event.motion.y,windowW,windowH,outputW,outputH,
+                ui.menuHeight,unsigned(display.crtcRegister(1))*2u,display.crtcRegister(6));
+            lightPen.update(press,leftDown,cell,deliverLightPen);
+        };
         // Command execution is serialized on the SDL/UI thread.
         auto applyPauseState=[&]() {
+            if(paused || workerFaultReported)cancelLightPen();
             if(workerFaultReported) {paused=true;wasPaused=true;return;}
             if(paused==wasPaused)return;
             if(paused) {
@@ -940,6 +1000,7 @@ int main(int argc,char** argv) {
         // parked for rollback until ROMs and current media are reopened.
         // Machine::reset remains available for hardware-level reset tests.
         auto runGuiReset=[&](bool restorePaused) {
+            cancelLightPen();
             redrawRequested=true;
             const bool apply=settingsGui->hasPendingApply();
             std::string error;
@@ -1131,14 +1192,22 @@ int main(int argc,char** argv) {
                 // resize, menu interaction and settings changes must repaint
                 // even when guest video is unchanged.
                 redrawRequested=true;
+                bool consumed=false;
 #ifdef FM11_SETTINGS_GUI
-                if(filePickerGui && filePickerGui->processEvent(event))continue;
-                if(settingsGui && settingsGui->processEvent(event))continue;
-                if(mainMenuGui && mainMenuGui->processEvent(event))continue;
+                consumed=(filePickerGui && filePickerGui->processEvent(event)) ||
+                         (settingsGui && settingsGui->processEvent(event)) ||
+                         (mainMenuGui && mainMenuGui->processEvent(event));
+#endif
+                processLightPen(event,consumed);
+                if(consumed)continue;
+#ifdef FM11_SETTINGS_GUI
                 if(event.type==SDL_KEYDOWN &&
                    event.key.keysym.sym==SDLK_F10 &&
                    sdlHostShortcutModifiers(event.key.keysym.mod)) {
-                    if(!event.key.repeat)settingsGui->toggle();
+                    if(!event.key.repeat) {
+                        cancelLightPen();
+                        settingsGui->toggle();
+                    }
                     continue;
                 }
 #endif
@@ -1203,6 +1272,7 @@ int main(int argc,char** argv) {
                         }
                     } else if(sym==SDLK_F2 && !testKanji && sdlHostShortcutModifiers(mod))paused=!paused;
                     else if(sym==SDLK_F1 && !testKanji && sdlHostShortcutModifiers(mod)) {
+                        cancelLightPen();
                         high=!high;
                         ui.setMode(high);
                     } else if(sym==SDLK_F12 && sdlHostShortcutModifiers(mod)) {
@@ -1471,11 +1541,9 @@ int main(int argc,char** argv) {
                 int outputW=0,outputH=0;
                 SDL_GL_GetDrawableSize(ui.window,&outputW,&outputH);
 #ifdef FM11_SETTINGS_GUI
-                int menuPixels=mainMenuGui->menuHeight();
                 int windowW=0,windowH=0;
                 SDL_GetWindowSize(ui.window,&windowW,&windowH);
-                menuPixels=windowH>0?mainMenuGui->menuHeight()*outputH/windowH:
-                    mainMenuGui->menuHeight();
+                const int menuPixels=displayMenuPixels(mainMenuGui->menuHeight(),windowH,outputH);
 #endif
                 ui.glRenderer->render(snapshot,high,!ankPath.empty() && !testKanji,
                                        outputW,outputH,cursorTick,scanlines,
@@ -1537,8 +1605,7 @@ int main(int argc,char** argv) {
 #ifdef FM11_SETTINGS_GUI
                 int windowW=0,windowH=0;
                 SDL_GetWindowSize(ui.window,&windowW,&windowH);
-                const int menuPixels=windowH>0?mainMenuGui->menuHeight()*outputH/windowH:
-                    mainMenuGui->menuHeight();
+                const int menuPixels=displayMenuPixels(mainMenuGui->menuHeight(),windowH,outputH);
 #else
                 const int menuPixels=0;
 #endif
@@ -1639,6 +1706,7 @@ int main(int argc,char** argv) {
                         (filePickerGui && filePickerGui->active()) ||
                         (mainMenuGui && mainMenuGui->wantsContinuousFrames());
 #endif
+            if(!lightPenAllowed())cancelLightPen();
             if(!running)break;
             // Menu rendering may refine its height on the first frame.
             // If that resized the hidden window, draw again before showing it.
