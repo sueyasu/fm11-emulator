@@ -251,15 +251,15 @@ bool exerciseTape(Console& c,bool x86,unsigned base,Read read,Write write) {
         if(!command("SAVE 2200 2281 @SECOND","CMT OK"))return false;
         board.seekCassette({});
         clear(source);clear(dest);
-        if(!command("LOAD 2600 @second","CMT OK") || !verify(dest,second) ||
-           !verify(source,std::vector<BYTE>(data.size(),0)))return false;
+        if(!command("LOAD 2600 @second","Found FIRST\r\nFound SECOND\r\nCMT OK") ||
+           !verify(dest,second) || !verify(source,std::vector<BYTE>(data.size(),0)))return false;
         board.seekCassette({});
-        if(!command("LOAD @first","CMT OK") || !verify(source,data))return false;
+        if(!command("LOAD @first","Found FIRST\r\nCMT OK") || !verify(source,data))return false;
         clear(source);
-        if(!command("LOAD","CMT OK") || !verify(source,second))return false;
+        if(!command("LOAD","Found SECOND\r\nCMT OK") || !verify(source,second))return false;
         board.seekCassette({});
         clear(dest);
-        if(!command("LOAD 2600 @MISSING","CMT ERROR") ||
+        if(!command("LOAD 2600 @MISSING","Found FIRST\r\nFound SECOND\r\nCMT ERROR") ||
            !verify(dest,std::vector<BYTE>(data.size(),0)))return false;
     }
     {
@@ -271,7 +271,7 @@ bool exerciseTape(Console& c,bool x86,unsigned base,Read read,Write write) {
         f.close();
         board.exchangeCassette(path,CassetteDevice::Mode::Auto);
         clear(dest);
-        if(!command("LOAD 2600 @REFERENC","CMT OK") || !verify(dest,data))return false;
+        if(!command("LOAD 2600 @REFERENC","Found REFERENC\r\nCMT OK") || !verify(dest,data))return false;
     }
     for(bool corrupt:{false,true}) {
         const auto path=(dir.path/(corrupt?"bad.t77":"nominal.t77")).string();
@@ -314,8 +314,8 @@ bool exerciseDisplayTape(Console& c,unsigned base,Read read,Write write) {
     auto& board=c.machine.systemBoard();
     const auto source=base+0x200, dest=base+0x600;
     const std::vector<BYTE> data={0xa5,0x00,0x5a,0xff,0x01,0x80,0x42,0x7e};
-    auto command=[&](const std::string& line) {
-        return c.command(line,"CMT OK") && !board.cassetteMotor();
+    auto command=[&](const std::string& line,const std::string& result="CMT OK") {
+        return c.command(line,result) && !board.cassetteMotor();
     };
     for(const auto* name:{"display.t77","display.wav"}) {
         const auto path=(dir.path/name).string();
@@ -329,7 +329,7 @@ bool exerciseDisplayTape(Console& c,unsigned base,Read read,Write write) {
             write(source+i,0);
             write(dest+i,0);
         }
-        if(!command("LOAD 2600 @screen"))return false;
+        if(!command("LOAD 2600 @screen","Found SCREEN\r\nCMT OK"))return false;
         for(unsigned i=0;i<data.size();++i) {
             if(read(dest+i)!=data[i] || read(source+i)!=0) {
                 std::cerr<<"Display CMT round trip mismatch for "<<name

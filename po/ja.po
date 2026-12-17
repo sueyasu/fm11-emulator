@@ -433,11 +433,11 @@ msgstr "表示倍率のエラー"
 msgid "Scale applied, but save failed: "
 msgstr "倍率を適用しましたが、保存できませんでした："
 
-msgid "ROM boot card image"
-msgstr "ROMブートカードイメージ"
+msgid "6809 code ROM"
+msgstr "6809コードROM"
 
-msgid "8088 option ROM"
-msgstr "8088オプションROM"
+msgid "8088 code ROM"
+msgstr "8088コードROM"
 
 msgid "Cassette (CMT)"
 msgstr "カセット (CMT)"
