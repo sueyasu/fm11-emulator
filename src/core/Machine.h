@@ -155,6 +155,14 @@ public:
         mainBoard_->displaySubsystem().enqueueKeyCode(code);
         if(displayWorker_)displayWorker_->notify();
     }
+    // Visible character-cell input; frontend pixel mapping is independent.
+    void setDisplayLightPen(bool pressed,unsigned column=0,unsigned row=0) {
+        {
+            auto guard=lockDisplay();
+            mainBoard_->displaySubsystem().setLightPen(pressed,column,row);
+        }
+        if(displayWorker_)displayWorker_->notify();
+    }
     DisplaySubsystem::VideoSnapshot captureDisplayVideo() const {return mainBoard_->displaySubsystem().captureVideo();}
     DisplayBitmap::Frame captureDisplayFrame(bool highResolution=false) const {
         return DisplayBitmap::captureFrame(mainBoard_->displaySubsystem(),highResolution);
