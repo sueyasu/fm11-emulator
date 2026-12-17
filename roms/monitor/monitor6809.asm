@@ -25,6 +25,7 @@ label_name equ $1470
 skip_record equ $1478
 tape_version equ $1479
 found_name equ $147a    * 8 received bytes, distinct from search label
+found_pending equ $1482  * checksum-verified name not yet reported
 
         org $0400
         lbra load_rest
@@ -53,6 +54,7 @@ monitor
         ldx #banner
         lbsr puts
 prompt
+        clr found_pending
         ldx #prompt_text
         lbsr puts
         lbsr getline
@@ -685,7 +687,7 @@ load_checksum
         lda tape_version
         cmpa #'4
         bne load_validate
-        lbsr report_label
+        inc found_pending
 load_validate
         ldd tape_len
         lbeq tape_error
@@ -752,14 +754,18 @@ load_advance
         lbsr tape_advance
         lbne load_block
         tst skip_record
-        lbne load_next
-        lbra tape_ok
+        lbeq tape_ok
+* The record is fully consumed. Report during the trailer/next
+* long leader without interrupting tape motion.
+        lbsr report_label
+        lbra load_next
 
-* Header checksum verified. Pause the tape while the asynchronous
-* display handles the text, then resume before the data-block leader.
-* Keep the received name separate from the requested search label.
+* Report a verified name at most once, including on a later data error.
+* For a matched record or error, the caller has already stopped the motor.
 report_label
-        lbsr tape_stop
+        tst found_pending
+        beq report_return
+        clr found_pending
         ldx #tape_found_text
         lbsr puts
         ldx #found_name
@@ -779,7 +785,8 @@ report_print
         bne report_char
 report_done
         lbsr newline
-        lbra tape_start
+report_return
+        rts
 
 * Optional @NAME, 1..8 characters, case insensitive. X points into
 * the command line, no label is represented by label_present=0.
@@ -885,6 +892,7 @@ tape_stop
         rts
 tape_ok
         lbsr tape_stop
+        lbsr report_label
         ldx #tape_ok_text
         lbsr puts
         ldd tape_end
@@ -899,6 +907,7 @@ tape_ok
         lbra prompt
 tape_error
         lbsr tape_stop
+        lbsr report_label
         ldx #tape_error_text
         lbsr puts
         lbra prompt

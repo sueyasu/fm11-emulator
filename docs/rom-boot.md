@@ -225,8 +225,14 @@ hyphen, case insensitive) can be specified with `SAVE 2000 20FF @TEST`.
 position, skips verified nonmatching recordings without writing memory,
 and loads the first match. Every named recording with a verified header
 is reported as `Found NAME`, including skipped records and when loading
-without a label filter. Unnamed M3 recordings have no label to report. Rewind to search from the beginning; EOF or a
-corrupt recording reports CMT ERROR. An unnamed LOAD reads the next
+without a label filter. Reporting is deferred until the record has been
+read (or a later error stops the tape). For skipped records the motor
+keeps running while the trailer and next long leader pass; for the final
+record the motor stops before reporting. This avoids assuming instant
+mechanical stop/restart between header and data. The tape format and
+leader lengths are unchanged. Unnamed M3 recordings have no label to
+report. Rewind to search from the beginning; EOF or a corrupt recording
+reports CMT ERROR. An unnamed LOAD reads the next
 recording including labeled recordings. No BASIC file compatibility is implied.
 
 Addresses are hexadecimal, the range must contain 1–65535 bytes and must not
@@ -269,7 +275,8 @@ sequential records, labeled forward search, positional overwrite, nominal M3/M4 
 and protected ranges. When the compatible display ROM is built, additional
 tests run the actual sub CPU with deterministic scheduling and keyboard
 delivery and check the actual text VRAM, with a short labeled SAVE/LOAD
-round trip in each of T77 and WAV. The exhaustive CMT matrix (including
+round trip and continuous motor trace across a skipped record in each of
+T77 and WAV. The exhaustive CMT matrix (including
 negative and timeout cases) runs in the mailbox tests for every main CPU
 variant, avoiding redundant execution of the display ROM during long tape
 operations. Interactive rendering with standard ROMs and original hardware
