@@ -1,19 +1,19 @@
 * FM-11 MC6809 / HD6309 compatible reset ROM, independent MIT implementation.
 * ROM $5000-$5FFF; final word is copied to reset vector $FFFE.
-* Boot DIP FD23 active low: HDD (7), 2HD (6), 2D (5), ROM (3), drive (1:0).
-* Load exactly 512 bytes to $0400 and enter in native 6809 mode.
-* No memory test or bubble memory boot.
+* Boot DIP FD23 active low: HDD (7), 2HD (6), 2D (5), bubble (4), ROM (3), drive (1:0).
+* Load 512-byte disk/ROM IPL or 1024-byte bubble IPL to $0400.
+* No destructive memory test.
         org     $5000
 * Stable stock-ROM entry addresses, not copies of stock ROM code.
-* Only the floppy read/restore ABI is implemented at present.
+* Floppy read/restore and bubble read/reset ABI entries are implemented.
 start   lbra    reset
         lbra    reset           * $5003 restart (minimal reset)
         lbra    api_read2d      * $5006
         lbra    api_restore2d   * $5009
         lbra    api_read2hd     * $500c
         lbra    api_restore2hd  * $500f
-        lbra    api_unsupported * $5012
-        lbra    api_unsupported * $5015
+        lbra    api_bubble_read * $5012
+        lbra    api_bubble_reset * $5015
         lbra    api_unsupported * $5018
         lbra    api_unsupported * $501b
         lbra    api_unsupported * $501e
@@ -57,11 +57,20 @@ no_hdd  bita    #$40
         lbcc    enter_2hd
         lbsr    boot_failed
 no_2hd  bita    #$20
-        bne     try_rom
+        bne     try_bubble
         leay    msg_2d,pcr
         lbsr    boot_attempt
         lbsr    boot_2d
         lbcc    enter_2d
+        lbsr    boot_failed
+try_bubble
+        lda     >$FD23
+        bita    #$10
+        bne     try_rom
+        leay    msg_bubble,pcr
+        lbsr    boot_attempt
+        lbsr    boot_bubble
+        lbcc    enter_bubble
         lbsr    boot_failed
 try_rom
         lda     >$FD23          * 2D boot can clobber A
@@ -89,6 +98,9 @@ enter_hdd
         bra     enter_ipl
 enter_2hd
         lda     #$40
+        bra     enter_ipl
+enter_bubble
+        lda     #$10
         bra     enter_ipl
 enter_2d
         lda     #$20
@@ -278,6 +290,9 @@ msg_2hd
         fcb     0
 msg_2d
         fcc     "Booting from 2D FDD"
+        fcb     0
+msg_bubble
+        fcc     "Booting from bubble memory"
         fcb     0
 msg_rom
         fcc     "Booting from ROM... "
@@ -742,6 +757,93 @@ floppy_dma_zero_counts
         ldd     #0
         std     >$FD42
         std     >$FD46
+        rts
+
+* Bubble read ABI: X -> parameter block; +2 RAM address, +4 page,
+* +6 page count, +8 DMA bank. 64 bytes/page on HD6844 channel 3.
+boot_bubble
+        leas    -9,s
+        tfr     s,x
+        ldd     #$0400
+        std     2,x
+        lda     >$FD23
+        coma
+        anda    #3
+        lsla
+        lsla
+        lsla
+        lsla
+        lsla
+        lsla
+        sta     4,x
+        clr     5,x
+        ldd     #16
+        std     6,x
+        clr     8,x
+        lbsr    api_bubble_read
+        leas    9,s
+        rts
+
+api_bubble_reset
+        pshs    a
+        lda     #$0F
+        sta     >$FDD1
+        puls    a
+        andcc   #$FE
+        rts
+
+api_bubble_read
+        pshs    b,x,y,cc
+        orcc    #$50
+        lda     >$FDD2
+        bita    #1
+        bne     bubble_error
+        ldd     6,x
+        beq     bubble_error
+        cmpd    #1024
+        bhs     bubble_error
+        std     >$FDD6
+        ldd     4,x
+        std     >$FDD4
+        lda     8,x
+        sta     >$FD97
+        ldd     2,x
+        std     >$FD4C
+        ldd     6,x
+        ldy     #6
+bubble_count
+        lslb
+        rola
+        leay    -1,y
+        bne     bubble_count
+        std     >$FD4E
+        lda     #4
+        sta     >$FD53
+        lda     #8
+        sta     >$FD54
+        clr     >$FD55
+        sta     >$FD56
+        lda     #$41
+        sta     >$FDD1
+        ldy     #$FFFF
+bubble_wait
+        lda     >$FDD2
+        bita    #$80
+        bne     bubble_done
+        leay    -1,y
+        bne     bubble_wait
+bubble_error
+        lda     #$0A
+        puls    cc,b,x,y
+        orcc    #1
+        rts
+bubble_done
+        bita    #2
+        bne     bubble_error
+        lda     >$FD53
+        clra
+        puls    cc,b,x,y
+        andcc   #$FE
         rts
 
 api_unsupported

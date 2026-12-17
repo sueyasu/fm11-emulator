@@ -304,8 +304,14 @@ msgstr "HDD から起動"
 msgid "Boot drive"
 msgstr "起動ドライブ"
 
-msgid "Bubble boot (not implemented)"
-msgstr "バブルメモリから起動（未実装）"
+msgid "Bubble boot"
+msgstr "バブルメモリーブート"
+
+msgid "Bubble memory"
+msgstr "バブルメモリー"
+
+msgid "Bubble memory changes take effect on Reset."
+msgstr "バブルメモリーの変更はリセット時に反映されます。"
 
 msgid "ROM boot"
 msgstr "ROM起動"

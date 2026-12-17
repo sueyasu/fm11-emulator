@@ -3,6 +3,7 @@
 #include "RomBootCard.h"
 #include "CassetteDevice.h"
 #include "PrinterDevice.h"
+#include "BubbleDevice.h"
 #include "MdcHddDevice.h"
 #include "Usart8251.h"
 #include "BeeperDevice.h"
@@ -66,6 +67,8 @@ public:
     // Default 9Fh enables 2D/2HD boot.
     void setBootDip(BYTE value) {bootDip_=value;}
     BYTE bootDip() const {return bootDip_;}
+    BubbleDevice& bubbleDevice() noexcept {return bubble_;}
+    const BubbleDevice& bubbleDevice() const noexcept {return bubble_;}
     // Shared BASIC/FDD slot, independent of FD23 boot selection.
     RomBootCard& romBootCard() noexcept {return romBootCard_;}
     const RomBootCard& romBootCard() const noexcept {return romBootCard_;}
@@ -209,6 +212,7 @@ public:
     void reset() {
         finishCassette();
         printer_.reset();
+        bubble_.reset();
         resetEvents();
         resetSubCpuControl();
         {auto lock=lockDisplay();displayCpu_.resetCpu();}
@@ -470,6 +474,7 @@ public:
         catchUpDiskAccess(address);
         const unsigned reg=address&0xff;
         if(reg>=0xc0 && reg<=0xc3) {value=hdd_->read(reg);return true;}
+        if(reg>=0xd0 && reg<=0xd7) {value=bubble_.read(reg-0xd0);return true;}
         if(reg==0x00) {
             value=BYTE(mainKey_.load(std::memory_order_acquire)>>8);
             return true;
@@ -516,6 +521,7 @@ public:
         catchUpDiskAccess(address);
         const unsigned reg=address&0xff;
         if(reg>=0xc0 && reg<=0xc3) {hdd_->write(reg,value);return true;}
+        if(reg>=0xd0 && reg<=0xd7) {bubble_.write(reg-0xd0,value);return true;}
         if(reg==0x00) {
             {
                 std::lock_guard<std::mutex> lock(ptmMutex_);
@@ -671,6 +677,7 @@ private:
     CassetteDevice cassette_;
     PrinterDevice printer_;
     RomBootCard romBootCard_;
+    BubbleDevice bubble_;
     const std::shared_ptr<FloppyDevice> floppy_=std::make_shared<FloppyDevice>();
     const std::shared_ptr<MdcHddDevice> hdd_=std::make_shared<MdcHddDevice>();
     const std::shared_ptr<Usart8251> usart_=std::make_shared<Usart8251>();

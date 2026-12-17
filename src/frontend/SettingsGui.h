@@ -183,6 +183,15 @@ public:
             resetError_=status_;
         }
     }
+    void stageBubblePath(unsigned slot,const std::string& path) {
+        try {
+            pending_.stageBubble(path,edited_,slot);
+            status_=fm11::i18n::translate("Bubble memory changes take effect on Reset.");
+        } catch(const std::exception& e) {
+            status_=std::string(fm11::i18n::translate("Apply failed: "))+e.what();
+            resetError_=status_;
+        }
+    }
     void ejectFdd(unsigned channel,unsigned drive) {
         stageFddPath(channel,drive,{});
     }
@@ -279,6 +288,7 @@ public:
             if(ImGui::BeginTabItem(fm11::i18n::translate("CPU / RAM"))) {cpus();ImGui::EndTabItem();}
             if(ImGui::BeginTabItem(fm11::i18n::translate("ROM / Display"))) {roms();ImGui::EndTabItem();}
             if(ImGui::BeginTabItem("HDD")) {hdds();ImGui::EndTabItem();}
+            if(ImGui::BeginTabItem(fm11::i18n::translate("Bubble memory"))) {bubbles();ImGui::EndTabItem();}
             if(ImGui::BeginTabItem(fm11::i18n::translate("Serial"))) {serial();ImGui::EndTabItem();}
             if(ImGui::BeginTabItem(fm11::i18n::translate("Printer"))) {printer();ImGui::EndTabItem();}
             if(ImGui::BeginTabItem(fm11::i18n::translate("DIP switches"))) {dips();ImGui::EndTabItem();}
@@ -433,6 +443,13 @@ private:
         ImGui::TextDisabled("%s",fm11::i18n::translate("Connect HDDs in ascending order; remove in reverse order."));
         ImGui::TextDisabled("%s",fm11::i18n::translate("HDD changes take effect on Reset."));
     }
+    void bubbles() {
+        for(unsigned slot=0;slot<edited_.bubbleImages.size();++slot) {
+            const auto label=std::string(fm11::i18n::translate("Bubble memory"))+" "+std::to_string(slot);
+            fileEntry(label.c_str(),edited_.bubbleImages[slot],"Bubble images{.bub,.bin,.img,.raw},All files{.*}");
+        }
+        ImGui::TextDisabled("%s",fm11::i18n::translate("Bubble memory changes take effect on Reset."));
+    }
     void roms() {
         fileEntry(fm11::i18n::translate("6809 boot ROM"),edited_.main6809Rom,"ROM files{.bin,.rom},.*","Change");
         fileEntry(fm11::i18n::translate("8088 boot ROM"),edited_.main8088Rom,"ROM files{.bin,.rom},.*","Change");
@@ -486,7 +503,7 @@ private:
         ImGui::Checkbox(fm11::i18n::translate("Boot from 2HD FDD"),&edited_.boot2hdFdd);
         ImGui::Checkbox(fm11::i18n::translate("Boot from HDD"),&edited_.bootHdd);
         range(fm11::i18n::translate("Boot drive"),edited_.dipBootDrive,0,3);
-        ImGui::Checkbox(fm11::i18n::translate("Bubble boot (not implemented)"),&edited_.dipBootBubble);
+        ImGui::Checkbox(fm11::i18n::translate("Bubble boot"),&edited_.dipBootBubble);
         ImGui::Checkbox(fm11::i18n::translate("ROM boot"),&edited_.dipBootRom);
         bool cd=edited_.dipSerialCd==MachineConfig::SerialCd::CdAndDsr;
         if(ImGui::Checkbox(fm11::i18n::translate("Require CD/DSR"),&cd))

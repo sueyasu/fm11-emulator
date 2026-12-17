@@ -171,6 +171,20 @@ int main() {
     state.setPrinterOutput("",editor);
     if(!state.applied().printerOutput.empty() || !editor.printerOutput.empty() ||
        state.hasPendingReset())return 46;
+    // Bubble media are staged, independent of uncommitted editor changes.
+    editor.ramKiB=768;
+    state.stageBubble("boot.bub",editor,3);
+    if(!state.hasPendingReset() || state.applied().bubbleImages[3]!="boot.bub" ||
+       editor.bubbleImages[3]!="boot.bub" || state.applied().ramKiB!=384 ||
+       editor.ramKiB!=768)return 47;
+    state.discardEdits(editor);
+    if(editor.bubbleImages[3]!="boot.bub" || editor.ramKiB!=384)return 48;
+    state.resetSucceeded(true);
+    state.stageBubble("",editor,3);
+    if(!state.hasPendingReset() || !editor.bubbleImages[3].empty() ||
+       !state.applied().bubbleImages[3].empty())return 49;
+    try {state.stageBubble("bad.bub",editor,4);return 50;}
+    catch(const std::out_of_range&) {}
     // Reset-and-run must not inherit an inspection pause from the old CPU.
     for(bool prior:{false,true}) {
         if(guiResetPausedAfter(prior,true))return 25;

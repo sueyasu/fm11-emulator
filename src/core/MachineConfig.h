@@ -65,6 +65,7 @@ struct MachineConfig {
     std::array<std::string,4> floppy2d{};
     std::array<std::string,4> floppy2hd{};
     std::array<std::string,4> hddImages{};
+    std::array<std::string,4> bubbleImages{}; // each 128 KiB, 64-byte pages
     double floppySpeed=1.0,hddSpeed=1.0;
     bool hddTimed=false; // independent opt-in MDC timing
     bool floppyTimed=false; // opt-in FDC Type-I mechanical delay
@@ -78,7 +79,7 @@ struct MachineConfig {
     bool bootHdd=false;
     // BootLoader SW1-2 are active-low in FD23 bits 0-1.
     unsigned dipBootDrive=0;
-    bool dipBootBubble=false; // SW5 (not implemented)
+    bool dipBootBubble=false; // SW5 (active low)
     bool dipBootRom=false; // SW4, ROM boot (active low)
     enum class SerialCd { Ignore, CdAndDsr };
     enum class SerialMode { Async, Sync };
@@ -87,7 +88,7 @@ struct MachineConfig {
     unsigned dipSerialBaudSwitches=0; // SW4..8, decimal 0..31 (x=1, o=0)
     unsigned dipSystemDisplayLines=400; // System Select SW1
     std::uint8_t bootDip() const {
-        return static_cast<std::uint8_t>(0x14 | ((~dipBootDrive)&3u) | (dipBootRom?0:0x08) |
+        return static_cast<std::uint8_t>(0x04 | (dipBootBubble?0:0x10) | ((~dipBootDrive)&3u) | (dipBootRom?0:0x08) |
             (boot2dFdd?0:0x20) |
             (boot2hdFdd?0:0x40) |
             (bootHdd?0:0x80));

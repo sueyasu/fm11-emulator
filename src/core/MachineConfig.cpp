@@ -171,7 +171,7 @@ MachineConfig parseMachineConfigFile(const std::string& path) {
                 if(section!="main" && section!="main_cpu" && section!="main_6809" &&
                    section!="main_8088" && section!="optional_cpu" &&
                    section!="display_cpu" && section!="floppy_2d" &&
-                   section!="floppy_2hd" && section!="hdd" && section!="rom_card" && section!="cmt" && section!="printer" &&
+                   section!="floppy_2hd" && section!="hdd" && section!="rom_card" && section!="cmt" && section!="printer" && section!="bubble" &&
                    section!="boot" && section!="DIPSW" &&
                    section!="display" && section!="memory" && section!="serial" && section!="floppy" && section!="frontend")
                     throw std::invalid_argument("unknown section ["+section+"]");
@@ -272,6 +272,10 @@ MachineConfig parseMachineConfigFile(const std::string& path) {
                     }
                     else throw std::invalid_argument("cmt.mode must be auto, play or record");
                 } else handled=false;
+            } else if(section=="bubble") {
+                if(key.size()==6 && key.compare(0,5,"drive")==0 && key[5]>='0' && key[5]<='3')
+                    cfg.bubbleImages[key[5]-'0']=value;
+                else handled=false;
             } else if(section=="printer") {
                 if(key=="output")cfg.printerOutput=value;
                 else handled=false;
@@ -440,6 +444,7 @@ std::string serializeMachineConfig(const MachineConfig& cfg) {
     for(const auto& path:cfg.floppy2d)validPath(path);
     for(const auto& path:cfg.floppy2hd)validPath(path);
     for(const auto& path:cfg.hddImages)validPath(path);
+    for(const auto& path:cfg.bubbleImages)validPath(path);
     if(cfg.serial0!="pty" && cfg.serial0!="none" && cfg.serial0.rfind("/dev/",0)!=0)
         throw std::invalid_argument("serial0 must be pty, none or /dev/...");
     const auto boolean=[](bool enabled){return enabled?"true":"false";};
@@ -499,6 +504,8 @@ std::string serializeMachineConfig(const MachineConfig& cfg) {
        <<"\n\n[serial]\nserial0 = "<<cfg.serial0
        <<"\nflow_control = "<<(cfg.serialRtsCts?"rtscts":"none")
        <<"\ntiming = "<<(cfg.serialClocked?"clocked":"immediate")<<"\n";
+    out<<"\n[bubble]\n";
+    for(unsigned i=0;i<4;++i)out<<"drive"<<i<<" = "<<cfg.bubbleImages[i]<<"\n";
     out<<"\n[printer]\noutput = "<<cfg.printerOutput<<"\n";
     out<<"\n[frontend]\n";
     for(const auto& field:fontFields(cfg.frontendFonts))out<<field.first<<" = "<<field.second<<"\n";

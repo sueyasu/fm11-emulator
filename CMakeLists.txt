@@ -46,6 +46,7 @@ add_library(fm11_core STATIC
     src/core/Machine.cpp
     src/boards/CassetteDevice.cpp
     src/boards/PrinterDevice.cpp
+    src/boards/BubbleDevice.cpp
     src/core/MachineConfig.cpp
     src/core/Z80Core.cpp
     src/core/X86Core.cpp
@@ -535,6 +536,21 @@ if(FM11_BUILD_TESTS)
     add_executable(machine_printer tests/machine_printer.cpp)
     target_link_libraries(machine_printer PRIVATE fm11_core)
     add_test(NAME machine_printer COMMAND machine_printer)
+    add_executable(machine_bubble tests/machine_bubble.cpp)
+    target_link_libraries(machine_bubble PRIVATE fm11_core)
+    add_test(NAME machine_bubble COMMAND machine_bubble)
+    if(FM11_LWASM_EXECUTABLE)
+        add_dependencies(machine_bubble fm11-compatible-boot6809)
+        add_test(NAME compatible_bubble_boot6809 COMMAND machine_bubble 6809 ${FM11_COMPAT_BOOT6809})
+        add_test(NAME compatible_bubble_boot6309 COMMAND machine_bubble 6309 ${FM11_COMPAT_BOOT6809})
+        set_tests_properties(compatible_bubble_boot6809 compatible_bubble_boot6309 PROPERTIES TIMEOUT 60)
+    endif()
+    if(FM11_NASM_EXECUTABLE)
+        add_dependencies(machine_bubble fm11-compatible-boot8088)
+        add_test(NAME compatible_bubble_boot8088 COMMAND machine_bubble 8088 ${FM11_COMPAT_BOOT8088})
+        add_test(NAME compatible_bubble_bootv20 COMMAND machine_bubble v20 ${FM11_COMPAT_BOOT8088})
+        set_tests_properties(compatible_bubble_boot8088 compatible_bubble_bootv20 PROPERTIES TIMEOUT 60)
+    endif()
     # Optional local diagnostic: requires a user-supplied F-BASIC V4.0
     # disk, therefore is never registered as a default CTest.
     add_executable(cassette_fbasic_probe tests/cassette_fbasic_probe.cpp)
