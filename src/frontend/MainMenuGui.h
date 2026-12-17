@@ -135,29 +135,8 @@ public:
             // Use the real bar height, including any ImGui layout adjustment.
             menuHeight_=static_cast<int>(std::ceil(ImGui::GetWindowHeight()));
             if(ImGui::BeginMenu(fm11::i18n::translate("File"))) {
-                if(ImGui::BeginMenu(fm11::i18n::translate("Printer"),effective.printerEnabled)) {
-                    const auto status=settings.printerStatus();
-                    const auto& path=settings.printerPath();
-                    ImGui::TextWrapped("%s",status.connected?path.c_str():
-                        fm11::i18n::translate("(printer disconnected)"));
-                    if(status.connected) {
-                        ImGui::TextUnformatted(fm11::i18n::translate(status.failed?
-                            "Printer write failed":"Printer connected"));
-                        ImGui::Text(fm11::i18n::translate("Output file bytes: %llu"),
-                            static_cast<unsigned long long>(status.bytes));
-                    }
-                    ImGui::Separator();
-                    if(ImGui::MenuItem(fm11::i18n::translate("Create new RAW file...")))
-                        pendingPrinterChoose_=PrinterDevice::OpenMode::CreateNew;
-                    if(ImGui::MenuItem(fm11::i18n::translate("Open RAW file for append...")))
-                        pendingPrinterChoose_=PrinterDevice::OpenMode::Append;
-                    if(ImGui::MenuItem(fm11::i18n::translate("Disconnect printer"),nullptr,false,status.connected))
-                        settings.stagePrinter({});
-                    ImGui::EndMenu();
-                }
-                ImGui::Separator();
                 for(unsigned channel=0;channel<2;++channel) {
-                    if(ImGui::BeginMenu(channel?fm11::i18n::translate("2HD floppy"):fm11::i18n::translate("2D floppy"))) {
+                    if(ImGui::BeginMenu(channel?"2HD FDD":"2D FDD")) {
                         for(unsigned drive=0;drive<4;++drive) {
                             ImGui::PushID(int(channel*4+drive));
                             const auto& selected=(channel?settings.edited().floppy2hd:
@@ -204,7 +183,8 @@ public:
                     }
                     ImGui::EndMenu();
                 }
-                if(ImGui::BeginMenu(fm11::i18n::translate("Bubble memory"))) {
+                ImGui::Separator();
+                if(ImGui::BeginMenu(fm11::i18n::translate("Bubble memory"),effective.bubbleEnabled)) {
                     for(unsigned slot=0;slot<settings.applied().bubbleImages.size();++slot) {
                         ImGui::PushID(int(slot));
                         const auto& image=settings.applied().bubbleImages[slot];
@@ -248,6 +228,26 @@ public:
                         settings.stageCmt({Action::End,{},false});
                     if(ImGui::MenuItem(fm11::i18n::translate("Eject now"),nullptr,false,available))
                         settings.stageCmt({Action::Eject,{},false});
+                    ImGui::EndMenu();
+                }
+                if(ImGui::BeginMenu(fm11::i18n::translate("Printer"),effective.printerEnabled)) {
+                    const auto status=settings.printerStatus();
+                    const auto& path=settings.printerPath();
+                    ImGui::TextWrapped("%s",status.connected?path.c_str():
+                        fm11::i18n::translate("(printer disconnected)"));
+                    if(status.connected) {
+                        ImGui::TextUnformatted(fm11::i18n::translate(status.failed?
+                            "Printer write failed":"Printer connected"));
+                        ImGui::Text(fm11::i18n::translate("Output file bytes: %llu"),
+                            static_cast<unsigned long long>(status.bytes));
+                    }
+                    ImGui::Separator();
+                    if(ImGui::MenuItem(fm11::i18n::translate("Create new RAW file...")))
+                        pendingPrinterChoose_=PrinterDevice::OpenMode::CreateNew;
+                    if(ImGui::MenuItem(fm11::i18n::translate("Open RAW file for append...")))
+                        pendingPrinterChoose_=PrinterDevice::OpenMode::Append;
+                    if(ImGui::MenuItem(fm11::i18n::translate("Disconnect printer"),nullptr,false,status.connected))
+                        settings.stagePrinter({});
                     ImGui::EndMenu();
                 }
                 ImGui::Separator();

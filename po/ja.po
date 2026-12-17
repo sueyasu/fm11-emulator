@@ -147,8 +147,11 @@ msgstr "適用した設定は次回のリセット時に反映されます。動
 msgid "CPU / RAM"
 msgstr "CPU / RAM"
 
-msgid "ROM / Display"
-msgstr "ROM / 画面"
+msgid "Display"
+msgstr "画面"
+
+msgid "Use built-in ROM"
+msgstr "内蔵ROMにする"
 
 msgid "Serial"
 msgstr "シリアル"

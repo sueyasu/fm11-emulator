@@ -101,11 +101,10 @@ blocking keyboard reads and CRTC selector preservation.
 In Settings → Hardware, enable Light pen and Apply → Reset
 (or set `[hardware] light_pen = true` in the INI). Default is disabled.
 A disabled pen does not receive mouse events. The guest ROM command
-interface remains present and reports no contact. CMT and printer
-have independent enable switches, both defaulting to enabled for
-existing configuration compatibility; when disabled, their saved
-paths are retained but not opened, and their File menu entries are
-disabled until enabled and reset.
+interface remains present and reports no contact. Bubble memory, CMT and printer
+also have independent enable switches, all disabled by default.
+When disabled, their saved paths are retained but not opened, and
+their File menu entries are disabled until enabled and reset.
 
 In the running emulator, press the left mouse button inside the guest
 screen to make contact. Drag with the button held to change position;

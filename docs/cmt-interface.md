@@ -195,6 +195,9 @@ capture would be useful but is not required to begin.
 ## CMT configuration and behavior
 
 ```ini
+[hardware]
+cmt = true
+
 [cmt]
 image = /path/to/tape.t77
 mode = auto
@@ -254,6 +257,7 @@ persistence across CPU adapters. No proprietary guest data is used.
 
 ## CMT-3: live transport and guest timing
 
+Enable Cassette (CMT) in Settings → Hardware, Apply, then Reset (disabled by default).
 Use **File → Cassette (CMT)** in the SDL frontend. The menu displays
 the path, motor/recording status, write protection, pulse counter and EOF.
 

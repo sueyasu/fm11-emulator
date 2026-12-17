@@ -117,7 +117,8 @@ drive2 =
 drive3 =
 
 [hardware]
-# CMT and printer retain legacy defaults. Mouse light pen is opt-in.
-cmt = true
-printer = true
+# Optional peripherals are disabled by default; paths are retained.
+bubble = false
+cmt = false
+printer = false
 light_pen = false

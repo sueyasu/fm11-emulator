@@ -474,7 +474,7 @@ int main(int argc,char** argv) {
         machine->setDisplayIdleMode(config.displayIdle);
         machine->setMainIdleHintEnabled(config.mainIdleHint);
         machine->reset();
-        if(!testKanji)for(unsigned slot=0;slot<config.bubbleImages.size();++slot) {
+        if(!testKanji && config.bubbleEnabled)for(unsigned slot=0;slot<config.bubbleImages.size();++slot) {
             auto& path=config.bubbleImages[slot];
             if(path.empty())continue;
             try {

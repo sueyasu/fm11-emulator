@@ -14,8 +14,10 @@ Use a new filename: the command truncates an existing file if specified.
 A zero-filled cassette is not an OS or formatted filesystem. Software
 must initialize its contents as appropriate.
 
+Enable Bubble memory in Settings > Hardware, Apply, then Reset.
 Use File > Bubble memory to select/eject each slot (effective on Reset).
-Alternatively use the Bubble memory tab in Settings, Apply, then Reset.
+By default the device is disabled: saved image paths are retained but
+not mounted, and its menu is disabled.
 Files with no host write permission are mounted read-only. Completed
 guest writes update the host file immediately. Reset retains the
 mounted images. Incorrectly sized or non-regular files are rejected.
@@ -23,6 +25,9 @@ mounted images. Incorrectly sized or non-regular files are rejected.
 INI:
 
 ```ini
+[hardware]
+bubble = true
+
 [bubble]
 drive0 = blank.bub
 drive1 =

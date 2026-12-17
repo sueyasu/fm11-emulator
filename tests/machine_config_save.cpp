@@ -18,9 +18,9 @@ int main() {
     if(userMachineConfigPath()!=(home/".config/fm11emu/fm11emu.conf").string())return 3;
 
     MachineConfig cfg;
-    if(!cfg.cmtEnabled || !cfg.printerEnabled || cfg.lightPenEnabled)return 37;
-    cfg.cmtEnabled=false;cfg.printerEnabled=false;cfg.lightPenEnabled=true;
-    cfg.cmtImage="saved.t77";cfg.printerOutput="saved.raw";
+    if(cfg.bubbleEnabled || cfg.cmtEnabled || cfg.printerEnabled || cfg.lightPenEnabled)return 37;
+    cfg.bubbleEnabled=true;cfg.cmtEnabled=true;cfg.printerEnabled=true;cfg.lightPenEnabled=true;
+    cfg.bubbleImages[0]="saved.bub";cfg.cmtImage="saved.t77";cfg.printerOutput="saved.raw";
     cfg.main6809Installed=true; cfg.main6809Cpu=CpuType::HD6309;
     cfg.main6809ClockHz=3000000;cfg.main6809Rom="main6809.rom";
     cfg.main8088Installed=true;cfg.main8088Cpu=CpuType::NECV20;
@@ -51,8 +51,8 @@ int main() {
     struct stat metadata{};
     if(::stat(local.c_str(),&metadata)!=0 || (metadata.st_mode&0777)!=0600)return 4;
     auto roundtrip=loadMachineConfig();
-    if(roundtrip.cmtEnabled || roundtrip.printerEnabled || !roundtrip.lightPenEnabled ||
-       roundtrip.cmtImage!="saved.t77" || roundtrip.printerOutput!="saved.raw")return 38;
+    if(!roundtrip.bubbleEnabled || !roundtrip.cmtEnabled || !roundtrip.printerEnabled || !roundtrip.lightPenEnabled ||
+       roundtrip.bubbleImages[0]!="saved.bub" || roundtrip.cmtImage!="saved.t77" || roundtrip.printerOutput!="saved.raw")return 38;
     if(!roundtrip.dipBootRom || !roundtrip.dipBootBubble)return 28;
     if(roundtrip.main8088OptionRom!=cfg.main8088OptionRom || !MachineConfig{}.main8088OptionRom.empty())return 36;
     if(serializeMachineConfig(roundtrip)!=serializeMachineConfig(cfg))return 5;
@@ -151,6 +151,23 @@ int main() {
     const auto custom=loadMachineConfig(explicitConfig.string());
     if(custom.displayRom!="/custom/display.rom" || !custom.ankRom.empty() ||
        !custom.kanjiRom.empty() || custom.kanji2Rom!="builtin")return 35;
+    // Paths remain intact with every optional peripheral disabled.
+    cfg.bubbleEnabled=cfg.cmtEnabled=cfg.printerEnabled=cfg.lightPenEnabled=false;
+    saveUserMachineConfig(cfg);
+    const auto disabled=loadMachineConfig();
+    if(disabled.bubbleEnabled || disabled.cmtEnabled || disabled.printerEnabled || disabled.lightPenEnabled ||
+       disabled.bubbleImages!=cfg.bubbleImages || disabled.cmtImage!=cfg.cmtImage ||
+       disabled.printerOutput!=cfg.printerOutput)return 39;
+    // Legacy INI files lacking enable switches inherit the new defaults,
+    // but explicit settings in an existing [hardware] section are respected.
+    {std::ofstream out(explicitConfig);out<<"[bubble]\ndrive0=old.bub\n[cmt]\nimage=old.t77\n[printer]\noutput=old.raw\n";}
+    const auto legacy=loadMachineConfig(explicitConfig.string());
+    if(legacy.bubbleEnabled || legacy.cmtEnabled || legacy.printerEnabled || legacy.lightPenEnabled ||
+       legacy.bubbleImages[0]!="old.bub" || legacy.cmtImage!="old.t77" || legacy.printerOutput!="old.raw")return 40;
+    {std::ofstream out(explicitConfig,std::ios::app);out<<"[hardware]\ncmt=true\nprinter=true\nlight_pen=false\n";}
+    const auto previous=loadMachineConfig(explicitConfig.string());
+    if(previous.bubbleEnabled || !previous.cmtEnabled || !previous.printerEnabled || previous.lightPenEnabled ||
+       previous.bubbleImages!=legacy.bubbleImages)return 41;
     std::filesystem::remove_all(home);
     return 0;
 }
