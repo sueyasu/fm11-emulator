@@ -71,7 +71,8 @@ public:
         graphicsDisplayConfigured_=false;
         gvuControl_=gvuAddressHigh_=0;
         displayAddress_=0;displayAddressHigh_=0;crtcIndex_=0;
-        textStartAddress_=0;
+        textStartAddress_=crtcStartAddress_=0;
+        lightPenContact_=lightPenOddCell_=false;
         crtcRegisters_.fill(0);
         // ROM contents and display memory survive a CPU reset. Hardware
         // power-on clearing is a separate future operation.
@@ -158,6 +159,29 @@ public:
         const auto next=(keyTail_+1)%keyQueue_.size();
         if(next!=keyHead_) {keyQueue_[keyTail_]=code;keyTail_=next;}
     }
+    // Host light-pen input at a visible character cell (zero-based).
+    // Caller holds the display bus lock. Two adjacent cells share one
+    // CRTC MA; AFE6 bit 1 supplies the remaining address bit.
+    // A press or a change in the latched cell requests a sub-CPU FIRQ.
+    // Release (including outside the active grid) retains the last address.
+    void setLightPen(bool pressed,unsigned column=0,unsigned row=0) {
+        const unsigned columns=unsigned(crtcRegisters_[1])*2u;
+        const unsigned rows=crtcRegisters_[6];
+        if(!pressed || column>=columns || row>=rows) {
+            lightPenContact_=false;
+            return;
+        }
+        const unsigned ma=(crtcStartAddress_+row*unsigned(crtcRegisters_[1])+
+                           column/2u)&0x3fffu;
+        const bool odd=(column&1u)!=0;
+        const bool changed=!lightPenContact_ || lightPenOddCell_!=odd ||
+            crtcRegisters_[16]!=BYTE(ma>>8) || crtcRegisters_[17]!=BYTE(ma);
+        lightPenContact_=true;
+        lightPenOddCell_=odd;
+        crtcRegisters_[16]=BYTE(ma>>8);
+        crtcRegisters_[17]=BYTE(ma);
+        if(changed)subFirqLatch_|=0x80;
+    }
     // The system board selects one interrupt destination for the keyboard.
     // These callbacks run under the display bus lock, like the sub I/O.
     void setKeyboardRouting(std::function<bool()> mainSelected,
@@ -240,7 +264,8 @@ public:
     // display modes until their FM-11 semantics have been verified.
     BYTE videoFlags() const {return videoFlags_;}
     // Reading AFE6
-    // updates bits 7 and 2, and forces bit 5 high. This is NOT an
+    // updates bits 7 and 2, forces bit 5 high and exposes the two
+    // light-pen inputs. This is NOT an
     // independently sampled real-time vertical blank waveform.
     BYTE readVsyncStatus() {
         if(vsyncCount_>0) {
@@ -252,7 +277,8 @@ public:
             vsyncStatus_^=0x84;
         }
         vsyncStatus_|=0x20;
-        return vsyncStatus_;
+        return static_cast<BYTE>((vsyncStatus_&0xfcu)|
+            (lightPenContact_?1u:0u)|(lightPenOddCell_?2u:0u));
     }
     // Renderer-facing change tracking, independent of the eventual display
     // resolution and the meanings assigned to AFE6 bits.
@@ -484,13 +510,15 @@ public:
         }
         else if(address==0xafee)crtcIndex_=value&0x1f;
         else if(address==0xafef) {
-            if(crtcIndex_<crtcRegisters_.size()) {
+            if(crtcIndex_<16) { // R16/R17 are read-only light-pen latches
                 if(crtcRegisters_[crtcIndex_]!=value) {
                     crtcRegisters_[crtcIndex_]=value;
                     markVideoChanged();
                 }
                 if(crtcIndex_==13) {
                     // Update the active text start on every R13 write, not R12.
+                    crtcStartAddress_=((unsigned(crtcRegisters_[12])<<8)|
+                                       unsigned(crtcRegisters_[13]))&0x3fffu;
                     const unsigned latchedTextWordAddress=
                         ((unsigned(crtcRegisters_[12])<<9) |
                          (unsigned(crtcRegisters_[13])<<1))&0x07ffu;
@@ -593,8 +621,9 @@ private:
     std::uint16_t gvuOffset_=0;
     BYTE displayAddressHigh_=0,crtcIndex_=0;
     std::uint16_t displayAddress_=0;
-    unsigned textStartAddress_=0;
-    std::array<BYTE,17> crtcRegisters_{};
+    unsigned textStartAddress_=0,crtcStartAddress_=0;
+    bool lightPenContact_=false,lightPenOddCell_=false;
+    std::array<BYTE,18> crtcRegisters_{};
     std::array<BYTE,kPhysicalVramSize> vram_{};
     std::array<BYTE,kRamSize> ram_{};
     RomImage rom_{};

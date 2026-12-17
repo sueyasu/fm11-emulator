@@ -179,9 +179,10 @@ int main()
     if(board.displaySubsystem().videoFlags()!=0)return 37;
     if(!board.displayCpu().executeOne() ||
        !board.displayCpu().executeOne())return 38;
-    // GetIoByte($AFE6) toggles bits 7/2 and forces bit 5 on read.
-    if(board.displaySubsystem().readMemory(0xafe6)!=0xfe ||
-       board.displaySubsystem().readMemory(0xafe6)!=0x7a ||
+    // AFE6 toggles bits 7/2, forces bit 5 on read, and reads
+    // bits 1/0 from the light pen (inactive), not the video write latch.
+    if(board.displaySubsystem().readMemory(0xafe6)!=0xfc ||
+       board.displaySubsystem().readMemory(0xafe6)!=0x78 ||
        board.displaySubsystem().videoFlags()!=0x5a)return 39;
     // AFE5 is unmapped, but reading AFE7 signals ATTENTION to the
     // main board (original SubCpu.cpp). It is not a mirror of AFE6.
