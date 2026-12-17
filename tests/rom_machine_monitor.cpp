@@ -22,8 +22,18 @@ struct Console {
     bool realDisplay=false;
     bool wasHalted=false;
     std::string output;
+    bool traceMotor=false, previousMotor=false;
+    unsigned motorStarts=0, motorStops=0;
     void step() {
         machine.executeOne();
+        if(traceMotor) {
+            const bool motor=machine.systemBoard().cassetteMotor();
+            if(motor!=previousMotor) {
+                if(motor)++motorStarts;
+                else ++motorStops;
+                previousMotor=motor;
+            }
+        }
         bool halted=machine.displayHalted();
         if(wasHalted && !halted) {
             const auto cmd=machine.displaySharedByte(2);
@@ -275,14 +285,15 @@ bool exerciseTape(Console& c,bool x86,unsigned base,Read read,Write write) {
     }
     for(bool corrupt:{false,true}) {
         const auto path=(dir.path/(corrupt?"bad.t77":"nominal.t77")).string();
-        const auto bytes=CassetteDevice::encode(fixture(data,corrupt));
+        const auto bytes=CassetteDevice::encode(fixture(data,corrupt,corrupt?"DAMAGED":""));
         std::ofstream f(path,std::ios::binary);
         f.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
         f.close();
         if(!f)return false;
         board.exchangeCassette(path,CassetteDevice::Mode::Play);
         clear(dest);
-        if(!command("LOAD 2600",corrupt?"CMT ERROR":"CMT OK"))return false;
+        if(!command("LOAD 2600",corrupt?"Found DAMAGED\r\nCMT ERROR":"CMT OK"))return false;
+        if(!corrupt && c.output.find("Found ")!=std::string::npos)return false;
         auto expected=data;
         if(corrupt)expected[128]=expected[129]=0;
         if(!verify(dest,expected))return false;
@@ -320,6 +331,10 @@ bool exerciseDisplayTape(Console& c,unsigned base,Read read,Write write) {
     for(const auto* name:{"display.t77","display.wav"}) {
         const auto path=(dir.path/name).string();
         board.exchangeCassette(path,CassetteDevice::Mode::Auto);
+        // Exercise a skipped named record as well as the matched record
+        // with the real display CPU running, including the motor trace.
+        for(unsigned i=0;i<data.size();++i)write(source+i,BYTE(data[i]^0xff));
+        if(!command("SAVE 2200 2207 @SKIP"))return false;
         for(unsigned i=0;i<data.size();++i)write(source+i,data[i]);
         if(!command("SAVE 2200 2207 @SCREEN") ||
            !std::filesystem::exists(path) ||
@@ -329,7 +344,17 @@ bool exerciseDisplayTape(Console& c,unsigned base,Read read,Write write) {
             write(source+i,0);
             write(dest+i,0);
         }
-        if(!command("LOAD 2600 @screen","Found SCREEN\r\nCMT OK"))return false;
+        c.motorStarts=c.motorStops=0;
+        c.previousMotor=board.cassetteMotor();
+        c.traceMotor=true;
+        const bool loaded=command("LOAD 2600 @screen","Found SKIP\r\nFound SCREEN\r\nCMT OK");
+        c.traceMotor=false;
+        if(!loaded)return false;
+        if(c.motorStarts!=1 || c.motorStops!=1) {
+            std::cerr<<"Unexpected motor transitions during label search for "<<name
+                     <<": "<<c.motorStarts<<" starts, "<<c.motorStops<<" stops\n";
+            return false;
+        }
         for(unsigned i=0;i<data.size();++i) {
             if(read(dest+i)!=data[i] || read(source+i)!=0) {
                 std::cerr<<"Display CMT round trip mismatch for "<<name

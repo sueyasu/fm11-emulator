@@ -36,6 +36,7 @@ label_name equ 0x1070
 skip_record equ 0x1078
 tape_version equ 0x1079
 found_name equ 0x107a ; 8 received bytes, separate from search label
+found_pending equ 0x1082 ; checksum-verified name not yet reported
 
     jmp short start
     nop
@@ -60,6 +61,7 @@ start:
     mov si,banner
     call puts
 prompt:
+    mov byte [found_pending],0
     mov si,prompt_text
     call puts
     call getline
@@ -707,7 +709,7 @@ load_command:
     long_jcc je, tape_error
     cmp byte [tape_version],'4'
     jne .validate
-    call report_label
+    inc byte [found_pending]
 .validate:
     cmp word [tape_len],0
     long_jcc jne, tape_error
@@ -762,13 +764,18 @@ load_command:
     call tape_advance
     long_jcc jz, load_command.block
     cmp byte [skip_record],0
-    long_jcc je, load_command.next
-    jmp tape_ok
+    long_jcc jne, tape_ok
+    ; Record consumed: report during trailer/next long leader,
+    ; leaving the motor running.
+    call report_label
+    jmp load_command.next
 
-; Report only a checksum-verified named header, without losing pulses
-; to asynchronous display output. Resume before the data-block leader.
+; Report a checksum-verified name once. A matched record or error
+; has already stopped the motor; a skipped record never stops it.
 report_label:
-    call tape_stop
+    cmp byte [found_pending],0
+    je .return
+    mov byte [found_pending],0
     mov si,tape_found_text
     call puts
     mov si,found_name
@@ -787,7 +794,8 @@ report_label:
     loop .char
 .done:
     call newline
-    jmp tape_start
+.return:
+    ret
 
 ; Optional @NAME, 1..8 ASCII characters, case insensitive.
 ; Do not use ES (the selected load/save segment).
@@ -947,6 +955,7 @@ tape_stop:
     ret
 tape_ok:
     call tape_stop
+    call report_label
     mov si,tape_ok_text
     call puts
     mov ax,[selected]
@@ -965,6 +974,7 @@ tape_ok:
     jmp prompt
 tape_error:
     call tape_stop
+    call report_label
     mov si,tape_error_text
     call puts
     jmp prompt
