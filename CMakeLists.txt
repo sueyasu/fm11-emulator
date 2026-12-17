@@ -45,6 +45,7 @@ message(STATUS "FM-11 regression tests and diagnostic executables: ${FM11_BUILD_
 add_library(fm11_core STATIC
     src/core/Machine.cpp
     src/boards/CassetteDevice.cpp
+    src/boards/PrinterDevice.cpp
     src/core/MachineConfig.cpp
     src/core/Z80Core.cpp
     src/core/X86Core.cpp
@@ -495,6 +496,9 @@ if(FM11_BUILD_TESTS)
     add_executable(machine_cassette tests/machine_cassette.cpp)
     target_link_libraries(machine_cassette PRIVATE fm11_core)
     add_test(NAME machine_cassette COMMAND machine_cassette)
+    add_executable(machine_printer tests/machine_printer.cpp)
+    target_link_libraries(machine_printer PRIVATE fm11_core)
+    add_test(NAME machine_printer COMMAND machine_printer)
     # Optional local diagnostic: requires a user-supplied F-BASIC V4.0
     # disk, therefore is never registered as a default CTest.
     add_executable(cassette_fbasic_probe tests/cassette_fbasic_probe.cpp)

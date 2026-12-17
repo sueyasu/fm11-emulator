@@ -2,6 +2,7 @@
 #include "FloppyDevice.h"
 #include "RomBootCard.h"
 #include "CassetteDevice.h"
+#include "PrinterDevice.h"
 #include "MdcHddDevice.h"
 #include "Usart8251.h"
 #include "BeeperDevice.h"
@@ -70,6 +71,8 @@ public:
     const RomBootCard& romBootCard() const noexcept {return romBootCard_;}
     // Host operations require the main bus owner (or stopped main CPU).
     // The PTM worker can only advance moving tape under ptmMutex_.
+    void attachPrinter(const std::string& path) {printer_.attach(path);}
+    bool printerIrqPending() const {return (irqMask()&1) && printer_.irqPending();}
     void mountCassette(const std::string& path,CassetteDevice::Mode mode) {
         auto candidate=CassetteDevice::open(path,mode);
         std::lock_guard<std::mutex> lock(ptmMutex_);
@@ -202,6 +205,7 @@ public:
     // Disk media remain mounted; only any in-flight transfer is aborted.
     void reset() {
         finishCassette();
+        printer_.reset();
         resetEvents();
         resetSubCpuControl();
         {auto lock=lockDisplay();displayCpu_.resetCpu();}
@@ -426,7 +430,7 @@ public:
         return static_cast<BYTE>((serialIrqPending()?0x80:0) |
                (keyboardIrqPending() || ((irqMask()&0x80) && (externalIrqLines_&0x02))?0x40:0) |
                ((irqMask_&0x20) && (externalIrqLines_&0x40)?0x08:0) |
-               ((irqMask_&0x01) && (externalIrqLines_&0x80)?0x02:0) |
+               (printerIrqPending() || ((irqMask()&0x01) && (externalIrqLines_&0x80))?0x02:0) |
                ((irqMask_&0x10) && ptmIrqLevel()?0x01:0) |
                (hdd_->irqPending()?0x20:0));
     }
@@ -476,9 +480,8 @@ public:
         if(reg==0x02) {
             std::lock_guard<std::mutex> lock(ptmMutex_);
             advanceRealtimePtmLocked();
-            // Only the cassette bit is defined here; CPU adapters combine
-            // this with their existing lower status bits.
-            value=cassette_.input()?0x80:0;
+            // CMT input and printer status share this register.
+            value=BYTE((cassette_.input()?0x80:0)|printer_.status());
             return true;
         }
         if(reg==0x23) {value=bootDip_;return true;}
@@ -518,9 +521,12 @@ public:
                 catch(...) {updateCassetteCycleActiveLocked();throw;}
                 updateCassetteCycleActiveLocked();
             }
+            printer_.writeControl(value);
             if(!(value&2))cassette_.flush();
             return true;
         }
+        if(reg==0x01) {printer_.writeData(value);return true;}
+        if(reg==0x23) {if(value&1)printer_.acknowledge();return true;}
         if(reg==0x02) {
             // Serialize destination changes with delivery and acknowledgment.
             auto lock=lockDisplay();
@@ -583,6 +589,7 @@ public:
 private:
     BYTE irqLinesForEvents(BYTE events) const {
         return static_cast<BYTE>(externalIrqLines_ |
+               (printerIrqPending()?0x80:0) |
                (keyboardIrqPending()?0x02:0) |
                ((events&0x01)?0x08:0) | // ATTENTION -> PIC IRQ3
                ((events&0x02)?0x02:0) | // BREAK -> PIC IRQ1
@@ -659,6 +666,7 @@ private:
     bool cassetteCycleTiming_=false,cassetteCpuParked_=false;
     std::atomic<bool> cassetteCycleActive_{false};
     CassetteDevice cassette_;
+    PrinterDevice printer_;
     RomBootCard romBootCard_;
     const std::shared_ptr<FloppyDevice> floppy_=std::make_shared<FloppyDevice>();
     const std::shared_ptr<MdcHddDevice> hdd_=std::make_shared<MdcHddDevice>();

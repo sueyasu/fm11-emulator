@@ -500,3 +500,12 @@ msgstr "前のデータの先頭へ"
 
 msgid "Next recording"
 msgstr "次のデータの先頭へ"
+
+msgid "Printer"
+msgstr "プリンタ"
+
+msgid "RAW output path"
+msgstr "RAW出力ファイル"
+
+msgid "Empty: disconnected. Existing files are appended."
+msgstr "空欄は未接続。既存ファイルには追記します。"

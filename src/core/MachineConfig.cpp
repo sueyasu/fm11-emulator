@@ -171,7 +171,7 @@ MachineConfig parseMachineConfigFile(const std::string& path) {
                 if(section!="main" && section!="main_cpu" && section!="main_6809" &&
                    section!="main_8088" && section!="optional_cpu" &&
                    section!="display_cpu" && section!="floppy_2d" &&
-                   section!="floppy_2hd" && section!="hdd" && section!="rom_card" && section!="cmt" &&
+                   section!="floppy_2hd" && section!="hdd" && section!="rom_card" && section!="cmt" && section!="printer" &&
                    section!="boot" && section!="DIPSW" &&
                    section!="display" && section!="memory" && section!="serial" && section!="floppy" && section!="frontend")
                     throw std::invalid_argument("unknown section ["+section+"]");
@@ -272,6 +272,9 @@ MachineConfig parseMachineConfigFile(const std::string& path) {
                     }
                     else throw std::invalid_argument("cmt.mode must be auto, play or record");
                 } else handled=false;
+            } else if(section=="printer") {
+                if(key=="output")cfg.printerOutput=value;
+                else handled=false;
             } else if(section=="rom_card") {
                 if(key=="image")cfg.romCardImage=value;
                 else handled=false;
@@ -430,7 +433,7 @@ std::string serializeMachineConfig(const MachineConfig& cfg) {
         return value;
     };
     for(const auto& name:{cfg.main6809Rom,cfg.main8088Rom,cfg.main8088OptionRom,cfg.displayRom,
-                          cfg.ankRom,cfg.kanjiRom,cfg.kanji2Rom,cfg.serial0,cfg.romCardImage,cfg.cmtImage})
+                          cfg.ankRom,cfg.kanjiRom,cfg.kanji2Rom,cfg.serial0,cfg.romCardImage,cfg.cmtImage,cfg.printerOutput})
         validPath(name);
     if(cfg.cmtImage.empty() && cfg.cmtRecord)
         throw std::invalid_argument("cmt.mode=record requires cmt.image");
@@ -496,6 +499,7 @@ std::string serializeMachineConfig(const MachineConfig& cfg) {
        <<"\n\n[serial]\nserial0 = "<<cfg.serial0
        <<"\nflow_control = "<<(cfg.serialRtsCts?"rtscts":"none")
        <<"\ntiming = "<<(cfg.serialClocked?"clocked":"immediate")<<"\n";
+    out<<"\n[printer]\noutput = "<<cfg.printerOutput<<"\n";
     out<<"\n[frontend]\n";
     for(const auto& field:fontFields(cfg.frontendFonts))out<<field.first<<" = "<<field.second<<"\n";
     return out.str();
