@@ -224,6 +224,22 @@ int main(int argc,char** argv) {
         if(m.displaySharedByte(0)!=0x46)return 348;
         graphicsCall(0x3f,{0,0,0,0,0,0,0,0,0x80});
         if(m.displaySharedByte(0)!=0)return 349;
+        // Dense dispatcher: every reserved slot and every command
+        // beyond the table (except 64h/7Fh) must return 46h rather
+        // than index arbitrary code. Zero is the idle mailbox value.
+        for(unsigned cmd=1;cmd<=255;++cmd) {
+            const bool hole=cmd==0x14 || (cmd>=0x2f && cmd<=0x32) ||
+                            (cmd>=0x38 && cmd<=0x3c);
+            if(!hole && (cmd<=0x40 || cmd==0x64 || cmd==0x7f))continue;
+            call(static_cast<BYTE>(cmd));
+            if(m.displaySharedByte(0)!=0x46 || m.displaySharedByte(2)!=0)
+                throw std::runtime_error("Reserved command dispatch failed: "+std::to_string(cmd));
+            // A successful table dispatch immediately afterwards must
+            // still work (the indirect jump must not leak stack words).
+            call(0x0a);
+            if(m.displaySharedByte(0)!=0 || m.displaySharedByte(2)!=0)
+                throw std::runtime_error("Console query after reserved command failed");
+        }
         // Standalone CONTINUE must fail; valid continuation is covered
         // by the existing string and graphics transfer tests below.
         graphicsCall(0x64,{});
