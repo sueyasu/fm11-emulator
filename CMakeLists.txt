@@ -248,6 +248,14 @@ if(FM11_LWASM_EXECUTABLE)
         add_test(NAME compatible_display COMMAND compatible_display ${FM11_COMPAT_DISPLAY})
         add_test(NAME compatible_display6309 COMMAND compatible_display ${FM11_COMPAT_DISPLAY6309} 6309)
         set_tests_properties(compatible_display compatible_display6309 PROPERTIES TIMEOUT 60)
+        add_executable(compatible_sjis_conversion tests/compatible_sjis_conversion.cpp)
+        target_link_libraries(compatible_sjis_conversion PRIVATE fm11_core)
+        add_dependencies(compatible_sjis_conversion fm11-compatible-display)
+        add_test(NAME compatible_sjis_conversion6809 COMMAND compatible_sjis_conversion
+                 ${FM11_COMPAT_DISPLAY} ${FM11_COMPAT_DISPLAY}.map)
+        add_test(NAME compatible_sjis_conversion6309 COMMAND compatible_sjis_conversion
+                 ${FM11_COMPAT_DISPLAY6309} ${FM11_COMPAT_DISPLAY6309}.map 6309)
+        set_tests_properties(compatible_sjis_conversion6809 compatible_sjis_conversion6309 PROPERTIES TIMEOUT 60)
     endif()
 endif()
 
