@@ -103,3 +103,7 @@ ja_font_size = 19
 [cmt]
 image =
 mode = play
+
+[printer]
+# RAW printer output file; empty = disconnected. Existing file is appended.
+output =

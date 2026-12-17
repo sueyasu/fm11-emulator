@@ -249,6 +249,7 @@ public:
             if(ImGui::BeginTabItem(fm11::i18n::translate("ROM / Display"))) {roms();ImGui::EndTabItem();}
             if(ImGui::BeginTabItem("HDD")) {hdds();ImGui::EndTabItem();}
             if(ImGui::BeginTabItem(fm11::i18n::translate("Serial"))) {serial();ImGui::EndTabItem();}
+            if(ImGui::BeginTabItem(fm11::i18n::translate("Printer"))) {printer();ImGui::EndTabItem();}
             if(ImGui::BeginTabItem(fm11::i18n::translate("DIP switches"))) {dips();ImGui::EndTabItem();}
             if(ImGui::BeginTabItem(fm11::i18n::translate("Timing"))) {timing();ImGui::EndTabItem();}
             ImGui::EndTabBar();
@@ -433,6 +434,10 @@ private:
         ImGui::SameLine();
         if(ImGui::RadioButton(fm11::i18n::translate("Native (8:5)"),edited_.displayAspect==MachineConfig::DisplayAspect::Native))
             edited_.displayAspect=MachineConfig::DisplayAspect::Native;
+    }
+    void printer() {
+        editText(fm11::i18n::translate("RAW output path"),edited_.printerOutput);
+        ImGui::TextWrapped("%s",fm11::i18n::translate("Empty: disconnected. Existing files are appended."));
     }
     void serial() {
         editText(fm11::i18n::translate("Serial0: pty, none or /dev/..."),edited_.serial0);

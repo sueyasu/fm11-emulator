@@ -473,6 +473,10 @@ int main(int argc,char** argv) {
         machine->setDisplayIdleMode(config.displayIdle);
         machine->setMainIdleHintEnabled(config.mainIdleHint);
         machine->reset();
+        if(!testKanji && !config.printerOutput.empty()) {
+            machine->systemBoard().attachPrinter(config.printerOutput);
+            std::cerr<<"Attached printer output: "<<config.printerOutput<<"\n";
+        }
         if(!testKanji && !config.cmtImage.empty()) {
             machine->systemBoard().mountCassette(config.cmtImage,
                 config.cmtReadOnly?CassetteDevice::Mode::Play:CassetteDevice::Mode::Auto);

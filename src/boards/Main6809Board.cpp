@@ -338,7 +338,9 @@ bool Main6809Board::irqPending() const
 {
     // The keyboard latch is published by the display worker. Do not
     // rely on a cached FD03 value when waking from SYNC/CWAI.
-    return (mainIrqResult_&~0x40u)!=0 ||
+    return (mainIrqResult_&~0x42u)!=0 ||
+           ((mainIrqSources_&0x02) && (ioOutputLatch_[0x02]&1)) ||
+           (mainBoard_ && mainBoard_->printerIrqPending()) ||
            ((mainIrqSources_&0x40) && (ioOutputLatch_[0x02]&0x80)) ||
            (mainBoard_ && mainBoard_->keyboardIrqPending());
 }
@@ -441,7 +443,8 @@ BYTE Main6809Board::aggregateMainIrqStatus(BYTE serialMask, BYTE serialSources)
         value |= 0x10;
     if ((mainIrqSources_ & 0x08) != 0 && (mask & 0x20) != 0)
         value |= 0x08;
-    if ((mainIrqSources_ & 0x02) != 0 && (mask & 0x01) != 0)
+    if (((mainIrqSources_ & 0x02) != 0 && (mask & 0x01) != 0) ||
+        (mainBoard_ && mainBoard_->printerIrqPending()))
         value |= 0x02;
     if ((mainIrqSources_ & 0x01) != 0 && (mask & 0x10) != 0)
         value |= 0x01;
@@ -699,7 +702,7 @@ BYTE Main6809Board::readIoUnobserved(WORD address)
     case 0x02: {
         BYTE cmt=0;
         if(mainBoard_ && mainBoard_->readIo(address,cmt))
-            return BYTE((ioRegisters_[reg]&0x7f)|(cmt&0x80));
+            return BYTE((ioRegisters_[reg]&0x79)|(cmt&0x86));
         return ioRegisters_[reg];
     }
     case 0x00: case 0x01: {
@@ -990,9 +993,12 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
     case 0x20: case 0x21: case 0x22:
         // SUB EVENT is read-only on the main bus.
         break;
-    case 0x00:
-        if(mainBoard_)mainBoard_->writeIo(address,value);
-        else ioRegisters_[reg]=value;
+    case 0x00: case 0x01: case 0x23:
+        if(mainBoard_) {
+            const bool before=mainBoard_->printerIrqPending();
+            mainBoard_->writeIo(address,value);
+            if(before!=mainBoard_->printerIrqPending())mainIrqStatus();
+        } else ioRegisters_[reg]=value;
         break;
     case 0x02:
         ioOutputLatch_[0x02] = value;

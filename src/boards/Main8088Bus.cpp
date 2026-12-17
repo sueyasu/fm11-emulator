@@ -325,7 +325,7 @@ BYTE Main8088Bus::readIoUnobserved(WORD port) const
     // Preserve other sources provided by an optional system adapter.
     if(port==0xfd03 && mainBoard_) {
         BYTE status=mainBoard_->mainIrqStatus();
-        if(systemReader_)status=static_cast<BYTE>((systemReader_(port)&0x3f)|(status&0xc0));
+        if(systemReader_)status=static_cast<BYTE>((systemReader_(port)&0x3f)|(status&0xc2));
         return status;
     }
     if((port==0xfd00 || port==0xfd01) && mainBoard_) {
@@ -345,7 +345,7 @@ BYTE Main8088Bus::readIoUnobserved(WORD port) const
         BYTE value=0;
         mainBoard_->readIo(port,value);
         const BYTE other=systemReader_?systemReader_(port):0xff;
-        return BYTE((other&0x7f)|(value&0x80));
+        return BYTE((other&0x79)|(value&0x86));
     }
     if(((port==0xfd04 || port==0xfd05 || port==0xfd06 || port==0xfd07 ||
          port==0xfd23 || (port>=0xfd20 && port<=0xfd22)) ||
@@ -470,7 +470,7 @@ void Main8088Bus::writeIoUnobserved(WORD port,BYTE value)
     if(port>=0xfc80 && port<=0xfcff && mainBoard_)
         mainBoard_->writeDisplayShared(port-0xfc80,value);
     else if(port>=0xfc00 && port<=0xfcff) cardIoRam_[port&0xff]=value;
-    else if(((port==0xfd00 || port==0xfd02 || port==0xfd03 || port==0xfd04 || port==0xfd05 ||
+    else if(((port==0xfd00 || port==0xfd01 || port==0xfd23 || port==0xfd02 || port==0xfd03 || port==0xfd04 || port==0xfd05 ||
               port==0xfd06 || port==0xfd07 || port==0xfda0 ||
               (port>=0xfd20 && port<=0xfd22)) ||
              (port>=0xfd38 && port<=0xfd3f) ||
