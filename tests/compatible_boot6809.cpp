@@ -184,9 +184,8 @@ bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
     // after all IPL sectors have been DMA-transferred.
     for(unsigned i=0;i<1500000;++i) {
         machine.executeOne();
-        if(!initialReady && machine.systemBoard().ptmDevice()->channels[2].running) {
-            const auto& timer=machine.systemBoard().ptmDevice()->channels[2];
-            if(timer.control!=0x20 || timer.latch!=4850)return false;
+        const auto& timer=machine.systemBoard().ptmDevice()->channels[2];
+        if(!initialReady && timer.running && timer.control==0x20 && timer.latch==9599) {
             machine.systemBoard().advanceTimeNanoseconds(200000000);
             machine.writeDisplayMemory(0xafe0,1);
             initialReady=true;
@@ -244,9 +243,9 @@ bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
                     return false;
                 }
                 // Match the stock 6809 ROM display control exactly.
-                if(!initialReady || machine.systemBoard().ptmDevice()->channels[2].running ||
+                if(!initialReady || machine.systemBoard().ptmDevice()->heldReset() ||
                    machine.systemBoard().ptmDevice()->channels[2].control!=0 ||
-                   machine.systemBoard().ptmDevice()->channels[2].latch!=0 ||
+                   machine.systemBoard().ptmDevice()->channels[2].latch!=0xffff ||
                    !handoff || chars!=expectedChars.size() || machine.systemBoard().displayControl()!=0xf3) {
                     std::cerr<<"Boot IPL reached without stock FDA0=F3h display setup\n";
                     return false;

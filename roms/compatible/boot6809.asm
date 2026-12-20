@@ -249,9 +249,16 @@ boot_timer_restore
         sta     >$FD38          * CR1 master reset
         clr     >$FD39          * select CR3 while reset held
         clr     >$FD38
+        lda     #$ff
+        sta     >$FD3E
+        sta     >$FD3F          * restore T3 power-on latch
         lda     #1
         sta     >$FD39          * select CR1
-        clr     >$FD38          * release reset
+        lda     #$80
+        sta     >$FD38          * release reset, enable O1
+        clr     >$FD3A
+        lda     #9
+        sta     >$FD3B          * 960 Hz default beep (Fujitsu OS-9)
         clr     >$FD39
         puls    cc,a,pc
 

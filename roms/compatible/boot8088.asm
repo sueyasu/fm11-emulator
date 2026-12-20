@@ -469,7 +469,12 @@ boot_timer_restore:
     out dx,al                   ; select CR3
     dec dx
     out dx,al                   ; clear temporary timer mode
+    mov dx,0xfd3e
+    mov al,0xff
+    out dx,al
     inc dx
+    out dx,al                   ; restore T3 power-on latch
+    mov dx,0xfd39
     mov al,1
     out dx,al                   ; select CR1 again
     dec dx

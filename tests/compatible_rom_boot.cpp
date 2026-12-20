@@ -38,7 +38,7 @@ struct DisplayFixture {
 
 bool timerRestored(Machine& machine) {
     const auto& timer=machine.systemBoard().ptmDevice()->channels[2];
-    return !timer.running && timer.control==0 && timer.latch==0;
+    return !machine.systemBoard().ptmDevice()->heldReset() && timer.control==0 && timer.latch==0xffff;
 }
 
 std::vector<BYTE> rom9(Image kind) {
