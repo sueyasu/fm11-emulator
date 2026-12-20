@@ -23,9 +23,10 @@ bool eventually(Predicate pred) {
 }
 
 void armPtm(MainBoard& board) {
-    board.writeIo(0xfd39,0x70); // channel 1 one-shot, IRQ enabled
-    board.writeIo(0xfd3c,0);
-    board.writeIo(0xfd3d,194); // 20 ms at 9700 Hz
+    board.writeIo(0xfd39,1);board.writeIo(0xfd38,0);
+    board.writeIo(0xfd39,0x60); // channel 1 one-shot, IRQ enabled
+    board.writeIo(0xfd3c,1);
+    board.writeIo(0xfd3d,127); // 20 ms at 19200 Hz
 }
 
 unsigned nmiCount(Machine& machine) {

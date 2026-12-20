@@ -12,8 +12,8 @@ int main()
                        0x34,0x16, 0x35,0x16, 0x8d,0x03,
                        0x20,0x03, 0x12,0x39, 0x12,0x12};
     for(unsigned i=0;i<sizeof(code);++i)b.writeCpu(static_cast<WORD>(0x1000+i),code[i]);
-    b.setCpuClockHz(9700);
-    b.writeCpu(0xfd39,1);b.writeCpu(0xfd38,0x50);
+    b.setCpuClockHz(19200);
+    b.writeCpu(0xfd39,1);b.writeCpu(0xfd38,0x40);
     b.writeCpu(0xfd3a,0);b.writeCpu(0xfd3b,100);
     const WORD pcs[]={0x1004,0x1006,0x1008,0x100a,0x100f,0x100c,0x1011,0x1012};
     for(WORD pc:pcs){b.cpu().executeOne();if(b.cpu().pc()!=pc)return 1;}

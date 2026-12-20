@@ -49,6 +49,7 @@ int main() {
         if(bus->displayPalette(i)!=i)return 10;
     // Palette writes must not silence or retune an active voice.
     auto sound=bus->beeperDevice();
+    cpu.writeCpu(0xfd39,1);cpu.writeCpu(0xfd38,0x82);
     cpu.writeCpu(0xfd3a,4);
     cpu.writeCpu(0xfd3b,0);
     cpu.writeCpu(0xfd03,0x80);

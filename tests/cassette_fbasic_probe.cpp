@@ -96,6 +96,7 @@ void probe(const std::vector<BYTE>& payload,CpuType type,const std::string& path
     auto receive=[&](const std::string& tape) {
         board.exchangeCassette(tape,CassetteDevice::Mode::Play);
         card.writeCpu(0xfd00,2);
+        card.writeCpu(0xfd39,1);card.writeCpu(0xfd38,0);
         card.writeCpu(0xfd39,0);card.writeCpu(0xfd38,2);
         put16(0xfd3e,0x4000);card.writeCpu(0xffc8,0);
         // Initial edge synchronization can consume one leader byte.

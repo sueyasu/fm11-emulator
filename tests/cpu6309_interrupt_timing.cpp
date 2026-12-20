@@ -18,8 +18,8 @@ bool run(unsigned md, unsigned kind)
     setReg(dynamic_cast<Cpu6x09&>(board.cpu()),"d",0x5678); // A/B
     setReg(dynamic_cast<Cpu6x09&>(board.cpu()),"md",static_cast<BYTE>(md));
     setReg(dynamic_cast<Cpu6x09&>(board.cpu()),"cc",0); // enable IRQ and FIRQ explicitly
-    board.setCpuClockHz(9700);
-    board.writeCpu(0xfd39,1); board.writeCpu(0xfd38,0x50);
+    board.setCpuClockHz(19200);
+    board.writeCpu(0xfd39,1); board.writeCpu(0xfd38,0x40);
     board.writeCpu(0xfd3a,0); board.writeCpu(0xfd3b,100);
     if (kind==0) board.cpu().firq();
     else if (kind==1) board.cpu().nmi();

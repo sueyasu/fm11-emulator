@@ -76,15 +76,15 @@ bool waitInstructions(CpuType cpu)
     if (b.cpu().pc()!=0x1008) return false;
     b.writeCpu(0xfd02,0x10);
     b.writeCpu(0xfd39,0x01);
-    b.writeCpu(0xfd38,0x50);
+    b.writeCpu(0xfd38,0x40);
     b.writeCpu(0xfd3a,0);
-    b.writeCpu(0xfd3b,4);
-    b.advanceWaitTime(500000); // 4 ticks at 9700Hz
+    b.writeCpu(0xfd3b,3);
+    b.advanceWaitTime(500000); // 9 ticks at 19200Hz
     if (!b.irqPending()) return false;
     b.cpu().executeOne(); // vectors, without double pushing CWAI frame
     if (b.cpuWaitState()!=Cpu6x09::WaitState::Running || b.cpu().pc()!=0x1100)
         return false;
-    b.readCpu(0xfd39); // acknowledge PTM
+    b.readCpu(0xfd39); b.readCpu(0xfd3a); // acknowledge PTM
     b.cpu().executeOne(); // RTI
     if (b.cpu().pc()!=0x1008) return false;
 

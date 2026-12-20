@@ -9,9 +9,9 @@ void setup(Main6809Board& b, const BYTE* code, unsigned size)
     b.reset();
     for (unsigned i = 0; i < size; ++i)
         b.writeCpu(static_cast<WORD>(0x1000 + i), code[i]);
-    b.setCpuClockHz(9700);
+    b.setCpuClockHz(19200);
     b.writeCpu(0xfd39, 1);
-    b.writeCpu(0xfd38, 0x50);
+    b.writeCpu(0xfd38, 0x40);
     b.writeCpu(0xfd3a, 0);
     b.writeCpu(0xfd3b, 100);
 }

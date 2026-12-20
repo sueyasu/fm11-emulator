@@ -225,6 +225,7 @@ public:
         {
             std::lock_guard<std::mutex> lock(ptmMutex_);
             ptm_->reset();
+            lastToneHz_=0;lastToneDuty_=0.5;
             ptmIrqLevel_.store(false,std::memory_order_release);
             realtimePtmLast_=std::chrono::steady_clock::now();
             if(realtimePtmEnabled() && ptmWakeObserver_)ptmWakeObserver_();
@@ -359,11 +360,6 @@ public:
         std::lock_guard<std::mutex> lock(ptmMutex_);
         advanceRealtimePtmLocked();
         ptm_->write(reg,value);
-        // v128 updates PtmCount only on channel 1's 16-bit LSB write.
-        if(reg==0x3b && !(ptm_->channels[0].control&4)) {
-            const auto latch=ptm_->channels[0].latch;
-            beeper_->setPtmCount(latch?latch:65536u);
-        }
         updatePtmIrqLocked();
         if(realtimePtmEnabled() && ptmWakeObserver_)ptmWakeObserver_();
     }
@@ -643,9 +639,15 @@ private:
     bool realtimePtmPaused_=false; // protected by ptmMutex_
     std::function<void()> ptmWakeObserver_;
     std::atomic<bool> ptmIrqLevel_{false};
+    double lastToneHz_=0,lastToneDuty_=0.5;
     std::chrono::steady_clock::time_point realtimePtmLast_{};
     void updatePtmIrqLocked() {
         // Never mutate the 6809 CPU adapter from the PTM thread.
+        const auto hz=ptm_->toneHz(),duty=ptm_->toneDuty();
+        if(hz!=lastToneHz_ || duty!=lastToneDuty_) {
+            lastToneHz_=hz;lastToneDuty_=duty;
+            beeper_->setPtmTone(hz,duty);
+        }
         const bool level=ptm_->irqRequest();
         if(ptmIrqLevel_.exchange(level,std::memory_order_acq_rel)!=level)
             notifyMainWake();

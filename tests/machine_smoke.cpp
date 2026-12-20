@@ -29,14 +29,14 @@ int main()
     if (machine.activeBoard()->cpu().pc() != 0x1234)
         return 4;
 
-    // Two-cycle NOP at 19.4 kHz advances a 9.7 kHz board PTM by one tick.
+    // Two-cycle NOP at 38.4 kHz advances a 19.2 kHz board PTM by one tick.
     // Card-internal stepping is disabled when owned by Machine.
-    board->setCpuClockHz(19400);
+    board->setCpuClockHz(38400);
     board->writeCpu(0xfd02,0x10);
     board->writeCpu(0xfd39,0x01);
-    board->writeCpu(0xfd38,0x50);
+    board->writeCpu(0xfd38,0x40);
     board->writeCpu(0xfd3a,0);
-    board->writeCpu(0xfd3b,1);
+    board->writeCpu(0xfd3b,0);
     machine.executeOne();
     if (machine.activeBoard()->cpu().pc() != 0x1235)
         return 5;

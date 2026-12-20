@@ -20,7 +20,8 @@ void latch(MainBoard& board,std::uint16_t count) {
 int main() {
     using namespace std::chrono_literals;
     MainBoard board;
-    // Channel 0 begins at 20000 PTM ticks (over two seconds).
+    // Channel 0 begins at 20000 PTM ticks (over one second).
+    board.writeIo(0xfd39,1);board.writeIo(0xfd38,0);
     latch(board,20000);
     board.startRealtimePtm();
     if(!board.realtimePtmEnabled())return 1;
@@ -39,7 +40,7 @@ int main() {
     // counters, while the CPU safely observes its published IRQ level.
     board.writeIo(0xfd3c,0x00);
     board.writeIo(0xfd3d,0x0a);
-    board.writeIo(0xfd39,0x50);
+    board.writeIo(0xfd39,0x40);
     std::this_thread::sleep_for(10ms);
     board.pollRealtimePtm();
     if(!board.ptmIrqLevel() || (board.irqLines()&1)==0)return 4;
@@ -51,12 +52,13 @@ int main() {
     if(board.realtimePtmEnabled())return 6;
     // Legacy virtual time remains functional after the timer stops.
     board.reset();
+    board.writeIo(0xfd39,1);board.writeIo(0xfd38,0);
     latch(board,20000);
     const auto legacyBefore=counter(board);
     board.advanceTimeNanoseconds(100000000ULL);
     const auto legacyAfter=counter(board);
     if(legacyBefore<=legacyAfter ||
-       legacyBefore-legacyAfter<900 || legacyBefore-legacyAfter>1000)
+       legacyBefore-legacyAfter!=1920)
         return 7;
 
     // Machine owns its worker lifetime; an SDL-style reset must stop and
@@ -75,7 +77,8 @@ int main() {
     auto& sys=machine.systemBoard();
     // Initially no scheduled event. Program a long one-shot, allow
     // worker to enter its wait, then replace it with a short one.
-    sys.writeIo(0xfd39,0x70);
+    sys.writeIo(0xfd39,1);sys.writeIo(0xfd38,0);
+    sys.writeIo(0xfd39,0x60);
     sys.writeIo(0xfd3c,0xff);
     sys.writeIo(0xfd3d,0xff);
     std::this_thread::sleep_for(20ms);
@@ -102,7 +105,8 @@ int main() {
     machine.reset();
     machine.startRealtimePtm();
     std::this_thread::sleep_for(10ms);
-    sys.writeIo(0xfd39,0x70);
+    sys.writeIo(0xfd39,1);sys.writeIo(0xfd38,0);
+    sys.writeIo(0xfd39,0x60);
     sys.writeIo(0xfd3c,0);
     sys.writeIo(0xfd3d,20);
     const auto idleDeadline=std::chrono::steady_clock::now()+200ms;
@@ -116,25 +120,25 @@ int main() {
     Ptm6840 ptm;
     ptm.write(0x39,1);
     ptm.write(0x38,0x80);
-    ptm.write(0x3a,0);ptm.write(0x3b,4);
-    if(ptm.nextEventNanoseconds()!=412372 ||
+    ptm.write(0x3a,0);ptm.write(0x3b,3);
+    if(ptm.nextEventNanoseconds()!=208334 ||
        ptm.nextIrqEventNanoseconds()!=UINT64_MAX)return 16;
-    ptm.write(0x39,0x50);
-    ptm.write(0x3c,0);ptm.write(0x3d,194);
+    ptm.write(0x39,0x40);
+    ptm.write(0x3c,1);ptm.write(0x3d,127);
     if(ptm.nextIrqEventNanoseconds()!=20000000 ||
-       ptm.nextIrqEventNanoseconds(500000000)!=19948454)return 17;
-    ptm.advance(194);
+       ptm.nextIrqEventNanoseconds(500000000)!=19973959)return 17;
+    ptm.advance(384);
     if(!ptm.irqRequest() || (ptm.status&3)!=3 ||
-       ptm.channels[0].counter!=2 ||
+       ptm.channels[0].counter!=4 ||
        ptm.nextIrqEventNanoseconds()!=UINT64_MAX)return 18;
-    // Status read acknowledges the IRQ, but not the status flag.
-    if((ptm.read(0x39)&0x83)!=0x83 || ptm.irqRequest() ||
-       ptm.nextIrqEventNanoseconds()!=20000000)return 19;
-    ptm.advance(193);
-    if(ptm.irqRequest() || ptm.nextIrqEventNanoseconds()!=103093)return 20;
+    // Status read arms the flag; the counter MSB read acknowledges it.
+    if((ptm.read(0x39)&0x83)!=0x83 || !ptm.irqRequest())return 19;
+    ptm.read(0x3c);
+    ptm.advance(383);
+    if(ptm.irqRequest() || ptm.nextIrqEventNanoseconds()!=52084)return 20;
     ptm.advance(1);
     if(!ptm.irqRequest() || ptm.nextIrqEventNanoseconds()!=UINT64_MAX)return 21;
-    ptm.read(0x3c); // counter read also re-arms the deadline
+    ptm.read(0x39);ptm.read(0x3c); // counter read also re-arms the deadline
     if(ptm.irqRequest() || ptm.nextIrqEventNanoseconds()!=20000000)return 22;
 
     // Worker integration: with only non-IRQ timers it can sleep
@@ -143,16 +147,16 @@ int main() {
     machine.startRealtimePtm();
     sys.writePtmRegister(0x39,1);
     sys.writePtmRegister(0x38,0x80);
-    latch(sys,4);
+    latch(sys,3);
     using Clock=std::chrono::steady_clock;
     if(sys.nextRealtimePtmDeadline()!=Clock::time_point::max())return 23;
     std::this_thread::sleep_for(20ms);
     if((sys.readPtmRegister(0x39)&1)==0 || sys.ptmIrqLevel())return 24;
     const auto count=counter(sys);
-    if(count<1 || count>4)return 25;
-    sys.writePtmRegister(0x39,0x50);
-    sys.writePtmRegister(0x3c,0);
-    sys.writePtmRegister(0x3d,194);
+    if(count>3)return 25;
+    sys.writePtmRegister(0x39,0x40);
+    sys.writePtmRegister(0x3c,1);
+    sys.writePtmRegister(0x3d,127);
     auto waitIrq=[&] {
         const auto limit=Clock::now()+500ms;
         while(!sys.ptmIrqLevel() && Clock::now()<limit)
@@ -162,12 +166,11 @@ int main() {
     if(!waitIrq())return 26;
     // Ensure the worker had time to park with a latched IRQ.
     std::this_thread::sleep_for(30ms);
-    if((sys.readPtmRegister(0x39)&2)==0 || !waitIrq()) {
+    if((sys.readPtmRegister(0x39)&2)==0 || !sys.ptmIrqLevel()) {
         std::cerr<<"PTM status acknowledgement did not rearm worker\n";
         return 27;
     }
-    std::this_thread::sleep_for(30ms);
-    sys.readPtmRegister(0x3c);
+    sys.readPtmRegister(0x39);sys.readPtmRegister(0x3c);
     if(!waitIrq())return 28;
     machine.stopRealtimePtm();
     // The real-time worker must schedule the FUZIX internal-clock timer

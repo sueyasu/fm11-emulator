@@ -423,7 +423,7 @@ display_char:
     clc
     ret
 
-; Timer 3: 4850 external 9.7 kHz ticks = approximately 500 ms.
+; Timer 3: 9600 external 19.2 kHz ticks = approximately 500 ms.
 ; Preserve AH (character), DX (mailbox port), and other caller registers.
 boot_timer_start:
     push ax
@@ -435,10 +435,10 @@ boot_timer_start:
     mov al,0x20                 ; single shot, no IRQ, external clock
     out dx,al
     mov dx,0xfd3e
-    mov al,0x12
+    mov al,0x25
     out dx,al
     inc dx
-    mov al,0xf2
+    mov al,0x7f
     out dx,al
     pop dx
     pop ax
@@ -465,6 +465,12 @@ boot_timer_restore:
     dec dx
     out dx,al                   ; CR1 master reset
     inc dx
+    xor al,al
+    out dx,al                   ; select CR3
+    dec dx
+    out dx,al                   ; clear temporary timer mode
+    inc dx
+    mov al,1
     out dx,al                   ; select CR1 again
     dec dx
     mov al,0x80
