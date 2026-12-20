@@ -107,7 +107,7 @@ public:
         return !(ioRegisters_[channel?0x51:0x50]&4);
     }
 
-    // The first PTM timebase runs at PTMCLOCK/2 = 9700 Hz (16-bit mode,
+    // The external PTM timebase runs at 19200 Hz (16-bit mode,
     // internal clock select 0). CPU cycles are supplied by the scheduler.
     void setCpuClockHz(std::uint64_t hz);
     std::uint64_t cpuClockHz() const {return cpuClockHz_;}

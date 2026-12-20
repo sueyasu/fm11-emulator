@@ -7,21 +7,22 @@ void setup(Main6809Board& b)
 {
     b.writeCpu(0xfd02, 0x10);
     b.writeCpu(0xfd39, 0x01);
-    b.writeCpu(0xfd38, 0x50);
+    b.writeCpu(0xfd38, 0x40);
     b.writeCpu(0xfd3a, 0);
-    b.writeCpu(0xfd3b, 4);
+    b.writeCpu(0xfd3b, 3);
 }
 
 bool fractionalCpuClock()
 {
     Main6809Board b;
     setup(b);
-    b.setCpuClockHz(19400); // exactly two CPU cycles per PTM input tick
+    b.setCpuClockHz(38400); // exactly two CPU cycles per PTM input tick
     b.advanceCpuCycles(7);
     if (b.irqPending()) return false;
     b.advanceCpuCycles(1);
     if (!b.irqPending()) return false;
     if (b.readCpu(0xfd39) != 0x81) return false;
+    b.readCpu(0xfd3a);
     b.advanceCpuCycles(7);
     if (b.irqPending()) return false;
     b.advanceCpuCycles(1);
@@ -35,8 +36,8 @@ bool chunkIndependence()
     setup(b);
     a.setCpuClockHz(2000000);
     b.setCpuClockHz(2000000);
-    a.advanceCpuCycles(824); // 3 PTM ticks and a fractional remainder
-    for (int i = 0; i < 824; ++i)
+    a.advanceCpuCycles(410); // 3 PTM ticks and a fractional remainder
+    for (int i = 0; i < 410; ++i)
         b.advanceCpuCycles(1);
     if (a.readCpu(0xfd3a) != b.readCpu(0xfd3a)) return false;
     if (a.readCpu(0xfd3b) != b.readCpu(0xfd3b)) return false;
@@ -52,7 +53,7 @@ bool noSilentClockAssumption()
     try { b.advanceCpuCycles(1); }
     catch (const std::logic_error&) { throws = true; }
     if (!throws) return false;
-    b.setCpuClockHz(9700);
+    b.setCpuClockHz(19200);
     setup(b);
     b.advanceCpuCycles(3);
     if (b.irqPending()) return false;
@@ -72,9 +73,10 @@ int main()
     Main6809Board internal;
     internal.setCpuClockHz(1940000);
     internal.writeCpu(0xfd02,0x10);
+    internal.writeCpu(0xfd39,1);internal.writeCpu(0xfd38,0);
     internal.writeCpu(0xfd39,0x42);
     internal.writeCpu(0xfd3c,0x9c);
-    internal.writeCpu(0xfd3d,0x40);
+    internal.writeCpu(0xfd3d,0x3f);
     internal.advanceCpuCycles(39999);
     if(internal.irqPending())return 4;
     internal.advanceCpuCycles(1);

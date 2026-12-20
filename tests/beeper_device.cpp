@@ -20,12 +20,12 @@ int main() {
     auto sound=m.systemBoard().beeperDevice();
     auto& sub=m.systemBoard().displaySubsystem();
     m.reset();
+    cpu->writeCpu(0xfd39,1);cpu->writeCpu(0xfd38,0x82);
     cpu->writeCpu(0xfd3a,4);
     cpu->writeCpu(0xfd3b,0);
     cpu->writeCpu(0xfd03,0x80);
     if(!sound->active(0) || sound->active(1))return 1;
-    const int note=static_cast<int>(-17.31*std::log(1024.0)+202.28);
-    const double expected=440.0*std::pow(2.0,(note-69)/12.0);
+    const double expected=1940000.0/(2*1025);
     if(std::abs(sound->frequency(0)-expected)>0.01)return 2;
     std::vector<std::int16_t> samples(48000);
     sound->renderMono(samples.data(),samples.size(),48000);
@@ -47,8 +47,8 @@ int main() {
         harmonic[h]=std::hypot(re,im);
     }
     if(harmonic[0]<1 ||
-       harmonic[1]/harmonic[0]<0.20 || harmonic[1]/harmonic[0]>0.26 ||
-       harmonic[2]/harmonic[0]<0.05 || harmonic[2]/harmonic[0]>0.10)
+       harmonic[1]/harmonic[0]<0.30 || harmonic[1]/harmonic[0]>0.36 ||
+       harmonic[2]/harmonic[0]<0.17 || harmonic[2]/harmonic[0]>0.23)
         return 19;
     m.advanceTimeNanoseconds(1000000000);
     if(!sound->active())return 4; // no automatic cutoff
@@ -61,8 +61,8 @@ int main() {
     (void)sub.peekMemory(0xaff8);
     if(sound->active(1))return 7;
     if(sub.readMemory(0xaff8)!=0 || !sound->active(1))return 8;
-    if(sound->frequency(1)<=sound->frequency(0) ||
-       sound->frequency(0)!=expected)return 9;
+    if(sound->frequency(1)!=sound->frequency(0) ||
+       sound->frequency(0)<=expected)return 9;
     (void)cpu->readCpu(0xfd03);
     if(!sound->active(0))return 10;
     cpu->writeCpu(0xfd03,0);
@@ -86,7 +86,7 @@ int main() {
     // callback, without keeping the guest-visible gate asserted.
     unsigned notifications=0;
     sound->setAudioObserver([&]{++notifications;});
-    sound->setPtmCount(1024);
+    sound->setPtmTone(expected);
     sound->gate(0,true);
     if(!sound->audioPending() || notifications!=1)return 20;
     std::this_thread::sleep_for(std::chrono::milliseconds(15));

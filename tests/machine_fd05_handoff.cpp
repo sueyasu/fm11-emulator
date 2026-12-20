@@ -42,11 +42,11 @@ int main()
     // The main-board PTM keeps running while the optional CPU owns the
     // bus. Configure it only after the 6809 has yielded, so this test
     // measures time charged to 8088 instructions, not prior 6809 work.
-    machine.set8088ClockHz(9700); // one approximate CPU cycle per PTM tick
+    machine.set8088ClockHz(19200); // one approximate CPU cycle per PTM tick
     cpu09->writeCpu(0xfd39,0x01);
-    cpu09->writeCpu(0xfd38,0x50);
+    cpu09->writeCpu(0xfd38,0x40);
     cpu09->writeCpu(0xfd3a,0);
-    cpu09->writeCpu(0xfd3b,1);
+    cpu09->writeCpu(0xfd3b,0);
     if(cpu09->readCpu(0xfd39)!=0)return 9;
 
     machine.executeOne(); // 8088 MOV DX,FD05h

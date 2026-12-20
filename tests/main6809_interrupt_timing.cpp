@@ -13,8 +13,8 @@ int main()
     b.writeCpu(0x1100,0x39);
     b.writeCpu(0xfff8,0x12);b.writeCpu(0xfff9,0x00);
     b.writeCpu(0x1200,0x3b); // RTI
-    b.setCpuClockHz(9700);
-    b.writeCpu(0xfd39,1);b.writeCpu(0xfd38,0x50);
+    b.setCpuClockHz(19200);
+    b.writeCpu(0xfd39,1);b.writeCpu(0xfd38,0x40);
     b.writeCpu(0xfd3a,0);b.writeCpu(0xfd3b,100);
     b.cpu().executeOne(); // LDS (4)
     b.cpu().executeOne(); // LDX # (3)

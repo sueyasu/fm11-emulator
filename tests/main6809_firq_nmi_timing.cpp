@@ -15,8 +15,8 @@ int main()
     b.writeCpu(0xfffc, 0x13); b.writeCpu(0xfffd, 0x00);
     b.writeCpu(0x1200, 0x3b); // RTI after FIRQ
     b.writeCpu(0x1300, 0x3b); // RTI after NMI
-    b.setCpuClockHz(9700);
-    b.writeCpu(0xfd39, 1); b.writeCpu(0xfd38, 0x50);
+    b.setCpuClockHz(19200);
+    b.writeCpu(0xfd39, 1); b.writeCpu(0xfd38, 0x40);
     b.writeCpu(0xfd3a, 0); b.writeCpu(0xfd3b, 100);
     b.cpu().executeOne(); // LDS adds 4 cycles
     auto& cpu=dynamic_cast<Cpu6x09&>(b.cpu());

@@ -148,9 +148,9 @@ int main()
     // A real PTM expiration on the 6809 side reaches the same IR0 input
     // of the 8088 PIC, and acknowledgement deasserts the main-board line.
     p6809->writeCpu(0xfd39,0x01);
-    p6809->writeCpu(0xfd38,0x50);
+    p6809->writeCpu(0xfd38,0x40);
     p6809->writeCpu(0xfd3a,0);
-    p6809->writeCpu(0xfd3b,4);
+    p6809->writeCpu(0xfd3b,3);
     p6809->advancePtm(4);
     bus.refreshSystemIrq();
     if(!bus.interruptPending() || bus.acknowledgeInterrupt()!=8)return 25;
@@ -164,26 +164,27 @@ int main()
     Main6809Board timerCard(CpuType::MC6809);
     timerCard.setMainBoard(timerBoard);
     timerCard.writeCpu(0xfd39,0x01);
-    timerCard.writeCpu(0xfd38,0x50);
+    timerCard.writeCpu(0xfd38,0x40);
     timerCard.writeCpu(0xfd3a,0);
-    timerCard.writeCpu(0xfd3b,4);
+    timerCard.writeCpu(0xfd3b,3);
     if(timerBoard->ptmDevice()->channels[0].counter!=4)return 27;
     timerCard.advancePtm(4);
     if((timerBoard->ptmDevice()->status&0x81)!=0x81)return 28;
     if((timerBoard->irqLines()&0x01)==0)return 29;
     (void)timerCard.readCpu(0xfd39);
+    (void)timerCard.readCpu(0xfd3a);
     if((timerBoard->irqLines()&0x01)!=0)return 30;
     // PTM execution no longer requires a 6809 CPU-card method call.
     auto standalone=std::make_shared<MainBoard>();
     auto timer=standalone->ptmDevice();
     timer->write(0x39,0x01);
-    timer->write(0x38,0x50);
+    timer->write(0x38,0x40);
     timer->write(0x3a,0);
-    timer->write(0x3b,4);
+    timer->write(0x3b,3);
     if(timer->nextEventNanoseconds()==UINT64_MAX)return 31;
     timer->advance(4);
     if(!timer->irqRequest() || (timer->read(0x39)&0x81)!=0x81)return 32;
-    if(timer->irqRequest())return 33;
+    if(!timer->irqRequest())return 33;
     (void)timer->read(0x3a);
     if(timer->read(0x39)!=0)return 34;
 
@@ -196,10 +197,10 @@ int main()
     ptmMachine.addBoard(std::move(ptm6809));
     ptmMachine.addBoard(std::move(ptm8088));
     card86->bus().writeIo(0xfd39,0x01);
-    card86->bus().writeIo(0xfd38,0x50);
+    card86->bus().writeIo(0xfd38,0x40);
     card86->bus().writeIo(0xfd3a,0);
-    card86->bus().writeIo(0xfd3b,4);
-    if(card09->readCpu(0xfd3a)!=0 || card09->readCpu(0xfd3b)!=4)
+    card86->bus().writeIo(0xfd3b,3);
+    if(card09->readCpu(0xfd3a)!=0 || card09->readCpu(0xfd3b)!=3)
         return 35;
     card09->advancePtm(4);
     card86->bus().refreshSystemIrq();
@@ -207,6 +208,7 @@ int main()
        card86->bus().acknowledgeInterrupt()!=8)return 36;
     // ACK issued via 8088 must clear the shared source seen by 6809.
     if((card86->bus().readIo(0xfd39)&0x81)!=0x81)return 37;
+    (void)card86->bus().readIo(0xfd3a);
     card09->syncPtmIrq();
     if((card09->readCpu(0xfd03)&0x01)!=0)return 38;
     // FD04 event latch is physically shared, regardless of CPU card.

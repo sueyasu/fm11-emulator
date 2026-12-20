@@ -9,7 +9,7 @@ polling and early worker architecture descriptions in the README.
 
 | Component | SDL / fm11-sdl --no-gui | Deterministic Machine execution |
 | --- | --- | --- |
-| MC6840 PTM | Host monotonic time, 9700 Hz input | Guest CPU cycles or explicit virtual time |
+| MC6840 PTM | Host monotonic time, 19,200 Hz external and provisional 1.94 MHz internal | Guest CPU cycles or explicit virtual time |
 | Display NMI | Host monotonic time, 20 ms period | Virtual time, split at NMI boundaries |
 | Display CPU | Independent host-paced cycle budget; configurable speed and limit | Configured display clock and virtual time |
 | Main CPU | Frontend pacing (--speed 0 is unlimited) | Caller-driven instructions |
@@ -609,7 +609,7 @@ elapsed-time catch-up, without periodic host wakeups. An acknowledged
 channel remains scheduled even if its status flag is still latched.
 Register reads that change the next IRQ deadline notify the worker;
 register writes retain their existing notification. Deterministic
-next-event calculations, 9700 Hz input, fractional phase, beeper pitch,
+next-event calculations, external and internal clocks, fractional phase, beeper pitch,
 and CPU interrupt delivery remain unchanged. The compatible 8088 ROM's
 non-interrupting four-tick timer no longer requires 2425 wakeups/s.
 The realtime_ptm regression covers lazy status/counters, fractional

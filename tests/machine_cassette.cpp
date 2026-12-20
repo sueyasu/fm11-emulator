@@ -83,9 +83,10 @@ int main() {
        !s.keyboardIrqPending() || bus.readIo(0xfd01)!=0x41 ||
        s.keyboardIrqPending())return 4;
     // Shared timing: T3 expires at the end of the first 900 us run.
+    b.writeCpu(0xfd39,1);b.writeCpu(0xfd38,0);
     b.writeCpu(0xfd39,0);
     b.writeCpu(0xfd38,0x22);
-    b.writeCpu(0xfd3e,0x06);b.writeCpu(0xfd3f,0xd2); // 1746 / 1.94 MHz
+    b.writeCpu(0xfd3e,0x06);b.writeCpu(0xfd3f,0xd1); // 1746 / 1.94 MHz
     s.advanceTimeNanoseconds(899000);
     if(!(b.readCpu(0xfd02)&0x80) || (b.readCpu(0xfd39)&4))return 5;
     s.advanceTimeNanoseconds(1000);
@@ -145,13 +146,14 @@ int main() {
     s.exchangeCassette(path,CassetteDevice::Mode::Play);
     s.enableCassetteCycleTiming();
     s.startRealtimePtm();
+    b.writeCpu(0xfd39,1);b.writeCpu(0xfd38,0);
     b.writeCpu(0xfd39,2); // CR2 selects timer 3 on FD38.
     b.writeCpu(0xfd38,0x22);
-    b.writeCpu(0xfd3e,0x06);b.writeCpu(0xfd3f,0xd2);
+    b.writeCpu(0xfd3e,0x06);b.writeCpu(0xfd3f,0xd1);
     b.writeCpu(0xfd3c,0);b.writeCpu(0xfd3d,10);
     b.writeCpu(0xfd00,2);
     // Reload timer 3 after motor-on to remove pre-motor wall-time phase.
-    b.writeCpu(0xfd3e,0x06);b.writeCpu(0xfd3f,0xd2);
+    b.writeCpu(0xfd3e,0x06);b.writeCpu(0xfd3f,0xd1);
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
     if(!s.cassetteCycleActive() || !(b.readCpu(0xfd02)&0x80) ||
        s.cassettePosition().remainingNs!=900000)return 19;

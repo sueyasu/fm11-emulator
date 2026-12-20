@@ -10,60 +10,96 @@ class Ptm6840 {
 public:
     struct Channel {
         BYTE control=0;
-        WORD latch=0;
-        std::uint32_t counter=0;
+        WORD latch=0xffff;
+        // Remaining input ticks until timeout, including the zero count.
+        std::uint32_t counter=65536;
+        WORD loaded=0xffff;
         bool running=false;
+        bool output=false;
+        bool shotDone=false;
     };
     void reset() {
         channels.fill(Channel{});
+        channels[0].control=1; // hardware RESET holds the counters preset
         status=0;
         acknowledgedChannels=0;
-        latchHigh.fill(0);
-        counterLowLatch.fill(0);
+        msbBuffer=0;
+        lsbBuffer=0;
         resetTimebase();
     }
     bool irqRequest() const {
-        for(unsigned i=0;i<channels.size();++i) {
-            const BYTE bit=static_cast<BYTE>(1u<<i);
-            if((status&bit)!=0 && (channels[i].control&0x40)!=0 &&
-               (acknowledgedChannels&bit)==0)
-                return true;
-        }
+        for(unsigned i=0;i<channels.size();++i)
+            if((status&(1u<<i)) && (channels[i].control&0x40))return true;
         return false;
     }
     void refreshIrq() {
-        bool active=false;
-        for(unsigned i=0;i<channels.size();++i)
-            active |= (status&(1u<<i))!=0 && (channels[i].control&0x40)!=0;
-        if(active)status|=0x80;
+        if(irqRequest())status|=0x80;
         else status&=0x7f;
     }
-    // Match the FM-11 reference clock sources. Keep fractional phase
-    // independently for each timer, including mixed clock selections.
-    static constexpr std::uint64_t externalHz=9700, internalHz=1940000;
+    // PTMCLK = 4.9152 MHz / 256 (schematic); E is provisional, inferred
+    // from the F-BASIC pitch table, independent of CPU execution speed.
+    static constexpr std::uint64_t externalHz=19200, internalHz=1940000;
     static constexpr std::uint64_t phaseUnit=1000000000ULL;
     std::uint64_t clockHz(unsigned i) const {
-        return (channels[i].control&2)?internalHz:externalHz;
+        auto hz=(channels[i].control&2)?internalHz:externalHz;
+        return i==2 && (channels[i].control&1)?hz/8:hz;
     }
+    static bool synthesis(const Channel& ch) {return !(ch.control&8);}
+    static std::uint32_t period(const Channel& ch,WORD value) {
+        if(ch.control&4)
+            return (unsigned(value>>8)+1)*(unsigned(value&255)+1);
+        return unsigned(value)+1;
+    }
+    bool heldReset() const {return channels[0].control&1;}
     void resetTimebase() {phase_.fill(0);}
+    void preset(unsigned i) {
+        auto& ch=channels[i];
+        ch.loaded=ch.latch;
+        ch.counter=period(ch,ch.loaded);
+        ch.running=!heldReset() && synthesis(ch);
+        ch.output=false;
+        ch.shotDone=false;
+        status&=static_cast<BYTE>(~(1u<<i));
+        acknowledgedChannels&=static_cast<BYTE>(~(1u<<i));
+    }
     void advanceChannel(unsigned i,std::uint64_t ticks) {
         auto& ch=channels[i];
-        if(!ch.running || ticks==0)return;
+        if(!ch.running || !ticks)return;
         if(ticks<ch.counter) {
             ch.counter-=static_cast<std::uint32_t>(ticks);
             return;
         }
         const auto remaining=ticks-ch.counter;
         status|=static_cast<BYTE>(1u<<i);
+        // A timeout after a status read requires a fresh status read.
         acknowledgedChannels&=static_cast<BYTE>(~(1u<<i));
-        const bool continuous=(ch.control&0x28)==0;
-        if(continuous) {
-            const std::uint64_t period=ch.latch==0?0x10000u:ch.latch;
-            ch.counter=static_cast<std::uint32_t>(period-(remaining%period));
-        } else {
-            ch.counter=0;
-            ch.running=false;
-        }
+        ch.loaded=ch.latch;
+        const auto p=period(ch,ch.loaded);
+        const auto expiries=1+remaining/p;
+        // In single-shot mode only the output is single-shot: the
+        // counter and interrupt generation continue to recycle.
+        if(ch.control&0x20) {ch.shotDone=true;ch.output=false;}
+        else if(expiries&1)ch.output=!ch.output;
+        ch.counter=static_cast<std::uint32_t>(p-remaining%p);
+    }
+    // Visible counter state, including the dual 8-bit cascaded countdown.
+    static WORD visibleCounter(const Channel& ch) {
+        const unsigned left=ch.counter?ch.counter-1:0;
+        if(!(ch.control&4))return static_cast<WORD>(left);
+        const unsigned lowPeriod=unsigned(ch.loaded&255)+1;
+        return static_cast<WORD>((left/lowPeriod)<<8 | left%lowPeriod);
+    }
+    double toneHz() const {
+        const auto& ch=channels[0];
+        // FM-11 audio uses the continuous synthesis modes, not pulse
+        // measurement modes or a single-shot transient.
+        if(!ch.running || !(ch.control&0x80) || (ch.control&0x28))return 0;
+        return double(clockHz(0))/(period(ch,ch.loaded)*(ch.control&4?1.0:2.0));
+    }
+    double toneDuty() const {
+        const auto& ch=channels[0];
+        if(!(ch.control&4))return 0.5;
+        return double(ch.loaded&255)/period(ch,ch.loaded);
     }
     // Raw input ticks are retained for direct controller tests.
     void advance(std::uint64_t ticks) {
@@ -96,57 +132,54 @@ public:
     BYTE read(BYTE port) {
         if(port==0x38)return 0;
         if(port==0x39) {
-            const BYTE result=status;
-            // Acknowledge only channels currently pending. An expiry
-            // on another channel must not reassert a previously serviced
-            // interrupt whose status flag is still latched.
-            acknowledgedChannels|=static_cast<BYTE>(status&0x07);
-            refreshIrq();
-            return result;
+            acknowledgedChannels|=static_cast<BYTE>(status&7);
+            return status; // status read alone does NOT release IRQ
         }
-        // Only the three timer channels ($3A-$3F) have counters.
-        // Guard before unsigned subtraction to avoid wraparound.
         if(port<0x3a || port>0x3f)return 0xff;
-        const unsigned index=static_cast<unsigned>(port-0x3a)/2;
-        auto& ch=channels[index];
-        status&=static_cast<BYTE>(~(1u<<index));
-        acknowledgedChannels&=static_cast<BYTE>(~(1u<<index));
+        if(port&1)return lsbBuffer; // one common LSB buffer
+        const unsigned index=(port-0x3a)/2;
+        const auto bit=static_cast<BYTE>(1u<<index);
+        if(acknowledgedChannels&bit) {
+            status&=static_cast<BYTE>(~bit);
+            acknowledgedChannels&=static_cast<BYTE>(~bit);
+        }
+        const WORD value=visibleCounter(channels[index]);
+        lsbBuffer=static_cast<BYTE>(value);
         refreshIrq();
-        const WORD value=static_cast<WORD>(ch.counter);
-        if((port&1)==0)counterLowLatch[index]=static_cast<BYTE>(value);
-        return (port&1)?counterLowLatch[index]:static_cast<BYTE>(value>>8);
+        return static_cast<BYTE>(value>>8);
     }
     void write(BYTE port,BYTE value) {
         if(port==0x38 || port==0x39) {
             const unsigned index=port==0x39?1:((channels[1].control&1)?0:2);
-            if((channels[index].control^value)&2)phase_[index]=0;
-            channels[index].control=value;
-            if(index==0 && (value&1)) {
-                reset();
-                channels[0].control=1;
-            } else {
-                status&=static_cast<BYTE>(~(1u<<index));
-                acknowledgedChannels&=static_cast<BYTE>(~(1u<<index));
-                const BYTE mode=value&0x38;
-                if(mode==0x10 || mode==0x30) {
-                    auto& ch=channels[index];
-                    ch.counter=ch.latch==0?0x10000u:ch.latch;
-                    ch.running=true;
-                }
+            const bool wasReset=heldReset();
+            auto& ch=channels[index];
+            const BYTE old=ch.control;
+            ch.control=value;
+            if((old^value)&BYTE(index==2?3:2))phase_[index]=0;
+            if(index==0 && heldReset()) {
+                for(unsigned i=0;i<3;++i)preset(i);
+                resetTimebase();
+            } else if(wasReset && !heldReset()) {
+                for(unsigned i=0;i<3;++i)preset(i);
+                resetTimebase();
+            } else if((old^value)&0x2c) {
+                // Gates are permanently low. A synthesis mode change
+                // enables the timer; comparison modes have no gate edge.
+                preset(index);
             }
             refreshIrq();
             return;
         }
         if(port<0x3a || port>0x3f)return;
-        const unsigned index=static_cast<unsigned>(port-0x3a)/2;
-        if((port&1)==0)latchHigh[index]=value;
+        const unsigned index=(port-0x3a)/2;
+        if(!(port&1))msbBuffer=value;
         else {
             auto& ch=channels[index];
-            ch.latch=static_cast<WORD>((static_cast<WORD>(latchHigh[index])<<8)|value);
-            ch.counter=ch.latch==0?0x10000u:ch.latch;
-            ch.running=true;
+            ch.latch=static_cast<WORD>((WORD(msbBuffer)<<8)|value);
             status&=static_cast<BYTE>(~(1u<<index));
             acknowledgedChannels&=static_cast<BYTE>(~(1u<<index));
+            // Mode bit 4 selects deferred reload on timeout/reset.
+            if(heldReset() || !(ch.control&0x10))preset(index);
             refreshIrq();
         }
     }
@@ -167,7 +200,7 @@ public:
         }
         return soonest;
     }
-    // Schedule only expiries that can assert a new IRQ. A status-read
+    // Schedule only expiries that can assert a new IRQ. A status/counter-read
     // acknowledgement re-arms a continuous timer's next deadline.
     std::uint64_t nextIrqEventNanoseconds(std::uint64_t phase=UINT64_MAX,unsigned mask=7) const {
         std::uint64_t soonest=UINT64_MAX;
@@ -176,15 +209,15 @@ public:
             const auto bit=static_cast<BYTE>(1u<<i);
             if(!(mask&bit))continue;
             if(!ch.running || !ch.counter || !(ch.control&0x40))continue;
-            if((status&bit) && !(acknowledgedChannels&bit))continue;
+            if(status&bit)continue;
             const auto ns=channelDeadline(i,phase);
             if(ns<soonest)soonest=ns;
         }
         return soonest;
     }
+    Ptm6840() {reset();}
     std::array<Channel,3> channels{};
-    std::array<BYTE,3> latchHigh{};
-    std::array<BYTE,3> counterLowLatch{};
+    BYTE msbBuffer=0, lsbBuffer=0;
     BYTE status=0;
     BYTE acknowledgedChannels=0;
 private:

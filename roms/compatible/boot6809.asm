@@ -223,17 +223,20 @@ disp_fail
 disp_ok andcc   #$FE
         rts
 
-* PTM timer 3, external 9.7 kHz clock, single shot, IRQ disabled.
-* 4850 ticks = approximately 500 ms at any emulated CPU multiplier.
+* PTM timer 3, external 19.2 kHz clock, single shot, IRQ disabled.
+* 9600 ticks = approximately 500 ms at any emulated CPU multiplier.
 * Re-arm for each mailbox phase. A status read does not clear T3.
 boot_timer_start
         pshs    a
+        lda     #1
+        sta     >$FD39          * select CR1
+        clr     >$FD38          * release master reset
         clr     >$FD39          * CR2 bit 0 selects CR3 at FD38
         lda     #$20            * single shot, external clock, no IRQ
         sta     >$FD38
-        lda     #$12
+        lda     #$25
         sta     >$FD3E
-        lda     #$F2            * 4850
+        lda     #$7F            * 9599 + 1
         sta     >$FD3F
         puls    a,pc
 
@@ -244,8 +247,10 @@ boot_timer_restore
         lda     #1
         sta     >$FD39
         sta     >$FD38          * CR1 master reset
+        clr     >$FD39          * select CR3 while reset held
+        clr     >$FD38
         lda     #1
-        sta     >$FD39          * reset also clears CR2 on emulator
+        sta     >$FD39          * select CR1
         clr     >$FD38          * release reset
         clr     >$FD39
         puls    cc,a,pc

@@ -16,7 +16,7 @@ static int check(CpuType type)
     boot.fill(0x90); // NOP: three clocks on 8088 and V20
     cpu->bus().loadBootRom(boot);
     machine.addBoard(std::move(cpu));
-    machine.set8088ClockHz(29100); // 3 cycles = exactly one 9700 Hz PTM tick
+    machine.set8088ClockHz(57600); // 3 cycles = exactly one 19200 Hz PTM tick
 
     DisplaySubsystem::RomImage display{};
     // LDA #$7B; STA $8000; BRA $C005
@@ -25,14 +25,14 @@ static int check(CpuType type)
     display[0x1005]=0x20; display[0x1006]=0xfe;
     display[0x4ffe]=0xc0; display[0x4fff]=0x00;
     machine.loadDisplayRom(display);
-    machine.setDisplayCpuClockHz(19400); // 2 sub-CPU cycles per NOP
+    machine.setDisplayCpuClockHz(38400); // 2 sub-CPU cycles per NOP
     machine.reset();
 
     auto& board=machine.systemBoard();
     board.writePtmRegister(0x39,0x01); // channel 0 timer enabled
-    board.writePtmRegister(0x38,0x50); // continuous, IRQ enabled
+    board.writePtmRegister(0x38,0x40); // continuous, IRQ enabled
     board.writePtmRegister(0x3a,0x00);
-    board.writePtmRegister(0x3b,0x05); // expire after five PTM ticks
+    board.writePtmRegister(0x3b,0x04); // expire after five PTM ticks
 
     machine.executeOne();
     if(machine.lastExecutionCycles()!=3 ||

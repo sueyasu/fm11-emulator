@@ -12,11 +12,11 @@ void prepare(Main6809Board& b)
     const BYTE code[] = {0x12, 0x12, 0x86, 0x55, 0x20, 0x00, 0x12, 0x4f, 0x12};
     for (unsigned i = 0; i < sizeof(code); ++i)
         b.writeCpu(static_cast<WORD>(0x1000 + i), code[i]);
-    b.setCpuClockHz(9700); // one PTM tick per CPU cycle
+    b.setCpuClockHz(19200); // one PTM tick per CPU cycle
     b.writeCpu(0xfd39, 0x01); // select first channel
-    b.writeCpu(0xfd38, 0x50); // periodic, IRQ-enabled
+    b.writeCpu(0xfd38, 0x40); // periodic, IRQ-enabled
     b.writeCpu(0xfd3a, 0);
-    b.writeCpu(0xfd3b, 4);
+    b.writeCpu(0xfd3b, 3);
 }
 
 bool verifiedTimingDrivesPtm()
@@ -24,7 +24,7 @@ bool verifiedTimingDrivesPtm()
     Main6809Board b;
     prepare(b);
     b.cpu().executeOne(); // 2 cycles NOP
-    if (b.cpu().pc() != 0x1001 || b.readCpu(0xfd3a) != 0 || b.readCpu(0xfd3b) != 2) return false;
+    if (b.cpu().pc() != 0x1001 || b.readCpu(0xfd3a) != 0 || b.readCpu(0xfd3b) != 1) return false;
     b.cpu().executeOne(); // another 2 cycles NOP
     if (b.cpu().pc() != 0x1002 || b.readCpu(0xfd39) != 0x81) return false;
     b.cpu().executeOne(); // 2 cycles LDA #
@@ -35,7 +35,7 @@ bool verifiedTimingDrivesPtm()
     if (b.cpu().pc() != 0x1007 || b.readCpu(0xfd39) != 0x81) return false;
     b.readCpu(0xfd3a); // clear channel status and latch counter low byte
     b.cpu().executeOne(); // CLRA (unverified; do not guess cycles)
-    if (b.cpu().pc() != 0x1008 || b.readCpu(0xfd3b) != 1) return false;
+    if (b.cpu().pc() != 0x1008 || b.readCpu(0xfd3b) != 0) return false;
     return true;
 }
 

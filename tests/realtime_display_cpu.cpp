@@ -137,9 +137,10 @@ int main() {
     machine.startRealtimePtm();
     machine.startDisplayCpu();
     auto& sys=machine.systemBoard();
+    sys.writeIo(0xfd39,1);sys.writeIo(0xfd38,0);
     sys.writeIo(0xfd3c,0);
     sys.writeIo(0xfd3d,10);
-    sys.writeIo(0xfd39,0x50);
+    sys.writeIo(0xfd39,0x40);
     {
         auto guard=machine.lockDisplay();
         for(unsigned i=0;i<100 && !sys.ptmIrqLevel();++i)
