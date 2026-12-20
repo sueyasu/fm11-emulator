@@ -110,9 +110,8 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
     // after BOTH disk sectors have been DMA-transferred.
     for(unsigned i=0;i<2000000;++i) {
         machine.executeOne();
-        if(!initialReady && machine.systemBoard().ptmDevice()->channels[2].running) {
-            const auto& timer=machine.systemBoard().ptmDevice()->channels[2];
-            if(timer.control!=0x20 || timer.latch!=4850)return false;
+        const auto& timer=machine.systemBoard().ptmDevice()->channels[2];
+        if(!initialReady && timer.running && timer.control==0x20 && timer.latch==9599) {
             machine.systemBoard().advanceTimeNanoseconds(200000000);
             machine.writeDisplayMemory(0xafe0,1);
             initialReady=true;
@@ -157,9 +156,9 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
             if(payloadOkay) {
                 // Match the stock 8088 ROM: both text and graphics
                 // must be enabled for Japanese CP/M-86 full-width output.
-                if(!initialReady || machine.systemBoard().ptmDevice()->channels[2].running ||
+                if(!initialReady || machine.systemBoard().ptmDevice()->heldReset() ||
                    machine.systemBoard().ptmDevice()->channels[2].control!=0 ||
-                   machine.systemBoard().ptmDevice()->channels[2].latch!=0 ||
+                   machine.systemBoard().ptmDevice()->channels[2].latch!=0xffff ||
                    !handoff || chars!=expectedChars.size() || machine.systemBoard().displayControl()!=0xff) {
                     std::cerr<<"Boot IPL reached without stock FDA0=FFh display setup\n";
                     return false;
