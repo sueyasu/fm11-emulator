@@ -219,6 +219,7 @@ public:
         resetTimebase();
         externalIrqLines_=0;
         irqMask_=0;
+        extendedIrqMask_=0;
         mainKey_=0;
         usart_->reset();
         beeper_->reset();
@@ -420,6 +421,7 @@ public:
         else externalIrqLines_&=static_cast<BYTE>(~bit);
     }
     BYTE irqMask() const {return irqMask_.load(std::memory_order_acquire);}
+    BYTE extendedIrqMask() const {return extendedIrqMask_;}
     bool keyboardIrqPending() const {
         return (irqMask()&0x80) &&
                (mainKey_.load(std::memory_order_acquire)&0x10000);
@@ -432,10 +434,10 @@ public:
     BYTE mainIrqStatus() const {
         return static_cast<BYTE>((serialIrqPending()?0x80:0) |
                (keyboardIrqPending() || ((irqMask()&0x80) && (externalIrqLines_&0x02))?0x40:0) |
-               ((irqMask_&0x20) && (externalIrqLines_&0x40)?0x08:0) |
+               ((irqMask_&0x20) && ((externalIrqLines_&0x40)||floppy_->irqLevel(0))?0x08:0) |
                (printerIrqPending() || ((irqMask()&0x01) && (externalIrqLines_&0x80))?0x02:0) |
                ((irqMask_&0x10) && ptmIrqLevel()?0x01:0) |
-               (hdd_->irqPending()?0x20:0));
+               ((hdd_->irqPending() || ((extendedIrqMask_&8) && floppy_->irqLevel(1)))?0x20:0));
     }
     BYTE irqLines() const {return irqLinesForEvents(eventStatus());}
     // The 8088 adapter must not turn AFF3 retries of an already claimed
@@ -490,6 +492,16 @@ public:
         }
         if(reg==0x23) {value=bootDip_;return true;}
         if(reg==0x03) {value=mainIrqStatus();return true;}
+        if(reg==0x2c) {
+            value=BYTE(~(((extendedIrqMask_&8) && floppy_->irqLevel(1)?0x40:0) |
+                         (hdd_->irqPending()?4:0)));
+            return true;
+        }
+        if(reg==0x1c || reg==0x1f || reg==0x37) {
+            value=floppy_->interfaceStatus(reg==0x37?1:0);return true;
+        }
+        if(reg==0x36) {value=floppy_->standardSense();return true;}
+        if(reg==0x1e) {value=0;return true;}
         if(reg==0x05) {value=subCpuStatus();return true;}
         if(reg>=0x20 && reg<=0x22) {value=display_.subEvent(reg-0x20);return true;}
         if(reg==0x04) {
@@ -584,6 +596,11 @@ public:
         }
         if(reg==0x06) {usart_->writeData(value);return true;}
         if(reg==0x07) {usart_->writeCommand(value);return true;}
+        if(reg==0x2c) {extendedIrqMask_=value;return true;}
+        if(reg==0x1c || reg==0x1d || reg==0x34 || reg==0x35) {
+            floppy_->writeInterface(reg,value);return true;
+        }
+        if(reg==0x1e || reg==0x1f || reg==0x36 || reg==0x37)return true;
         // SUB EVENT registers are written only by the sub CPU.
         if(reg>=0x20 && reg<=0x22)return true;
         BYTE ignored=0;
@@ -600,7 +617,9 @@ private:
                ((events&0x02)?0x02:0) | // BREAK -> PIC IRQ1
                (ptmIrqLevel()?0x01:0) |
                (serialIrqPending()?0x10:0) |
-               (hdd_->irqPending()?0x04:0));
+               (hdd_->irqPending()?0x04:0) |
+               ((irqMask_&0x20) && floppy_->irqLevel(0)?0x40:0) |
+               ((extendedIrqMask_&8) && floppy_->irqLevel(1)?0x20:0));
     }
     // Display state (VRAM/CPU registers) is protected separately from
     // dual-ported mailbox RAM. Main CPU never needs this mutex merely to
@@ -632,6 +651,7 @@ private:
     bool picAttentionClaimed_=false;
     BYTE externalIrqLines_=0;
     std::atomic<BYTE> irqMask_{0};
+    BYTE extendedIrqMask_=0;
     // Low 16 bits retain the most recent key; bit 16 is unread data.
     std::atomic<std::uint32_t> mainKey_{0};
     mutable std::mutex ptmMutex_;

@@ -136,8 +136,8 @@ static int check8088(unsigned ch,bool masked) {
     }))return 6;
     if(!waitFor(machine,[&]{return !fdc->trackBusy(ch,0);}))return 7;
     lock.lock();
-    if((bus.readIo(WORD(ch?0xfd30:0xfd18))&1)!=0 ||
-       (bus.readIo(WORD(ch?0xfd37:0xfd1f))&0x40)==0)
+    if((bus.readIo(WORD(ch?0xfd37:0xfd1f))&0x40)==0 ||
+       (bus.readIo(WORD(ch?0xfd30:0xfd18))&1)!=0)
         return 7;
     if(masked) {
         if((bus.readIo(WORD(ch?0xfd30:0xfd18))&0x04)==0 ||
@@ -304,7 +304,7 @@ static int check8088SeekThenTrack(unsigned ch,unsigned speed) {
     }
     const auto& medium=ch?fdc->raw2hd():fdc->raw2d();
     const unsigned offset=2*sectors*256; // C1/H0/S1
-    if(bus.readIo(cmd)!=0 || (bus.readIo(irq)&0x40)==0 ||
+    if((bus.readIo(irq)&0x40)!=0 || bus.readIo(cmd)!=0 ||
        bus.dmaChannel(ch).count!=0xffff ||
        medium[offset]!=1)return 5;
     return 0;

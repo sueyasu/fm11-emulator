@@ -21,12 +21,13 @@ int main() {
     cpu->writeCpu(0xfd32,1);
     cpu->writeCpu(0xfd30,0x08); // Restore at the 2HD controller
     if((cpu->readCpu(0xfd30)&1)==0)return 1;
-    machine.advanceTimeNanoseconds(20000000);
+    machine.advanceTimeNanoseconds(17000000);
     if((cpu->readCpu(0xfd30)&1)==0)return 2;
-    machine.advanceTimeNanoseconds(10000000);
+    machine.advanceTimeNanoseconds(1000000);
     // Completion must clear BUSY (bit 0); IRQ appears on FD37 instead.
-    if(cpu->readCpu(0xfd30)&1)return 3;
     if((cpu->readCpu(0xfd37)&0x40)==0)return 4;
+    if(cpu->readCpu(0xfd30)&1)return 3;
+    if(cpu->readCpu(0xfd37)&0x40)return 4;
     cpu->writeCpu(0xfd51,0); // PIO
     cpu->writeCpu(0xfd30,0x80); // READ sector at track 0
     if((cpu->readCpu(0xfd30)&1)==0)return 5;
@@ -49,9 +50,9 @@ int main() {
     cpu->writeCpu(0xfd30,0x10);
     if((cpu->readCpu(0xfd30)&1)==0)return 8;
     machine.advanceTimeNanoseconds(50000000);
+    if((cpu->readCpu(0xfd37)&0x40)==0)return 10;
     if((cpu->readCpu(0xfd30)&1)!=0 ||
        cpu->readCpu(0xfd31)!=1 || fdc->headTrack(1,0)!=1)return 9;
-    if((cpu->readCpu(0xfd37)&0x40)==0)return 10;
     // Writing the track register alone cannot teleport the head.
     cpu->writeCpu(0xfd31,0);
     cpu->writeCpu(0xfd30,0x80);

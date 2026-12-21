@@ -202,11 +202,11 @@ static int irqGate6809() {
     cpu->writeCpu(0xfdc0,0x20); // SEEK C0/H0/R0
     for(unsigned i=0;i<8;++i)cpu->writeCpu(0xfdc1,0);
     m.advanceTimeNanoseconds(3000000);
-    if(!h->irqPending() || (cpu->readCpu(0xfd2c)&4))return 1;
+    if(!h->irqPending() || !(cpu->readCpu(0xfd2c)&4))return 1;
     cpu->writeCpu(0xfdc2,0xa0); // enable HDD IRQ gate
-    if((cpu->readCpu(0xfd2c)&4)==0)return 2;
+    if((cpu->readCpu(0xfd2c)&4)!=0)return 2;
     for(unsigned i=0;i<10;++i)cpu->readCpu(0xfdc1);
-    if(h->irqPending() || (cpu->readCpu(0xfd2c)&4))return 3;
+    if(h->irqPending() || !(cpu->readCpu(0xfd2c)&4))return 3;
     return 0;
 }
 int main() {

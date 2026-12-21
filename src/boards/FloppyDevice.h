@@ -35,6 +35,7 @@ public:
         typeIIResult_.fill(0);
         tracks_.fill(TrackWriteState{});
         force_.fill(ForceInterruptState{});
+        immediateIrq_.fill(false);
     }
     bool beginTypeI(unsigned channel,unsigned drive,BYTE command) {
         if(!seekTimed_ || channel>1 || drive>3 || (command&0x80))return false;
@@ -54,7 +55,7 @@ public:
         s.target=target;
         s.updateTrack=(kind==0 || (command&0x10)!=0);
         s.pending=true;s.complete=false;
-        s.remainingNs=(std::uint64_t(std::max(1u,distance))*stepMs[command&3]+15)*1000000ULL;
+        s.remainingNs=(std::uint64_t(std::max(1u,distance))*stepMs[command&3]/(channel?2:1)+15)*1000000ULL;
         if(channel==0){registers_[0x1c]&=0x01;registers_[0x1f]=0;}
         else {registers_[0x30]=0x01;registers_[0x37]=0;}
         if(commandWake_)commandWake_();
@@ -94,7 +95,7 @@ public:
             unsigned((shifted*n+rev-1)/rev)%n+1:sector;
         t.addressSector=chosen;
         std::size_t offset=0;
-        if(!sectorOffset(ch,track,side,chosen,drive,offset)) {
+        if(!driveEnabled(ch) || !sectorOffset(ch,track,side,chosen,drive,offset)) {
             t.remainingNs=5*rev; // Record Not Found after five revolutions
             traceTiming("begin ch="+std::to_string(ch)+" d="+std::to_string(drive)+
                 " C="+std::to_string(track)+" H="+std::to_string(side)+
@@ -144,12 +145,13 @@ public:
         // Immediate INTRQ is published by the issuing CPU adapter.
         // Do not leave a second deferred event that could re-assert IRQ.
         q.irq=false;
+        immediateIrq_[ch]=(command&8)!=0;
         q.lastReady=ch?has2hd(drive):has2d(drive);
         if(commandWake_)commandWake_();
         return (command&0x08)!=0;
     }
     void cancelForceInterrupt(unsigned ch) {
-        if(ch<2)force_[ch]=ForceInterruptState{};
+        if(ch<2) {force_[ch]=ForceInterruptState{};immediateIrq_[ch]=false;}
     }
     bool forceInterruptPending(unsigned ch) const {
         return ch<2 && force_[ch].irq;
@@ -181,7 +183,7 @@ public:
     // The medium is updated only after the complete stream arrives.
     bool beginTrackWrite(unsigned ch,unsigned drive,unsigned track,unsigned side) {
         if(!seekTimed_ || ch>1 || drive>3 || side>1 ||
-           !(ch?has2hd(drive):has2d(drive)) ||
+           !driveEnabled(ch) || !(ch?has2hd(drive):has2d(drive)) ||
            seek_[ch][drive].pending || seek_[ch][drive].head!=track)return false;
         if(beforeCommand_)beforeCommand_();
         auto& t=tracks_[ch];
@@ -846,6 +848,54 @@ public:
     // Command and data ports are dispatched separately by DMA adapters.
     BYTE registerValue(unsigned reg) const {return registers_.at(reg);}
     void writeRegister(unsigned reg,BYTE value) {registers_.at(reg)=value;}
+    BYTE& registerLatch(unsigned reg) {return registers_.at(reg);}
+    bool driveEnabled(unsigned ch) const {return !(registers_[ch?0x35:0x1d]&0x40);}
+    bool miniMotorEnabled() const {return registers_[0x1d]&0x80;}
+    bool standardMfm() const {return registers_[0x34]&0x40;}
+    bool standardReset() const {return registers_[0x34]&0x80;}
+    bool irqLevel(unsigned ch) const {return registers_[ch?0x37:0x1f]&0x40;}
+    void setIrqLevel(unsigned ch,bool level) {
+        auto& latch=registers_[ch?0x37:0x1f];
+        latch=BYTE((latch&~0x40)|(level?0x40:0));
+        if(!ch)registers_[0x1c]=BYTE((registers_[0x1c]&1)|(level?0x40:0));
+    }
+    void acknowledgeStatus(unsigned ch) {
+        if(!immediateIrq_[ch])setIrqLevel(ch,false);
+    }
+    BYTE interfaceStatus(unsigned ch) const {
+        const bool drq=typeIIBytePaced(ch)?typeIIByteReady(ch):
+            (trackByteReady(ch) || (transferChannel_==ch && (status_&2)));
+        return BYTE((ch?0:registers_[0x1c]&1)|(irqLevel(ch)?0x40:0)|(drq?0x80:0));
+    }
+    BYTE standardSense() const {
+        // RDY0..3 retain the established positive convention; DSNS
+        // is not yet known. D2SNS is active low for the supported
+        // double-sided images (selected drive only).
+        BYTE value=0xc0;
+        for(unsigned d=0;d<4;++d)if(has2hd(d))value|=BYTE(1u<<d);
+        if(driveEnabled(1) && has2hd(registers_[0x35]&3))value&=BYTE(~0x80);
+        return value;
+    }
+    void writeInterface(unsigned reg,BYTE value) {
+        if(reg==0x1c) {
+            registers_[reg]=BYTE((registers_[reg]&0x40)|(value&1));
+            return;
+        }
+        if(reg==0x1d || reg==0x35) {registers_[reg]=value;return;}
+        if(reg!=0x34)return;
+        const bool resetEdge=!(registers_[reg]&0x80) && (value&0x80);
+        registers_[reg]=value;
+        if(resetEdge) {
+            cancelTypeII(1);cancelTrackWrite(1);cancelForceInterrupt(1);
+            for(unsigned d=0;d<4;++d)cancelSeek(1,d);
+            if(transferChannel_==1) {
+                finishTransfer();transferLength_=transferPosition_=0;
+                transferWriting_=false;status_=0;
+            }
+            for(unsigned r=0x30;r<=0x33;++r)registers_[r]=0;
+            setIrqLevel(1,false);
+        }
+    }
     // Whole-controller RESET: preserve mounted media, dirty flags, host
     // writers and selected timing mode, but discard every command and
     // partial sector. Never commit a partially transferred write.
@@ -880,7 +930,7 @@ public:
         transferChannel_=channel;transferDrive_=drive;
         transferWriting_=false;transferLength_=0;transferPosition_=0;
         std::size_t off=0;
-        if(!sectorOffset(channel,track,side,sector,drive,off)) {
+        if(!driveEnabled(channel) || !sectorOffset(channel,track,side,sector,drive,off)) {
             status_=0x10;return false;
         }
         const auto len=sectorLength(channel,track,side,sector,drive);
@@ -911,7 +961,7 @@ public:
         transferPosition_=transferLength_;
         transferWriting_=false;
         status_=0;
-        if(!sectorOffset(channel,track,side,sector,drive,transferOffset_)) {
+        if(!driveEnabled(channel) || !sectorOffset(channel,track,side,sector,drive,transferOffset_)) {
             status_=0x10;
             return false;
         }
@@ -1055,6 +1105,7 @@ private:
     unsigned mountedDrive_=0;
     std::array<Disk,4> media2d_{},media2hd_{};
     std::array<BYTE,256> registers_{};
+    std::array<bool,2> immediateIrq_{};
     std::array<BYTE,1024> transferBuffer_{};
     std::size_t transferOffset_=0,transferPosition_=256,transferLength_=256;
     unsigned transferChannel_=0,transferDrive_=0;
