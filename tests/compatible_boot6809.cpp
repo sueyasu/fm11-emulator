@@ -42,6 +42,7 @@ Bytes make2hdD88() {
             out[cursor+2]=BYTE(sec);
             out[cursor+3]=BYTE(n);
             le16(out,cursor+4,26);
+            out[cursor+6]=BYTE(t==0?0x40:0); // D88 FM/MFM flag
             le16(out,cursor+14,len);
             if(t==0 && sec<=4) {
                 for(unsigned i=0;i<len;++i) {
@@ -73,7 +74,7 @@ bool floppyDmaHandoff(Main6809Board& card) {
            card.readCpu(0xfd56)==8;
 }
 // Exercise the fixed stock-ROM ABI through guest instructions, not HLE.
-bool legacyFloppy(const Main6809Board::BootRomImage& rom,bool hd,bool timed) {
+bool legacyFloppy(const Main6809Board::BootRomImage& rom,bool hd,bool timed,bool strict,bool fm=false) {
     Machine machine;
     auto board=std::make_unique<Main6809Board>(CpuType::MC6809);
     auto* card=board.get();
@@ -88,7 +89,7 @@ bool legacyFloppy(const Main6809Board::BootRomImage& rom,bool hd,bool timed) {
         0x25,0x0e, // BCS fail (0416)
         0xbd,0x50,BYTE(hd?0x0c:0x06), // JSR read
         0x25,0x09, // BCS fail
-        0x11,0x83,0x01,0x00, // CMPU #256
+        0x11,0x83,BYTE(fm?0:1),BYTE(fm?128:0), // CMPU #128 or #256
         0x26,0x03, // BNE fail
         0x7e,0x04,0x20, // JMP pass
         0x20,0xfe // fail loop
@@ -99,21 +100,25 @@ bool legacyFloppy(const Main6809Board::BootRomImage& rom,bool hd,bool timed) {
     std::copy(std::begin(code),std::end(code),raw.begin());
     raw[0x20]=0x20;raw[0x21]=0xfe;
     raw[0x42]=0x08;raw[0x43]=0x00; // DMA destination
-    raw[0x44]=1;raw[0x45]=2;raw[0x46]=1; // cylinder 1, sector 2, side 1
+    raw[0x44]=fm?0:1;raw[0x45]=fm?5:2;raw[0x46]=fm?0:1;
+    raw[0x49]=hd&&!fm?1:0; // ABI density: MFM or FM
     const unsigned sectors=hd?26:16;
-    const unsigned offset=(3*sectors+1)*256;
-    for(unsigned i=0;i<256;++i)raw[offset+i]=BYTE(i^0xa7);
+    const unsigned offset=fm?4*256:(3*sectors+1)*256;
+    const unsigned length=fm?128:256;
+    for(unsigned i=0;i<length;++i)raw[offset+i]=BYTE(i^0xa7);
     if(hd) {
         auto disk=make2hdD88();
         // D88 header is 0x2b0; first track contains 26 short sectors.
         // The next tracks contain 26 full-size sectors each.
         std::copy_n(raw.begin(),128,disk.begin()+0x2b0+16);
-        const auto target=0x2b0+26*(16+128)+2*26*(16+256)+(16+256)+16;
-        std::copy_n(raw.begin()+offset,256,disk.begin()+target);
+        const auto target=fm?0x2b0+4*(16+128)+16:
+            0x2b0+26*(16+128)+2*26*(16+256)+(16+256)+16;
+        std::copy_n(raw.begin()+offset,length,disk.begin()+target);
         machine.systemBoard().floppyDevice()->loadD882hd(disk);
     } else machine.systemBoard().floppyDevice()->load2d(raw);
     machine.reset();
     card->setCpuClockHz(2000000);
+    machine.systemBoard().floppyDevice()->enableHardwareControl(strict);
     machine.systemBoard().floppyDevice()->enableSeekTiming(timed);
     machine.writeDisplayMemory(0xafe0,1);
     bool wasHalted=false;
@@ -123,8 +128,12 @@ bool legacyFloppy(const Main6809Board::BootRomImage& rom,bool hd,bool timed) {
         if(wasHalted && !halted)machine.writeDisplayMemory(0xafe0,1);
         wasHalted=halted;
         if(card->cpu().pc()==0x0420) {
-            for(unsigned j=0;j<256;++j)
+            for(unsigned j=0;j<length;++j)
                 if(card->readCpu(0x0800+j)!=BYTE(j^0xa7))return false;
+            if(hd && bool(card->readCpu(0xfd34)&0x40)!=!fm) {
+                std::cerr<<"Incorrect standard FD density after ROM read\n";
+                return false;
+            }
             if(!floppyDmaHandoff(*card)) {
                 std::cerr<<"Incorrect DMA state after ROM read\n";
                 return false;
@@ -133,7 +142,7 @@ bool legacyFloppy(const Main6809Board::BootRomImage& rom,bool hd,bool timed) {
         }
     }
     std::cerr<<"Legacy floppy ABI failed: hd="<<hd<<" timed="<<timed
-             <<" PC="<<std::hex<<card->cpu().pc()<<std::dec<<"\n";
+             <<" strict="<<strict<<" fm="<<fm<<" PC="<<std::hex<<card->cpu().pc()<<std::dec<<"\n";
     return false;
 }
 bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
@@ -326,8 +335,11 @@ int main(int argc,char** argv) {
         std::cerr<<"Incorrect reset vector\n";
         return 5;
     }
-    for(bool hd:{false,true})for(bool timed:{false,true})
-        if(!legacyFloppy(rom,hd,timed))return 6;
+    for(bool strict:{true,false})for(bool timed:{false,true}) {
+        if(!legacyFloppy(rom,false,timed,strict) ||
+           !legacyFloppy(rom,true,timed,strict) ||
+           !legacyFloppy(rom,true,timed,strict,true))return 6;
+    }
     unsigned count=0;
     for(auto cpu:{CpuType::MC6809,CpuType::HD6309}) {
         for(BYTE dip:{BYTE(0xdf),BYTE(0xbf),BYTE(0x7f),BYTE(0x1c),BYTE(0xff)})

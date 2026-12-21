@@ -72,6 +72,12 @@ of the floppy timing setting; enabling timed mode adds the mechanical delays.
   (6400 for mini MFM); these retain the historical formatter approximation,
   not a flux-level model of CRC insertion or index termination.
 
+The compatible 6809 boot ROM standard-FD read service at $500C must
+honor parameter byte X+9 (0 = FM, 1 = MFM) when setting FD34 bit 6.
+Previously it set only the side, so the FM IPL loaded but subsequent MFM
+reads failed in strict mode (observed with stock OS-9 and F-BASIC).
+The mini-FD read and restore services do not use this density parameter.
+
 The motor startup interval, common motor behavior across the mini drive
 selects, standard FDC silicon and detailed WRITE TRACK timing still need
 real-hardware verification. Arbitrary mixed-density/nonstandard formats
