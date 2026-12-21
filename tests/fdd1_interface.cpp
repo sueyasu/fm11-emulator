@@ -13,7 +13,7 @@ int main() {
     m.addBoard(std::move(b9));m.addBoard(std::move(b8));
     auto f=m.systemBoard().floppyDevice();
     f->load2d(std::vector<BYTE>(40u*2*16*256,0x5a),0);
-    f->load2hd(std::vector<BYTE>(77u*2*8*1024,0xa5),2);
+    f->load2hd(std::vector<BYTE>(77u*2*26*256,0xa5),2);
     m.reset();
     auto& x=b->bus();
     a->writeCpu(0xfd1d,0xc0);
@@ -25,7 +25,10 @@ int main() {
     a->writeCpu(0xfd35,0xc2);
     if(x.readIo(0xfd35)!=0xc2 || x.readIo(0xfd36)!=0xc4)return 4;
     x.writeIo(0xfd35,2);
-    if(a->readCpu(0xfd35)!=2 || a->readCpu(0xfd36)!=0x44)return 5;
+    // The stock 8088 BIOS uses FD36 bit 7 to choose its sector size;
+    // clearing it makes the BIOS program the 8237 for 128-byte sectors.
+    if(x.readIo(0xfd36)!=0xc4)return 16;
+    if(a->readCpu(0xfd35)!=2 || a->readCpu(0xfd36)!=0xc4)return 5;
     x.writeIo(0xfd34,0x51);
     if(a->readCpu(0xfd34)!=0x51 || !f->standardMfm())return 6;
     a->writeCpu(0xfd31,3);x.writeIo(0xfd32,4);
@@ -54,5 +57,21 @@ int main() {
     if(!(x.readIo(0xfd37)&0x40))return 14;
     x.writeIo(0xfd30,0xd0);
     if(a->readCpu(0xfd37)&0x40)return 15;
+    // Regression: emulate the stock 8088 BIOS's size selection and
+    // verify that DMA transfers the entire normal 2HD data sector.
+    x.writeIo(0xfd35,2);
+    x.writeIo(0xfd34,0x40);
+    x.writeIo(0xfd31,2);
+    x.writeIo(0xfd32,1);
+    const unsigned length=(x.readIo(0xfd36)&0x80)?256:128;
+    x.writeIo(0x1c,0);
+    x.writeIo(0x12,0);x.writeIo(0x12,0x40);
+    x.writeIo(0x13,BYTE(length-1));x.writeIo(0x13,BYTE((length-1)>>8));
+    x.writeIo(0x21,0);
+    x.writeIo(0x1b,0x45);x.writeIo(0x1a,1);
+    x.writeIo(0xfd30,0x80);
+    if(x.readIo(0xfd30)!=0 || x.dmaChannel(1).count!=0xffff)return 17;
+    for(unsigned i=0;i<256;++i)
+        if(x.readRam(0x4000+i)!=0xa5)return 18;
     return 0;
 }

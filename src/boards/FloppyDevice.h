@@ -869,11 +869,13 @@ public:
     }
     BYTE standardSense() const {
         // RDY0..3 retain the established positive convention; DSNS
-        // is not yet known. D2SNS is active low for the supported
-        // double-sided images (selected drive only).
+        // is not yet known. Fujitsu's 8088 disk BIOS interprets bit 7
+        // high as the 256-byte-sector standard disk type; low selects
+        // 128 bytes and truncates DMA for our supported 2HD media.
+        // The actual electrical meaning for other drive types and the
+        // deselected/empty state remains unknown; preserve idle high.
         BYTE value=0xc0;
         for(unsigned d=0;d<4;++d)if(has2hd(d))value|=BYTE(1u<<d);
-        if(driveEnabled(1) && has2hd(registers_[0x35]&3))value&=BYTE(~0x80);
         return value;
     }
     void writeInterface(unsigned reg,BYTE value) {
