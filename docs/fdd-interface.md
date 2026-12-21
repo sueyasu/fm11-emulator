@@ -39,11 +39,46 @@ high value; the electrical state for other disk types is not established.
 INUSE and FD35 bit 7 are retained as latches; the latter's physical motor
 connection is unknown.
 
-**Remaining FDD-1 work:** enforce mini spindle readiness and timing, use
-FD34 MFM/FM to validate density and control sector/track transfer timing
-(including D88 density metadata and formatting), and verify the affected
-guest ports. Existing byte pacing still derives density from disk geometry;
-this first correction deliberately does not silently change the behavior of
-existing guest drivers that do not yet set the density/motor bits correctly.
+## Experimental hardware-control mode
+
+The default compatibility mode still permits guest drivers that omit motor
+and density initialization. Set `[floppy] hardware_control = true` (or check
+"Strict FDD motor and density control" in the timing settings) to exercise
+the new control handling in either fast or timed mode. This is independent
+of the floppy timing setting; enabling timed mode adds the mechanical delays.
+
+- FD1D bit 7: high starts the mini spindle. A stopped motor rejects data
+  commands with NOT READY, suppresses INDEX and stops rotation. Timed mode
+  models a provisional 300 ms startup, with seek and spinup overlapping;
+  a sector command issued during startup waits before searching for an ID.
+  Fast mode starts immediately. Stopping the motor aborts outstanding data
+  transfers; it does not commit a partial write. READY edge force interrupts
+  reflect motor state. There is no corresponding motor requirement for
+  the standard FDC.
+- The mini FDC is fixed MFM (DDEN grounded, 1 MHz, 250 kbit/s, 32 us/byte).
+  Standard FD34 bit 6 selects FM (0, 250 kbit/s, 32 us/byte) or MFM (1,
+  500 kbit/s, 16 us/byte). With hardware control enabled an ID with the
+  wrong density cannot be read or written; in timed mode the search times
+  out after five revolutions. READ ADDRESS uses the selected density and
+  includes the MFM A1 sync bytes in its generated CRC.
+- D88 density bit 0x40 is retained per sector, including across reformatting
+  other tracks. For RAW images the density is inferred from the existing
+  sector geometry: compact native 2HD C0/H0 is FM, other tracks MFM.
+  Padded RAW images with no 128-byte-sector information retain the existing
+  256-byte-sector interpretation.
+- WRITE TRACK enforces the known serializable layouts (native 2HD boot
+  track FM, data tracks MFM) and checks the selected density. The provisional
+  formatter byte budget is 5450 for standard FM and 10900 for standard MFM
+  (6400 for mini MFM); these retain the historical formatter approximation,
+  not a flux-level model of CRC insertion or index termination.
+
+The motor startup interval, common motor behavior across the mini drive
+selects, standard FDC silicon and detailed WRITE TRACK timing still need
+real-hardware verification. Arbitrary mixed-density/nonstandard formats
+remain outside the supported geometry.
+
+**Remaining FDD-1 work:** check all ported OS drivers and formatters with
+hardware control enabled, correct guest motor/density programming as
+required, and enable the mode by default after regression validation.
 The DRQ line is modeled from existing DMA/PIO data readiness, not yet from
 a full pin-level controller.
