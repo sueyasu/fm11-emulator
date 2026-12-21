@@ -45,6 +45,7 @@ void Main8088Bus::floppyWriteData(BYTE value)
 
 void Main8088Bus::floppyCommand(BYTE command,unsigned channel)
 {
+    if(channel && floppy_->standardReset())return;
     if(!timedTypeIIDispatch_)floppy_->cancelTypeII(channel);
     if((command&0xf0)!=0xf0)floppy_->cancelTrackWrite(channel);
     const unsigned base=channel==0?0x18:0x30;
@@ -56,6 +57,12 @@ void Main8088Bus::floppyCommand(BYTE command,unsigned channel)
         return;
     }
     floppy_->cancelForceInterrupt(channel);
+    floppy_->setIrqLevel(channel,false);
+    if(!floppy_->driveEnabled(channel)) {
+        floppy_->transferError(0x80);
+        floppy_->setIrqLevel(channel,true);
+        return;
+    }
     const bool writing=decoded==FloppyDevice::Command::WriteSector;
     const bool address=decoded==FloppyDevice::Command::ReadAddress;
     if(decoded==FloppyDevice::Command::Other) {
@@ -299,19 +306,21 @@ BYTE Main8088Bus::readIoUnobserved(WORD port) const
     // The 2HD ROM waits for FD37 bit 6 (INTRQ), not FD30 BUSY.
     // The shared latch remains low during rotational search and
     // transfers, and rises only at FDC command completion.
-    if(port==0xfd37 || (port==0xfd1f && floppy_->hasAny2d())) {
+    if(port==0xfd37 || port==0xfd1f || port==0xfd1c) {
         const unsigned channel=port==0xfd37?1:0;
         if(floppy_->pollFastForceInterrupt(channel)) {
             floppy_->takeForceInterrupt(channel);
-            floppy_->writeRegister(channel?0x37:0x1f,0x40);
+            floppy_->setIrqLevel(channel,true);
         }
-        return floppy_->registerValue(channel?0x37:0x1f);
+        return floppy_->interfaceStatus(channel);
     }
-    if(port==0xfd36 && mainBoard_) {
-        BYTE ready=0xc0;
-        for(unsigned d=0;d<4;++d)
-            if(floppy_->has2hd(d))ready=BYTE(ready|(1u<<d));
-        return ready;
+    if(port==0xfd36)return floppy_->standardSense();
+    if(port==0xfd1e)return 0;
+    if(port==0xfd1d || port==0xfd34 || port==0xfd35)
+        return floppy_->registerValue(port&0xff);
+    if(port==0xfd2c && mainBoard_) {
+        BYTE value=0;
+        mainBoard_->readIo(port,value);return value;
     }
     if(port>=0xfdd0 && port<=0xfdd7 && mainBoard_)
         return mainBoard_->bubbleDevice().read(port-0xfdd0);
@@ -356,14 +365,15 @@ BYTE Main8088Bus::readIoUnobserved(WORD port) const
         if(mainBoard_->readIo(port,value))return value;
     }
     if(port>=0xfd00 && port<=0xfdff && systemReader_) return systemReader_(port);
-    if(((port>=0xfd18 && port<=0xfd1f && floppy_->hasAny2d()) ||
-        (port>=0xfd30 && port<=0xfd35 && floppy_->hasAny2hd()))) {
+    if((port>=0xfd18 && port<=0xfd1f) || (port>=0xfd30 && port<=0xfd35)) {
         if(port==0xfd18 || port==0xfd30){
             const unsigned channel=port==0xfd18?0:1;
             if(floppy_->pollFastForceInterrupt(channel)) {
                 floppy_->takeForceInterrupt(channel);
                 floppy_->writeRegister(channel==0?0x1f:0x37,0x40);
             }
+            floppy_->acknowledgeStatus(channel);
+            const_cast<Main8088Bus*>(this)->refreshSystemIrq();
             const unsigned selected=floppy_->registerValue(channel==0?0x1d:0x35)&3;
             if(floppy_->trackBusy(channel,selected))return 0x01;
             if(floppy_->typeIIBusy(channel,selected)) {
@@ -377,7 +387,9 @@ BYTE Main8088Bus::readIoUnobserved(WORD port) const
                (floppy_->seekBusy(channel,selected) ||
                 floppy_->seekComplete(channel,selected)))
                 return floppy_->typeIStatus(channel,selected);
-            return floppy_->transferStatus();
+            const bool ready=floppy_->driveEnabled(channel) &&
+                (channel?floppy_->has2hd(selected):floppy_->has2d(selected));
+            return BYTE(floppy_->transferStatus() | (ready?0:0x80));
         }
         if(port==0xfd1b || port==0xfd33) {
             const unsigned channel=port==0xfd1b?0:1;
@@ -510,9 +522,16 @@ void Main8088Bus::writeIoUnobserved(WORD port,BYTE value)
         mainBoard_->writeIo(port,value);
         refreshSystemIrq();
     }
+    else if(port==0xfd1c || port==0xfd1d || port==0xfd34 || port==0xfd35) {
+        floppy_->writeInterface(port&0xff,value);
+        refreshSystemIrq();
+    }
+    else if(port==0xfd1e || port==0xfd1f || port==0xfd36 || port==0xfd37) {}
+    else if(port==0xfd2c && mainBoard_) {
+        mainBoard_->writeIo(port,value);refreshSystemIrq();
+    }
     else if(port>=0xfd00 && port<=0xfdff && systemWriter_) systemWriter_(port,value);
-    else if(((port>=0xfd18 && port<=0xfd1d && floppy_->hasAny2d()) ||
-             (port>=0xfd30 && port<=0xfd35 && floppy_->hasAny2hd()))) {
+    else if((port>=0xfd18 && port<=0xfd1d) || (port>=0xfd30 && port<=0xfd35)) {
         if(port==0xfd18 || port==0xfd30)floppyCommand(value,port==0xfd18?0:1);
         else if(port==0xfd1b || port==0xfd33) {
             // FD1B is the SEEK destination register for type I commands.
