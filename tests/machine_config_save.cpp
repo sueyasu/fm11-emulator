@@ -37,7 +37,7 @@ int main() {
     cfg.displayScale=1.5;
     cfg.floppy2d={"a.d88","b.d88","","d.d88"};
     cfg.floppy2hd={"hd0.d88","","hd2.d88",""};
-    cfg.hddImages={"hdd.raw","hdd1.raw","","hdd3.raw"};cfg.hddTimed=true;cfg.floppyTimed=true;
+    cfg.hddImages={"hdd.raw","hdd1.raw","","hdd3.raw"};cfg.hddTimed=true;cfg.floppyTimed=true;cfg.floppyHardwareControl=true;
     cfg.floppySpeed=2.5;cfg.hddSpeed=0.5;
     cfg.serial0="/dev/ttyUSB0";cfg.serialClocked=false;cfg.serialRtsCts=true;
     cfg.boot2dFdd=false;cfg.boot2hdFdd=true;cfg.bootHdd=true;

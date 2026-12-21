@@ -58,7 +58,7 @@ void Main8088Bus::floppyCommand(BYTE command,unsigned channel)
     }
     floppy_->cancelForceInterrupt(channel);
     floppy_->setIrqLevel(channel,false);
-    if(!floppy_->driveEnabled(channel)) {
+    if(!floppy_->driveEnabled(channel) || ((command&0x80) && !floppy_->motorAvailable(channel))) {
         floppy_->transferError(0x80);
         floppy_->setIrqLevel(channel,true);
         return;
@@ -94,7 +94,12 @@ void Main8088Bus::floppyCommand(BYTE command,unsigned channel)
             // Untimed mode alone preserves synchronous WRITE TRACK behavior.
             // FM-11 original: Mini-FDC 6400 bytes, standard FDC 10900.
             // 8237 channel 0/1 supplies the raw WRITE TRACK stream.
-            const unsigned length=channel==0?6400:10900;
+            if(!floppy_->formatDensityAllowed(channel,track,side,drive)) {
+                floppy_->transferError(0x20);
+                floppy_->setIrqLevel(channel,true);
+                return;
+            }
+            const unsigned length=floppy_->trackWriteLength(channel);
             std::vector<BYTE> bytes;
             bytes.reserve(length);
             auto oldReader=dmaReaders_[channel];
@@ -387,9 +392,10 @@ BYTE Main8088Bus::readIoUnobserved(WORD port) const
                (floppy_->seekBusy(channel,selected) ||
                 floppy_->seekComplete(channel,selected)))
                 return floppy_->typeIStatus(channel,selected);
-            const bool ready=floppy_->driveEnabled(channel) &&
-                (channel?floppy_->has2hd(selected):floppy_->has2d(selected));
-            return BYTE(floppy_->transferStatus() | (ready?0:0x80));
+            const bool ready=floppy_->driveEnabled(channel) && floppy_->mediaReady(channel,selected);
+            const BYTE status=floppy_->transferStatus();
+            return BYTE((!channel && floppy_->hardwareControlEnabled()?status&0x7f:status) |
+                        (ready?0:0x80));
         }
         if(port==0xfd1b || port==0xfd33) {
             const unsigned channel=port==0xfd1b?0:1;

@@ -230,6 +230,13 @@ int main() {
         {std::ofstream out(path);out<<"[floppy]\ntiming = "<<timing<<"\n";}
         if(parseMachineConfigFile(path).floppyTimed!=(timing=="timed"))return 27;
     }
+    for(const char* value:{"true","false"}) {
+        {std::ofstream out(path);out<<"[floppy]\nhardware_control = "<<value<<"\n";}
+        if(parseMachineConfigFile(path).floppyHardwareControl!=(std::string(value)=="true"))return 90;
+    }
+    {std::ofstream out(path);out<<"[floppy]\nhardware_control = invalid\n";}
+    try {(void)parseMachineConfigFile(path);return 91;}
+    catch(const std::runtime_error&) {}
     {std::ofstream out(path);out<<"[floppy]\ntiming = strict\n";}
     try {(void)parseMachineConfigFile(path);return 28;}
     catch(const std::runtime_error&) {}

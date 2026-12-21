@@ -820,15 +820,20 @@ BYTE Main6809Board::readIoUnobserved(WORD address)
         }
         if(floppy_->seekTimingEnabled() && floppyTypeIStatus_)
             return floppy_->typeIStatus(0,floppy_->registerValue(0x1d)&3);
-        if(!floppyTypeIStatus_)return floppyStatus_;
+        if(!floppyTypeIStatus_) {
+            if(!floppy_->hardwareControlEnabled())return floppyStatus_;
+            return BYTE((floppyStatus_&0x7f) |
+                (floppy_->mediaReady(0,floppy_->registerValue(0x1d)&3)?0:0x80));
+        }
         // The index hole produces a short pulse once per revolution.
         // Model its periodic assertion in polling-driven firmware even
         // when the guest has no dedicated index pulse clock yet.
         const bool index=floppy_->seekTimingEnabled()
             ?floppy_->indexPulse(0,floppy_->registerValue(0x1d)&3)
             :(++floppyIndexPolls_%256u)<16u;
-        return static_cast<BYTE>((floppyStatus_&~0x02u) |
-            ((floppy_->has2d((floppy_->registerValue(0x1d)&3)) && index)?0x02u:0));
+        return static_cast<BYTE>((floppyStatus_&~(floppy_->hardwareControlEnabled()?0x82u:0x02u)) |
+            ((floppy_->mediaReady(0,floppy_->registerValue(0x1d)&3) && index)?0x02u:0) |
+            (floppy_->mediaReady(0,floppy_->registerValue(0x1d)&3)?0:0x80));
     }
     case 0x1e:return 0;
     case 0x19: case 0x1a: case 0x1d: {
@@ -840,7 +845,7 @@ BYTE Main6809Board::readIoUnobserved(WORD address)
     case 0x1b: {
         // Return the FD1B data latch when
         // DRQ is clear. ROM checks this latch before issuing READ SECTOR.
-        if(floppyOffset_==256)return floppy_->registerValue(0x1b);
+        if(floppyOffset_==256 || !floppy_->motorAvailable(0))return floppy_->registerValue(0x1b);
         const bool paced=floppy_->typeIIBytePaced(0);
         if(paced && !floppy_->typeIIByteReady(0))
             return floppy_->registerValue(0x1b);
@@ -1017,6 +1022,11 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
     case 0x34: case 0x35: case 0x1c: case 0x1d:
         if(mainBoard_)mainBoard_->writeIo(address,value);
         else floppy_->writeInterface(reg,value);
+        if(reg==0x1d && !floppy_->motorAvailable(0)) {
+            floppyOffset_=256;floppyWritePio_=false;fastMultiPio_[0]=false;
+            if(!floppyTypeIStatus_)floppyStatus_=0x80;
+            setMainIrqSource(0x08,floppy_->irqLevel(0));
+        }
         if(reg==0x34 && floppy_->standardReset()) {
             fastMultiPio_[1]=false;
             setExtendedIrqSource(0x40,false);
@@ -1248,7 +1258,7 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
         } else if((value&0xf0)==0xf0) {
             if(!hasDisk)status=0x80;
             else {
-                const unsigned length=10900;
+                const unsigned length=floppy_->trackWriteLength(1);
                 const unsigned count=(unsigned(ioRegisters_[0x46])<<8)|ioRegisters_[0x47];
                 const bool dma=(ioRegisters_[0x51]&0x04)!=0;
                 const bool memToIo=(ioRegisters_[0x51]&1)!=0;
@@ -1329,7 +1339,7 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
             break;
         }
         floppy_->cancelForceInterrupt(0);
-        if(!floppy_->driveEnabled(0)) {
+        if(!floppy_->driveEnabled(0) || ((value&0x80) && !floppy_->motorAvailable(0))) {
             floppyStatus_=0x80;floppyTypeIStatus_=false;floppyOffset_=256;floppyWritePio_=false;setMainIrqSource(0x08,true);
             break;
         }
@@ -1436,7 +1446,7 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
             floppyOffset_=256;
             floppyWritePio_=false;
             if((value&0xf0)==0xf0) {
-                const unsigned length=6400;
+                const unsigned length=floppy_->trackWriteLength(0);
                 const unsigned count=(unsigned(ioRegisters_[0x42])<<8)|ioRegisters_[0x43];
                 const bool dma=(ioRegisters_[0x50]&4)!=0;
                 const bool memToIo=(ioRegisters_[0x50]&1)!=0;
@@ -1494,7 +1504,7 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
             // The boot ROM checks this after RESTORE to verify that
             // the selected drive has reached its home position.
             floppyStatus_=((value&0xf0)==0xd0) ? 0 : static_cast<BYTE>(
-                (floppy_->has2d((floppy_->registerValue(0x1d)&3))?0:0x80) |
+                (floppy_->mediaReady(0,floppy_->registerValue(0x1d)&3)?0:0x80) |
                 (floppy_->registerValue(0x19)==0?0x04:0));
             // Latch completion unconditionally
             // for Type I and force-interrupt commands.
@@ -1514,7 +1524,7 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
         // The WD179x data register is also the SEEK target and must retain
         // writes even when no sector transfer is active.
         floppy_->writeRegister(0x1b,value);
-        if(floppyWritePio_ && floppyOffset_<256 &&
+        if(floppy_->motorAvailable(0) && floppyWritePio_ && floppyOffset_<256 &&
            (!floppy_->typeIIBytePaced(0) || floppy_->typeIIByteReady(0))) {
             const bool paced=floppy_->typeIIBytePaced(0);
             floppy_->transferWrite(value);

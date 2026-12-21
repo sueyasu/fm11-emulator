@@ -304,6 +304,7 @@ MachineConfig parseMachineConfigFile(const std::string& path) {
                 else handled=false;
             } else if(section=="floppy") {
                 if(key=="speed")cfg.floppySpeed=diskSpeed(value);
+                else if(key=="hardware_control")cfg.floppyHardwareControl=boolean(value);
                 else if(key=="timing") {
                     if(value=="fast")cfg.floppyTimed=false;
                     else if(value=="timed")cfg.floppyTimed=true;
@@ -502,6 +503,7 @@ std::string serializeMachineConfig(const MachineConfig& cfg) {
        cfg.floppySpeed<0.1 || cfg.floppySpeed>100 || cfg.hddSpeed<0.1 || cfg.hddSpeed>100)
         throw std::invalid_argument("disk speed must be 0.1..100");
     out<<std::setprecision(17)<<"\n[floppy]\ntiming = "<<(cfg.floppyTimed?"timed":"fast")
+       <<"\nhardware_control = "<<(cfg.floppyHardwareControl?"true":"false")
        <<"\nspeed = "<<cfg.floppySpeed
        <<"\n\n[hdd]\n";
     for(unsigned i=0;i<4;++i)out<<"drive"<<i<<" = "<<cfg.hddImages[i]<<"\n";

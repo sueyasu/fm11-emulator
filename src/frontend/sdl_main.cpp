@@ -511,6 +511,7 @@ int main(int argc,char** argv) {
         }
         machine->systemBoard().usartDevice()->requireCarrierAndDsr(
             config.dipSerialCd==MachineConfig::SerialCd::CdAndDsr);
+        machine->systemBoard().floppyDevice()->enableHardwareControl(config.floppyHardwareControl);
         machine->systemBoard().floppyDevice()->enableSeekTiming(config.floppyTimed);
         if(config.serialClocked) {
             if(config.serial0!="pty" && config.serial0!="none")
