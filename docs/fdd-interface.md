@@ -39,13 +39,18 @@ high value; the electrical state for other disk types is not established.
 INUSE and FD35 bit 7 are retained as latches; the latter's physical motor
 connection is unknown.
 
-## Experimental hardware-control mode
+## Hardware-control mode (default)
 
-The default compatibility mode still permits guest drivers that omit motor
-and density initialization. Set `[floppy] hardware_control = true` (or check
-"Strict FDD motor and density control" in the timing settings) to exercise
-the new control handling in either fast or timed mode. This is independent
-of the floppy timing setting; enabling timed mode adds the mechanical delays.
+The application defaults to `[floppy] hardware_control = true` ("Strict FDD
+motor and density control" in the timing settings). This is independent of
+floppy timing: fast remains the default and timed adds mechanical delays.
+Existing configuration files with an explicit true or false value retain
+that choice. The compatibility option (`hardware_control = false`) still
+permits older guest drivers that omit motor or density initialization.
+Update ported OS boot images and FORMAT/SYS utilities together before using
+strict mode; old images can fail to boot or format. The low-level FDC API
+retains its unconfigured compatibility behavior for standalone fixtures;
+the application applies the configuration at machine creation.
 
 - FD1D bit 7: high starts the mini spindle. A stopped motor rejects data
   commands with NOT READY, suppresses INDEX and stops rotation. Timed mode
@@ -83,8 +88,18 @@ selects, standard FDC silicon and detailed WRITE TRACK timing still need
 real-hardware verification. Arbitrary mixed-density/nonstandard formats
 remain outside the supported geometry.
 
-**Remaining FDD-1 work:** check all ported OS drivers and formatters with
-hardware control enabled, correct guest motor/density programming as
-required, and enable the mode by default after regression validation.
-The DRQ line is modeled from existing DMA/PIO data readiness, not yet from
-a full pin-level controller.
+## FDD-1 guest compatibility and remaining hardware verification
+
+The ported NitrOS-9 Level 1/2, CP/M-86, CP/M-80, CP/M 3 and MS-DOS 2.11
+drivers, IPLs and formatters have been corrected. Owner testing confirmed
+operation of all five ports in strict mode and booting of Fujitsu OS-9,
+F-BASIC, F-BASIC86 and Japanese CP/M-86. The 8088+Z80 and V20 CP/M IPLs
+must retain FM through C0/H0 sector 26 before switching to MFM on H1.
+A successful FM WRITE TRACK may end with a nonzero DMA residual; the
+ported formatters validate FDC status and the transferred stream length.
+Ordinary sector I/O still requires the full DMA transfer.
+
+These results support enabling strict motor/density control by default;
+they are not real-machine validation of the provisional hardware details
+listed above. The DRQ line is modeled from existing DMA/PIO data readiness,
+not yet from a full pin-level controller.

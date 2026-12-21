@@ -146,7 +146,7 @@ bool legacyFloppy(const Main6809Board::BootRomImage& rom,bool hd,bool timed,bool
     return false;
 }
 bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
-          unsigned media,unsigned caseNumber,unsigned installed=0,bool timed=false) {
+          unsigned media,unsigned caseNumber,unsigned installed=0,bool timed=false,bool strict=false) {
     Machine machine;
     auto board=std::make_unique<Main6809Board>(cpuType);
     auto* card=board.get();
@@ -164,6 +164,7 @@ bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
         if(u!=drive)machine.systemBoard().hddDevice()->load(makeHdd(u),u);
     machine.reset();
     card->setCpuClockHz(2000000);
+    machine.systemBoard().floppyDevice()->enableHardwareControl(strict);
     machine.systemBoard().floppyDevice()->enableSeekTiming(timed);
     // Simulate the display ROM mailbox endpoint without proprietary ROM bytes.
     std::vector<BYTE> expectedChars{0x1b,'G',7,0x16,0x0b};
@@ -270,7 +271,7 @@ bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
     }
     std::cerr<<"compatible boot ROM failed case "<<caseNumber
              <<" CPU="<<int(cpuType)<<" media="<<media
-             <<" timed="<<timed<<" DIP="<<std::hex<<dipsw
+             <<" timed="<<timed<<" strict="<<strict<<" DIP="<<std::hex<<dipsw
              <<" PC="<<core.pc()<<std::dec<<"\n";
     return false;
 }
@@ -368,6 +369,10 @@ int main(int argc,char** argv) {
         if(!boot(rom,cpu,0xdf,0,++count,1,true))return 10+count; // timed 2D
         if(!boot(rom,cpu,0xbf,1,++count,2,true))return 10+count; // timed 2HD
         if(!boot(rom,cpu,0x1f,1,++count,3,true))return 10+count; // timed priority
+        for(bool timed:{false,true})for(unsigned drive=0;drive<4;++drive) {
+            if(!boot(rom,cpu,0xdf-drive,0,++count,1,timed,true))return 10+count;
+            if(!boot(rom,cpu,0xbf-drive,1,++count,2,timed,true))return 10+count;
+        }
     }
     return 0;
 }
