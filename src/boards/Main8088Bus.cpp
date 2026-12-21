@@ -63,6 +63,14 @@ void Main8088Bus::floppyCommand(BYTE command,unsigned channel)
         floppy_->setIrqLevel(channel,true);
         return;
     }
+    if(!timedTypeIIDispatch_) {
+        if(const BYTE fault=floppy_->takeCommandFault(channel,command)) {
+            setDmaRequest(channel,false);
+            floppy_->transferError(fault);
+            floppy_->setIrqLevel(channel,true);
+            return;
+        }
+    }
     const bool writing=decoded==FloppyDevice::Command::WriteSector;
     const bool address=decoded==FloppyDevice::Command::ReadAddress;
     if(decoded==FloppyDevice::Command::Other) {

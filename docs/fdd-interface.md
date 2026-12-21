@@ -27,8 +27,8 @@ held, without ejecting media or modifying the other controller.
 FD31–35 and completion latches are shared across the CPU cards.
 
 The 2HD step rate uses the MB8877A 2 MHz hypothesis (3/6/10/15 ms);
-the mini FDC remains at 1 MHz. The standard card's exact chip and reset
-wiring need real-machine verification. The RDY input polarity and DSNS
+the mini FDC remains at 1 MHz. The owner subsequently confirmed MB8877A on the standard card from
+FM-11 documentation; its clock and reset wiring need real-machine verification. The RDY input polarity and DSNS
 are still uncertain; neither is guessed from a software constant alone.
 The initial active-low D2SNS hypothesis caused a regression: both stock
 F-BASIC86 and Japanese CP/M-86 read FD36, use bit 7 to select their disk
@@ -84,7 +84,7 @@ reads failed in strict mode (observed with stock OS-9 and F-BASIC).
 The mini-FD read and restore services do not use this density parameter.
 
 The motor startup interval, common motor behavior across the mini drive
-selects, standard FDC silicon and detailed WRITE TRACK timing still need
+selects, standard FDC clock and detailed WRITE TRACK timing still need
 real-hardware verification. Arbitrary mixed-density/nonstandard formats
 remain outside the supported geometry.
 
@@ -95,11 +95,92 @@ drivers, IPLs and formatters have been corrected. Owner testing confirmed
 operation of all five ports in strict mode and booting of Fujitsu OS-9,
 F-BASIC, F-BASIC86 and Japanese CP/M-86. The 8088+Z80 and V20 CP/M IPLs
 must retain FM through C0/H0 sector 26 before switching to MFM on H1.
-A successful FM WRITE TRACK may end with a nonzero DMA residual; the
-ported formatters validate FDC status and the transferred stream length.
+A successful WRITE TRACK in any supported density may end with a nonzero
+DMA residual; the FDD-2C ported formatters validate FDC status and the
+transferred stream length through its last sector CRC token.
 Ordinary sector I/O still requires the full DMA transfer.
 
 These results support enabling strict motor/density control by default;
 they are not real-machine validation of the provisional hardware details
 listed above. The DRQ line is modeled from existing DMA/PIO data readiness,
 not yet from a full pin-level controller.
+
+## FDD-2D: deterministic command fault injection
+
+Start the emulator with `--monitor` (GUI or headless). At the monitor
+prompt, arm one rule for a controller, physical drive (0–3), operation,
+error and number of matching commands. Ordinary emulation has no active
+rule. The configuration is not saved. A reset, replacement/ejection of
+the targeted disk, or explicit clear removes the rule and counters.
+
+```text
+fdd fault 2hd 0 read crc 1
+fdd fault status
+fdd fault clear
+```
+
+Operations and allowed status values:
+
+| Error name | FDC status | read | write | format |
+| --- | --- | --- | --- | --- |
+| crc | 08h | yes | yes | no |
+| rnf | 10h | yes | yes | no |
+| lost | 04h | yes | yes | yes |
+| protect | 40h | no | yes | yes |
+| writefault | 20h | no | yes | yes |
+
+Select `2d` (Mini FDC) or `2hd` (standard FDC), drive 0–3, and a
+positive count (1–1000000). Counts are decimal or 0x-prefixed hex.
+A new valid rule replaces the old rule. Status reports remaining and
+injected commands, plus the last matching C/H/R register values. It
+does not acknowledge the guest's interrupt. Clearing/disarming a rule
+does not change a command status that has already been delivered.
+
+The adapter injects a command-level completion error on a ready medium,
+before any data bytes are transferred, in either timing/strictness mode.
+It raises the ordinary FDC INTRQ, leaves DRQ deasserted and DMA count
+unchanged (no DEND/terminal count), and does not modify the media.
+READ/WRITE SECTOR includes the multiple-sector opcodes: the rule counts
+commands, not individual sectors. RESTORE/SEEK/FORCE INTERRUPT and
+commands for other drives never consume a rule. This models a failed
+command (including ID CRC error), not physical CRC-bit corruption, a
+partially written sector, or a data CRC detected after DMA completion.
+Normal timed DRQ-overrun and genuine missing-media behavior remain
+available independently.
+
+### Guest regression procedure
+
+Use a disposable data disk, not the only copy of a bootable image.
+Test each port in strict Fast mode first, then Timed if practical.
+Arm a rule after boot and before the guest operation. The monitor can
+be used while the guest is running; `stop` and `cont` can make the
+boundary deterministic. Use uncached disk reads and force pending guest
+writes to complete before checking the counters.
+
+1. Arm `fdd fault 2hd 0 read crc 1` and read a known file on that drive.
+   The first matching command fails; the driver should retry and the
+   file should be read correctly. Check `injected=1 remaining=0`.
+2. Arm `fdd fault 2hd 0 read rnf 100` and repeat a physical read.
+   Expect a bounded failure, not an endless wait or corrupt data.
+   The count may include filesystem/OS-level retries in addition to
+   the driver retries. Cancel any DOS critical-error retry prompt,
+   then clear the rule and verify the same read succeeds.
+3. Arm `fdd fault 2hd 0 write protect 100` and attempt a write.
+   Expect failure without changing the affected sector; a driver
+   should not retry write protect within the same physical request.
+   Clear the rule and verify a normal write, then verify by readback.
+4. Arm `fdd fault 2hd 0 format writefault 1` and FORMAT a disposable
+   disk. Expect WRITE TRACK failure, not false success. Verify status,
+   clear, then format and read/write the disk normally.
+
+Repeat with `2d` and the drive number corresponding to the mounted
+image. OS drive letters/device names are not the same as controller
+drive numbers. Use `lost` to exercise the other retryable status bit.
+Normal disk cache hits do not consume a rule.
+
+`fdd2_fault_injection` tests the emulator-side contract on both CPU
+adapters, both timing modes and strict/compatibility modes, including
+2D, standard FM and standard MFM. It exercises one-shot and repeated
+failures, DMA residuals, IRQ acknowledgement, no host writes on failure,
+normal read/write recovery and monitor lifecycle. Guest-level retry
+policy and full OS error-reporting still require the guest tests above.

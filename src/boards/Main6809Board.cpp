@@ -1055,6 +1055,13 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
             floppy_->registerLatch(0x30)=0x80;setExtendedIrqSource(0x40,true);
             break;
         }
+        if(!timedTypeIIDispatch_) {
+            if(const BYTE fault=floppy_->takeCommandFault(1,value)) {
+                floppy_->registerLatch(0x30)=fault;
+                setExtendedIrqSource(0x40,true);
+                break;
+            }
+        }
         if((value&0xf0)==0xf0 &&
            floppy_->beginTrackWrite(1,floppy_->registerLatch(0x35)&3,
                  floppy_->registerValue(0x31),floppy_->registerLatch(0x34)&1)) {
@@ -1345,6 +1352,16 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
         if(!floppy_->driveEnabled(0) || ((value&0x80) && !floppy_->motorAvailable(0))) {
             floppyStatus_=0x80;floppyTypeIStatus_=false;floppyOffset_=256;floppyWritePio_=false;setMainIrqSource(0x08,true);
             break;
+        }
+        if(!timedTypeIIDispatch_) {
+            if(const BYTE fault=floppy_->takeCommandFault(0,value)) {
+                floppyStatus_=fault;
+                floppyTypeIStatus_=false;
+                floppyOffset_=256;
+                floppyWritePio_=false;
+                setMainIrqSource(0x08,true);
+                break;
+            }
         }
         if((value&0xf0)==0xf0 &&
            floppy_->beginTrackWrite(0,floppy_->registerValue(0x1d)&3,
