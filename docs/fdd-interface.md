@@ -178,6 +178,22 @@ image. OS drive letters/device names are not the same as controller
 drive numbers. Use `lost` to exercise the other retryable status bit.
 Normal disk cache hits do not consume a rule.
 
+### Physical write-protect regression (CP/M cache preflight)
+
+Set bit 4 of the D88 header byte at offset 0x1A on a disposable image
+before mounting it (for example, change 00 to 10 hex). The guest can
+sample the write-protect input in Type I status, including after an
+idle FORCE INTERRUPT D0. WRITE SECTOR and WRITE TRACK must fail
+without DRQ, DMA movement or image changes. Normal reads still work.
+
+The `write protect` command fault above is intentionally *not* the
+same as write-protected media: it only fails matching physical write
+commands, and is invisible to the preflight status read. A delayed
+cache write-back failure (including this injected fault) may still
+halt the guest to protect dirty data. To test rejection of a new
+logical write before it dirties the cache, use the D88 flag instead.
+
+
 `fdd2_fault_injection` tests the emulator-side contract on both CPU
 adapters, both timing modes and strict/compatibility modes, including
 2D, standard FM and standard MFM. It exercises one-shot and repeated

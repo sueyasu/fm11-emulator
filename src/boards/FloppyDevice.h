@@ -202,6 +202,9 @@ public:
         cancelTrackWrite(ch);
         cancelSeek(ch,drive);
         finishTransfer();
+        // D0 on an idle FDC exposes the Type-I write-protect input.
+        // Preserve the pre-existing force-interrupt latch/IRQ behavior.
+        if(command==0xd0 && writeProtected(ch,drive))status_=0x40;
         auto& q=force_[ch];
         q=ForceInterruptState{};
         q.drive=drive;
@@ -541,7 +544,8 @@ public:
         if(s.pending)return 0x01;
         return BYTE((s.head==0?0x04:0) |
               (indexPulse(ch,drive)?0x02:0) |
-              (mediaReady(ch,drive)?0:0x80));
+              (mediaReady(ch,drive)?0:0x80) |
+              (writeProtected(ch,drive)?0x40:0));
     }
     // The controller drive-select bits address independent inserted media.
     void setMountedDrive(unsigned drive) {
@@ -552,6 +556,12 @@ public:
     bool present(unsigned drive) const {return drive<4 && !media2hd_[drive].raw.empty();}
     unsigned sectorsPerTrack(unsigned channel,unsigned drive=0) const {
         return channel<2 && drive<4?medium(channel,drive).sectorsPerTrack:0;
+    }
+    // D88 header byte 1Ah, bit 4 is the physical write-protect flag.
+    bool writeProtected(unsigned ch,unsigned drive) const {
+        if(ch>1 || drive>3)return false;
+        const auto& disk=medium(ch,drive);
+        return disk.d88.size()>0x1a && (disk.d88[0x1a]&0x10);
     }
     bool has2d(unsigned drive=0) const {return drive<4 && !media2d_[drive].raw.empty();}
     bool has2hd(unsigned drive=0) const {return drive<4 && !media2hd_[drive].raw.empty();}
@@ -773,7 +783,7 @@ public:
                      const std::vector<BYTE>& stream) {
         if(channel>1 || drive>3 || side>1)return false;
         auto& disk=medium(channel,drive);
-        if(disk.raw.empty() || track>=(channel==0?40u:77u))return false;
+        if(writeProtected(channel,drive) || disk.raw.empty() || track>=(channel==0?40u:77u))return false;
         const unsigned sectors=disk.sectorsPerTrack;
         const unsigned size=(channel==1 && disk.slotSize==256 && track==0 && side==0)
                            ?128:disk.slotSize;
@@ -922,6 +932,7 @@ public:
     void setSectorWriter(SectorWriter writer) {sectorWriter_=std::move(writer);}
     bool writeSector(unsigned channel,std::size_t offset,const BYTE* bytes,unsigned drive=0) {
         if(channel>1 || drive>3 || !bytes) {status_=0x10;return false;}
+        if(writeProtected(channel,drive)) {status_=0x40;return false;}
         const auto& disk=medium(channel,drive);
         if(!disk.slotSize || offset%disk.slotSize || offset>=disk.raw.size()) {
             status_=0x10;return false;
@@ -1091,6 +1102,7 @@ public:
         transferPosition_=transferLength_;
         transferWriting_=false;
         status_=0;
+        if(writing && writeProtected(channel,drive)) {status_=0x40;return false;}
         if(!driveEnabled(channel) || !sectorOffset(channel,track,side,sector,drive,transferOffset_)) {
             status_=0x10;
             return false;
