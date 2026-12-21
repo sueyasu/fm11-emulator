@@ -25,7 +25,8 @@ public:
     // Type-II rotation/latency is modeled; per-byte DRQ timing remains future work.
     void enableSeekTiming(bool enable) {seekTimed_=enable;resetSeekTiming();}
     bool seekTimingEnabled() const {return seekTimed_;}
-    // Opt-in until all guest drivers program the physical control bits.
+    // CPU adapters and low-level fixtures may select compatibility explicitly.
+    // The frontend applies MachineConfig (strict hardware control by default).
     void enableHardwareControl(bool enable) {
         hardwareControl_=enable;
         miniSpinupNs_=enable && seekTimed_ && miniMotorEnabled()?miniSpinupDelayNs:0;

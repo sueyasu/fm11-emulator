@@ -65,6 +65,7 @@ int main() {
     if(defaults.mainSpeed!=0 || defaults.displaySpeed!=-1 || defaults.displaySpeedLimit!=-1)return 40;
     if(config.mainSpeed!=0 || config.displaySpeed!=-1 || config.displaySpeedLimit!=-1)return 41;
     if(defaults.hddTimed)return 24;
+    if(!defaults.floppyHardwareControl || defaults.floppyTimed || !config.floppyHardwareControl)return 94;
     if(defaults.displayHeight!=400 || defaults.displayAspect!=MachineConfig::DisplayAspect::Crt)return 19;
     if(defaults.displayCpu!=CpuType::MC6809)return 29;
     if(defaults.ramKiB!=1024)return 23;
@@ -228,7 +229,8 @@ int main() {
     // Disk timing is opt-in and independent of the user's configuration.
     for(const std::string timing:{"fast","timed"}) {
         {std::ofstream out(path);out<<"[floppy]\ntiming = "<<timing<<"\n";}
-        if(parseMachineConfigFile(path).floppyTimed!=(timing=="timed"))return 27;
+        const auto timingConfig=parseMachineConfigFile(path);
+        if(timingConfig.floppyTimed!=(timing=="timed") || !timingConfig.floppyHardwareControl)return 27;
     }
     for(const char* value:{"true","false"}) {
         {std::ofstream out(path);out<<"[floppy]\nhardware_control = "<<value<<"\n";}
