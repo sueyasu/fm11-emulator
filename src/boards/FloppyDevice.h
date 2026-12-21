@@ -21,6 +21,52 @@ public:
     }
     void setTimingTrace(std::function<void(const std::string&)> cb) { timingTrace_=std::move(cb); }
     void traceTiming(const std::string& msg) const { if(timingTrace_)timingTrace_(msg); }
+    // Diagnostic-only command fault, disabled by default. One rule shared
+    // across both CPU adapters; access under the main-bus lock.
+    enum class FaultOperation { Read, Write, Format };
+    struct CommandFault {
+        unsigned channel=0,drive=0;
+        FaultOperation operation=FaultOperation::Read;
+        BYTE status=0;
+        unsigned remaining=0,injected=0;
+        unsigned lastTrack=0,lastSide=0,lastSector=0;
+    };
+    bool armCommandFault(unsigned channel,unsigned drive,FaultOperation op,
+                         BYTE status,unsigned count) {
+        // Type II: CRC/RNF/lost data; write adds WP/write fault.
+        // Type III WRITE TRACK has no CRC/RNF status bits.
+        const bool sectorError=op!=FaultOperation::Format &&
+            (status==0x08 || status==0x10);
+        const bool writeError=op!=FaultOperation::Read &&
+            (status==0x40 || status==0x20);
+        if(channel>1 || drive>3 || !count || count>1000000 ||
+           !(status==0x04 || sectorError || writeError))return false;
+        commandFault_={channel,drive,op,status,count,0,0,0,0};
+        return true;
+    }
+    void clearCommandFault() {commandFault_=CommandFault{};}
+    const CommandFault& commandFault() const {return commandFault_;}
+    BYTE takeCommandFault(unsigned channel,BYTE command) {
+        auto& f=commandFault_;
+        if(!f.remaining || channel!=f.channel)return 0;
+        const unsigned kind=command&0xf0;
+        const bool match=f.operation==FaultOperation::Read?(kind==0x80 || kind==0x90):
+            f.operation==FaultOperation::Write?(kind==0xa0 || kind==0xb0):kind==0xf0;
+        const unsigned drive=registerValue(channel?0x35:0x1d)&3;
+        if(!match || drive!=f.drive || !mediaReady(channel,drive))return 0;
+        --f.remaining;
+        ++f.injected;
+        f.lastTrack=registerValue(channel?0x31:0x19);
+        f.lastSide=registerValue(channel?0x34:0x1c)&1;
+        f.lastSector=registerValue(channel?0x32:0x1a);
+        // Abort before data movement: no DRQ, no fictional DMA terminal
+        // count, no partial media write. Adapter publishes status/INTRQ.
+        cancelTypeII(channel);
+        cancelTrackWrite(channel);
+        cancelSeek(channel,drive);
+        finishTransfer();
+        return f.status;
+    }
     // Opt-in virtual mechanical time for both FDCs and CPU adapters.
     // Type-II rotation/latency is modeled; per-byte DRQ timing remains future work.
     void enableSeekTiming(bool enable) {seekTimed_=enable;resetSeekTiming();}
@@ -557,6 +603,8 @@ public:
         }
         using std::swap;
         swap(medium(channel,drive),replacement.medium(channel,drive));
+        if(commandFault_.channel==channel && commandFault_.drive==drive)
+            clearCommandFault();
         // Reset per-drive head/rotation on media insertion, and discard
         // deferred force-interrupt state only when this drive was targeted.
         seek_[channel][drive]=SeekState{};
@@ -979,6 +1027,7 @@ public:
     // writers and selected timing mode, but discard every command and
     // partial sector. Never commit a partially transferred write.
     void resetRegisters() {
+        clearCommandFault();
         registers_.fill(0);
         resetSeekTiming();
         transferBuffer_.fill(0);
@@ -1112,6 +1161,8 @@ private:
     // Direct load APIs also invalidate outstanding work on that medium.
     // UI exchangeMedia already does so under the machine bus lock.
     void cancelMediaWork(unsigned channel,unsigned drive) {
+        if(commandFault_.channel==channel && commandFault_.drive==drive)
+            clearCommandFault();
         if(typeIIBusy(channel,drive))cancelTypeII(channel);
         if(lastCompleted_[channel].drive==drive)lastCompleted_[channel]=TypeIIState{};
         if(trackBusy(channel,drive))cancelTrackWrite(channel);
@@ -1193,5 +1244,6 @@ private:
     std::size_t transferOffset_=0,transferPosition_=256,transferLength_=256;
     unsigned transferChannel_=0,transferDrive_=0;
     bool transferWriting_=false;
+    CommandFault commandFault_{};
     BYTE status_=0;
 };
