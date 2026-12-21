@@ -1058,6 +1058,9 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
         if((value&0xf0)==0xf0 &&
            floppy_->beginTrackWrite(1,floppy_->registerLatch(0x35)&3,
                  floppy_->registerValue(0x31),floppy_->registerLatch(0x34)&1)) {
+            // Validate the physical position first, then discard Type-I
+            // completion so TRACK 0 cannot leak into Type-III status.
+            floppy_->cancelSeek(1,floppy_->registerLatch(0x35)&3);
             floppy_->registerLatch(0x30)=0x01;
             floppy_->registerLatch(0x37)=0;
             setExtendedIrqSource(0x40,false);
@@ -1347,6 +1350,7 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
            floppy_->beginTrackWrite(0,floppy_->registerValue(0x1d)&3,
                   floppy_->registerValue(0x19),
                   floppy_->registerValue(0x1c)&1)) {
+            floppy_->cancelSeek(0,floppy_->registerValue(0x1d)&3);
             floppyStatus_=0x01;
             floppyTypeIStatus_=false;
             floppy_->writeRegister(0x1c,floppy_->registerValue(0x1c)&1);
