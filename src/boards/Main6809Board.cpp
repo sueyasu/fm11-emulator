@@ -1045,7 +1045,7 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
         }
         if((value&0xf0)==0xd0) {
             const bool immediate=floppy_->forceInterrupt(1,floppy_->registerLatch(0x35)&3,value);
-            floppy_->registerLatch(0x30)=0;
+            floppy_->registerLatch(0x30)=floppy_->transferStatus();
             floppy_->registerLatch(0x37)=immediate?0x40:0;
             setExtendedIrqSource(0x40,immediate);
             break;
@@ -1053,6 +1053,14 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
         floppy_->cancelForceInterrupt(1);
         if(!floppy_->driveEnabled(1)) {
             floppy_->registerLatch(0x30)=0x80;setExtendedIrqSource(0x40,true);
+            break;
+        }
+        if(((value&0xe0)==0xa0 || (value&0xf0)==0xf0) &&
+           floppy_->writeProtected(1,floppy_->registerValue(0x35)&3)) {
+            floppy_->cancelSeek(1,floppy_->registerValue(0x35)&3);
+            floppy_->finishTransfer();
+            floppy_->registerLatch(0x30)=0x40;
+            setExtendedIrqSource(0x40,true);
             break;
         }
         if(!timedTypeIIDispatch_) {
@@ -1116,6 +1124,7 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
             case 0x60: --floppy_->registerLatch(0x31); break;
             }
             if((value&0x04) && !hasDisk)status=0x80;
+            if(floppy_->writeProtected(1,floppy_->registerValue(0x35)&3))status|=0x40;
         } else if((value&0xf0)==0xc0) {
             const unsigned drive=floppy_->registerLatch(0x35)&3;
             if(!floppy_->beginReadAddress(1,floppy_->registerLatch(0x31),
@@ -1339,7 +1348,7 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
         if((value&0xf0)==0xd0) {
             const bool immediate=floppy_->forceInterrupt(0,
                 floppy_->registerValue(0x1d)&3,value);
-            floppyStatus_=0;
+            floppyStatus_=floppy_->transferStatus();
             floppyTypeIStatus_=false;
             floppyOffset_=256;
             floppyWritePio_=false;
@@ -1351,6 +1360,17 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
         floppy_->cancelForceInterrupt(0);
         if(!floppy_->driveEnabled(0) || ((value&0x80) && !floppy_->motorAvailable(0))) {
             floppyStatus_=0x80;floppyTypeIStatus_=false;floppyOffset_=256;floppyWritePio_=false;setMainIrqSource(0x08,true);
+            break;
+        }
+        if(((value&0xe0)==0xa0 || (value&0xf0)==0xf0) &&
+           floppy_->writeProtected(0,floppy_->registerValue(0x1d)&3)) {
+            floppy_->cancelSeek(0,floppy_->registerValue(0x1d)&3);
+            floppy_->finishTransfer();
+            floppyStatus_=0x40;
+            floppyTypeIStatus_=false;
+            floppyOffset_=256;
+            floppyWritePio_=false;
+            setMainIrqSource(0x08,true);
             break;
         }
         if(!timedTypeIIDispatch_) {
@@ -1526,7 +1546,8 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
             // the selected drive has reached its home position.
             floppyStatus_=((value&0xf0)==0xd0) ? 0 : static_cast<BYTE>(
                 (floppy_->mediaReady(0,floppy_->registerValue(0x1d)&3)?0:0x80) |
-                (floppy_->registerValue(0x19)==0?0x04:0));
+                (floppy_->registerValue(0x19)==0?0x04:0) |
+                (floppy_->writeProtected(0,floppy_->registerValue(0x1d)&3)?0x40:0));
             // Latch completion unconditionally
             // for Type I and force-interrupt commands.
             floppy_->writeRegister(0x1c,floppy_->registerValue(0x1c)|0x40);

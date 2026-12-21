@@ -63,6 +63,15 @@ void Main8088Bus::floppyCommand(BYTE command,unsigned channel)
         floppy_->setIrqLevel(channel,true);
         return;
     }
+    if(((command&0xe0)==0xa0 || (command&0xf0)==0xf0) &&
+       floppy_->writeProtected(channel,selectedDrive)) {
+        floppy_->cancelSeek(channel,selectedDrive);
+        floppy_->finishTransfer();
+        setDmaRequest(channel,false);
+        floppy_->transferError(0x40);
+        floppy_->setIrqLevel(channel,true);
+        return;
+    }
     if(!timedTypeIIDispatch_) {
         if(const BYTE fault=floppy_->takeCommandFault(channel,command)) {
             setDmaRequest(channel,false);
@@ -148,6 +157,8 @@ void Main8088Bus::floppyCommand(BYTE command,unsigned channel)
                 floppy_->writeRegister(base+1,BYTE(floppy_->registerValue(base+1)-1));
             }
         }
+        if((command&0x80)==0 && floppy_->writeProtected(channel,selectedDrive))
+            floppy_->transferError(0x40);
         // The 2HD boot ROM polls FD37 bit 6 after RESTORE/SEEK,
         // including in fast mode. Keep the controller completion
         // latches symmetric for both FDC channels.

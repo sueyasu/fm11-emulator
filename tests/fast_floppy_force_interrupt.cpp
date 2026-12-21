@@ -99,11 +99,78 @@ static int checkFast8088BootRomLatch(unsigned ch) {
     return 0;
 }
 
+// Use a real on-media D88 flag, not the command-local fault injector.
+static std::vector<BYTE> protectedD88(unsigned ch) {
+    std::vector<BYTE> img(0x2b0);
+    img[0x1a]=0x10;
+    img[0x1b]=ch?0x20:0;
+    auto put=[&](std::size_t p,unsigned v,unsigned bytes) {
+        for(unsigned i=0;i<bytes;++i)img[p+i]=BYTE(v>>(8*i));
+    };
+    const unsigned tracks=ch?154:80, sectors=ch?8:16, size=ch?1024:256;
+    for(unsigned t=0;t<tracks;++t) {
+        put(0x20+t*4,img.size(),4);
+        for(unsigned r=1;r<=sectors;++r) {
+            const auto p=img.size();
+            img.resize(p+16+size,0x00);
+            img[p]=BYTE(t/2);img[p+1]=BYTE(t&1);
+            img[p+2]=BYTE(r);img[p+3]=ch?3:1;
+            put(p+4,sectors,2);put(p+14,size,2);
+        }
+    }
+    put(0x1c,img.size(),4);
+    return img;
+}
+template<class Read,class Write>
+static int checkProtected(FloppyDevice& f,unsigned ch,Read read,Write write) {
+    const auto img=protectedD88(ch);
+    auto writable=img;
+    writable[0x1a]=0;
+    if(ch) {f.loadD882hd(img,0);f.loadD882hd(writable,1);}
+    else {f.loadD88(img,0);f.loadD88(writable,1);}
+    const WORD cmd=ch?0xfd30:0xfd18,irq=ch?0xfd37:0xfd1f;
+    const WORD drive=ch?0xfd35:0xfd1d;
+    const BYTE motor=ch?0:0x80;
+    write(drive,motor);
+    write(cmd,0xd0);
+    if((read(cmd)&0x41)!=0x40 || (read(irq)&0xc0))return 1;
+    // The command must fail before asserting DRQ or changing any sector.
+    for(BYTE command:{BYTE(0xa0),BYTE(0xb0),BYTE(0xf0)}) {
+        write(cmd,command);
+        if((read(irq)&0xc0)!=0x40 || (read(cmd)&0x43)!=0x40)return 2;
+    }
+    if((ch?f.image2hd():f.image2d())!=img)return 3;
+    if(ch?f.dirty2hd():f.dirty2d())return 4;
+    write(drive,motor|1);
+    write(cmd,0xd0);
+    if(read(cmd)&0x40)return 5;
+    f.advanceSeekNanoseconds(FloppyDevice::miniSpinupDelayNs);
+    if(!f.armCommandFault(ch,1,FloppyDevice::FaultOperation::Write,0x40,1))
+        return 6;
+    write(cmd,0xd0);
+    if((read(cmd)&0x40) || f.commandFault().remaining!=1)return 7;
+    write(cmd,0xa0);
+    if((read(cmd)&0x40)==0 || f.commandFault().remaining!=0)return 8;
+    return 0;
+}
+
 int main() {
     for(unsigned ch=0;ch<2;++ch) {
         if(int r=check6809(ch))return 10+ch*10+r;
         if(int r=check8088(ch))return 40+ch*10+r;
         if(int r=checkFast8088BootRomLatch(ch))return 60+ch*10+r;
+    }
+    for(bool timed:{false,true})for(unsigned ch=0;ch<2;++ch) {
+        auto f=std::make_shared<FloppyDevice>();
+        f->enableHardwareControl(true);
+        Main6809Board b;
+        b.setFloppyDevice(f);b.reset();f->enableSeekTiming(timed);
+        if(int r=checkProtected(*f,ch,[&](WORD p){return b.readCpu(p);},
+                             [&](WORD p,BYTE v){b.writeCpu(p,v);}))return 90+r;
+        Main8088Bus bus;
+        bus.setFloppyDevice(f);bus.reset();f->enableSeekTiming(timed);
+        if(int r=checkProtected(*f,ch,[&](WORD p){return bus.readIo(p);},
+                             [&](WORD p,BYTE v){bus.writeIo(p,v);}))return 100+r;
     }
     FloppyDevice device;
     device.forceInterrupt(0,0,0xd1);
