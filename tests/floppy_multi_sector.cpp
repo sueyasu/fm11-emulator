@@ -162,11 +162,12 @@ static bool checkDmaEdge(unsigned ch,bool timed,unsigned count,bool writing,bool
     cpu->writeCpu(cmd,writing?0xa0:0x80);
     if(timed)m.advanceTimeNanoseconds(500000000);
     const bool error=wrongDirection || (writing && count<256);
+    const BYTE lines=cpu->readCpu(irq);
     const BYTE status=cpu->readCpu(cmd);
     const BYTE dma=cpu->readCpu(ctl);
     const unsigned left=(unsigned(cpu->readCpu(cnt))<<8)|cpu->readCpu(cnt+1);
     const unsigned next=(unsigned(cpu->readCpu(addr))<<8)|cpu->readCpu(addr+1);
-    if(!(cpu->readCpu(irq)&0x40) || status!=(error?4:0) ||
+    if(!(lines&0x40) || status!=(error?4:0) ||
        (dma&0xc0)!=(error?0x40:0x80) ||
        left!=(error?count:0) || next!=0x4000+(error?0:count))return false;
     const auto& raw=ch?f->raw2hd():f->raw2d();

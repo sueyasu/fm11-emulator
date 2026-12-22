@@ -217,7 +217,53 @@ public:
                 "setm HEXADDR BYTE ..., setmp PHYSADDR BYTE ..., "
                 "b HEXADDR, bl, bc [HEXADDR], w r|w|rw HEXADDR, wp r|w|rw PHYSADDR, wl, wc [HEXADDR], wpc [PHYSADDR], "
                 "wi r|w|rw PORT, wil, wic [PORT], "
-                "log start FILE, log stop, log status\n";
+                "log start FILE, log stop, log status, fdd fault ...\n";
+            if(command=="fdd") {
+                const std::string usage=
+                    "Usage: fdd fault status | clear | 2d|2hd DRIVE read|write|format "
+                    "crc|rnf|lost|protect|writefault COUNT\n";
+                if(args.size()<3 || args[1]!="fault")return usage;
+                // Unlike guest I/O, diagnostics must not read/acknowledge FDC
+                // status registers. Serialize against the CPU and disk clocks.
+                auto lock=m_.lockMainBus();
+                auto f=m_.systemBoard().floppyDevice();
+                if(args.size()==3 && args[2]=="clear") {
+                    f->clearCommandFault();
+                    return "FDD fault cleared.\n";
+                }
+                if(args.size()==3 && args[2]=="status") {
+                    const auto& rule=f->commandFault();
+                    if(!rule.status)return "FDD fault: off\n";
+                    using Op=FloppyDevice::FaultOperation;
+                    std::ostringstream out;
+                    out<<"FDD fault: "<<(rule.channel?"2hd":"2d")
+                       <<" drive="<<rule.drive<<" "
+                       <<(rule.operation==Op::Read?"read":rule.operation==Op::Write?"write":"format")
+                       <<" status=$"<<hex(rule.status,2)
+                       <<" remaining="<<rule.remaining<<" injected="<<rule.injected;
+                    if(rule.injected)out<<" last C/H/R="<<rule.lastTrack<<"/"
+                                        <<rule.lastSide<<"/"<<rule.lastSector;
+                    return out.str()+"\n";
+                }
+                if(args.size()!=7 || (args[2]!="2d" && args[2]!="2hd"))return usage;
+                using Op=FloppyDevice::FaultOperation;
+                const auto drive=count(args[3]),n=count(args[6]);
+                if(drive>3 || !n || n>1000000)return usage;
+                Op op;
+                if(args[4]=="read")op=Op::Read;
+                else if(args[4]=="write")op=Op::Write;
+                else if(args[4]=="format")op=Op::Format;
+                else return usage;
+                BYTE status=0;
+                if(args[5]=="crc")status=0x08;
+                else if(args[5]=="rnf")status=0x10;
+                else if(args[5]=="lost")status=0x04;
+                else if(args[5]=="protect")status=0x40;
+                else if(args[5]=="writefault")status=0x20;
+                if(!f->armCommandFault(args[2]=="2hd",unsigned(drive),op,status,unsigned(n)))
+                    return "Invalid FDD command/error combination.\n";
+                return "FDD fault armed.\n";
+            }
             if(command=="log") {
                 if(args.size()==2 && args[1]=="status")
                     return log_.is_open()?"Logging: "+file_+"\n":"Logging: off\n";

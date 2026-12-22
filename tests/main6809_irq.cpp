@@ -78,8 +78,8 @@ bool extendedAggregationAndAck()
     if (b.irqPending()) return false;
     b.writeCpu(0xfd2c, 0x01);
     if (b.readCpu(0xfd03) != 0x20 || !b.irqPending()) return false;
-    if (b.readCpu(0xfd2c) != 0x01) return false;
-    // FD2C read clears the visible latch; the device's pending source remains.
+    if (b.readCpu(0xfd2c) != 0xfe) return false;
+    // FD2C reads the active-low level without acknowledging the device.
     if (b.readCpu(0xfd03) != 0x20) return false;
     b.setExtendedIrqSource(0x01, false);
     return b.readCpu(0xfd03) == 0 && !b.irqPending();
@@ -92,7 +92,7 @@ bool extendedAsymmetricMasks()
     for (unsigned mask = 0; mask < 256; ++mask) {
         b.writeCpu(0xfd2c, BYTE(mask));
         const bool enabled = (mask & 0x08) != 0;
-        if (b.readCpu(0xfd2c) != (enabled ? 0x40 : 0) ||
+        if (b.readCpu(0xfd2c) != (enabled ? 0xbf : 0xff) ||
             b.readCpu(0xfd03) != (enabled ? 0x20 : 0) ||
             b.irqPending() != enabled) return false;
     }
@@ -101,7 +101,7 @@ bool extendedAsymmetricMasks()
     for (unsigned mask = 0; mask < 256; ++mask) {
         b.writeCpu(0xfd2c, BYTE(mask));
         const bool enabled = (mask & 0xe0) != 0;
-        if (b.readCpu(0xfd2c) != (enabled ? 0x80 : 0) ||
+        if (b.readCpu(0xfd2c) != (enabled ? 0x7f : 0xff) ||
             b.readCpu(0xfd03) != (enabled ? 0x20 : 0) ||
             b.irqPending() != enabled) return false;
     }
@@ -116,7 +116,7 @@ bool hddGatedByFdC2()
     b.writeCpu(0xfd2c, 0xff);
     if (b.irqPending()) return false;
     b.writeCpu(0xfdc2, 0x80);
-    if (b.readCpu(0xfd2c) != 0x04 || !b.irqPending()) return false;
+    if (b.readCpu(0xfd2c) != 0xfb || !b.irqPending()) return false;
     b.writeCpu(0xfdc2, 0);
     return !b.irqPending();
 }
@@ -130,7 +130,7 @@ bool resetClearsIrqState()
     b.setExtendedIrqSource(1, true);
     b.reset();
     return !b.irqPending() && b.readCpu(0xfd03) == 0 &&
-           b.readCpu(0xfd2c) == 0;
+           b.readCpu(0xfd2c) == 0xff;
 }
 } // namespace
 

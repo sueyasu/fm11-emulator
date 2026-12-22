@@ -62,8 +62,8 @@ int main() {
     cpu->bus().writeIo(0xfd1c,0); // head 0
     cpu->bus().writeIo(0x1a,0); // unmask CH0
     cpu->bus().writeIo(0xfd18,0x80); // read sector
-    if(cpu->bus().readIo(0xfd18)!=0 ||
-       (cpu->bus().readIo(0xfd1f)&0x40)==0 ||
+    if((cpu->bus().readIo(0xfd1f)&0x40)==0 ||
+       cpu->bus().readIo(0xfd18)!=0 ||
        cpu->bus().readRam(0x4000)!=0x12 ||
        cpu->bus().readRam(0x4001)!=0x34) {
         std::fputs("FAIL: standard ROM 2D sector READ with drive control bits\n",stderr);

@@ -21,10 +21,72 @@ public:
     }
     void setTimingTrace(std::function<void(const std::string&)> cb) { timingTrace_=std::move(cb); }
     void traceTiming(const std::string& msg) const { if(timingTrace_)timingTrace_(msg); }
+    // Diagnostic-only command fault, disabled by default. One rule shared
+    // across both CPU adapters; access under the main-bus lock.
+    enum class FaultOperation { Read, Write, Format };
+    struct CommandFault {
+        unsigned channel=0,drive=0;
+        FaultOperation operation=FaultOperation::Read;
+        BYTE status=0;
+        unsigned remaining=0,injected=0;
+        unsigned lastTrack=0,lastSide=0,lastSector=0;
+    };
+    bool armCommandFault(unsigned channel,unsigned drive,FaultOperation op,
+                         BYTE status,unsigned count) {
+        // Type II: CRC/RNF/lost data; write adds WP/write fault.
+        // Type III WRITE TRACK has no CRC/RNF status bits.
+        const bool sectorError=op!=FaultOperation::Format &&
+            (status==0x08 || status==0x10);
+        const bool writeError=op!=FaultOperation::Read &&
+            (status==0x40 || status==0x20);
+        if(channel>1 || drive>3 || !count || count>1000000 ||
+           !(status==0x04 || sectorError || writeError))return false;
+        commandFault_={channel,drive,op,status,count,0,0,0,0};
+        return true;
+    }
+    void clearCommandFault() {commandFault_=CommandFault{};}
+    const CommandFault& commandFault() const {return commandFault_;}
+    BYTE takeCommandFault(unsigned channel,BYTE command) {
+        auto& f=commandFault_;
+        if(!f.remaining || channel!=f.channel)return 0;
+        const unsigned kind=command&0xf0;
+        const bool match=f.operation==FaultOperation::Read?(kind==0x80 || kind==0x90):
+            f.operation==FaultOperation::Write?(kind==0xa0 || kind==0xb0):kind==0xf0;
+        const unsigned drive=registerValue(channel?0x35:0x1d)&3;
+        if(!match || drive!=f.drive || !mediaReady(channel,drive))return 0;
+        --f.remaining;
+        ++f.injected;
+        f.lastTrack=registerValue(channel?0x31:0x19);
+        f.lastSide=registerValue(channel?0x34:0x1c)&1;
+        f.lastSector=registerValue(channel?0x32:0x1a);
+        // Abort before data movement: no DRQ, no fictional DMA terminal
+        // count, no partial media write. Adapter publishes status/INTRQ.
+        cancelTypeII(channel);
+        cancelTrackWrite(channel);
+        cancelSeek(channel,drive);
+        finishTransfer();
+        return f.status;
+    }
     // Opt-in virtual mechanical time for both FDCs and CPU adapters.
     // Type-II rotation/latency is modeled; per-byte DRQ timing remains future work.
     void enableSeekTiming(bool enable) {seekTimed_=enable;resetSeekTiming();}
     bool seekTimingEnabled() const {return seekTimed_;}
+    // CPU adapters and low-level fixtures may select compatibility explicitly.
+    // The frontend applies MachineConfig (strict hardware control by default).
+    void enableHardwareControl(bool enable) {
+        hardwareControl_=enable;
+        miniSpinupNs_=enable && seekTimed_ && miniMotorEnabled()?miniSpinupDelayNs:0;
+    }
+    bool hardwareControlEnabled() const {return hardwareControl_;}
+    static constexpr std::uint64_t miniSpinupDelayNs=300000000ULL;
+    bool motorAvailable(unsigned ch) const {
+        return ch || !hardwareControl_ || miniMotorEnabled();
+    }
+    bool mediaReady(unsigned ch,unsigned drive) const {
+        return motorAvailable(ch) && (!hardwareControl_ || driveEnabled(ch)) &&
+               (ch || !hardwareControl_ || !miniSpinupNs_) &&
+               (ch?has2hd(drive):has2d(drive));
+    }
     void resetSeekTiming() {
         for(auto& bank:seek_)for(auto& s:bank)s=SeekState{};
         for(unsigned ch=0;ch<2;++ch)
@@ -35,6 +97,8 @@ public:
         typeIIResult_.fill(0);
         tracks_.fill(TrackWriteState{});
         force_.fill(ForceInterruptState{});
+        immediateIrq_.fill(false);
+        miniSpinupNs_=hardwareControl_ && seekTimed_ && miniMotorEnabled()?miniSpinupDelayNs:0;
     }
     bool beginTypeI(unsigned channel,unsigned drive,BYTE command) {
         if(!seekTimed_ || channel>1 || drive>3 || (command&0x80))return false;
@@ -54,7 +118,10 @@ public:
         s.target=target;
         s.updateTrack=(kind==0 || (command&0x10)!=0);
         s.pending=true;s.complete=false;
-        s.remainingNs=(std::uint64_t(std::max(1u,distance))*stepMs[command&3]+15)*1000000ULL;
+        s.remainingNs=(std::uint64_t(std::max(1u,distance))*stepMs[command&3]/(channel?2:1)+15)*1000000ULL;
+        // Type-I stepping may overlap the provisional spindle startup.
+        if(!channel && hardwareControl_ && miniMotorEnabled())
+            s.remainingNs=std::max(s.remainingNs,miniSpinupNs_);
         if(channel==0){registers_[0x1c]&=0x01;registers_[0x1f]=0;}
         else {registers_[0x30]=0x01;registers_[0x37]=0;}
         if(commandWake_)commandWake_();
@@ -66,7 +133,7 @@ public:
     }
     bool indexPulse(unsigned ch,unsigned drive) const {
         return ch<2 && drive<4 && seekTimed_ &&
-               (ch==0?has2d(drive):has2hd(drive)) &&
+               mediaReady(ch,drive) &&
                rotationNs_[ch][drive]<2000000ULL;
     }
     bool beginTypeII(unsigned ch,unsigned drive,unsigned track,unsigned side,
@@ -94,7 +161,7 @@ public:
             unsigned((shifted*n+rev-1)/rev)%n+1:sector;
         t.addressSector=chosen;
         std::size_t offset=0;
-        if(!sectorOffset(ch,track,side,chosen,drive,offset)) {
+        if(!driveEnabled(ch) || !sectorOffset(ch,track,side,chosen,drive,offset)) {
             t.remainingNs=5*rev; // Record Not Found after five revolutions
             traceTiming("begin ch="+std::to_string(ch)+" d="+std::to_string(drive)+
                 " C="+std::to_string(track)+" H="+std::to_string(side)+
@@ -102,16 +169,15 @@ public:
         } else {
             const auto count=std::uint64_t(disk.sectorsPerTrack);
             const auto idPhase=((std::uint64_t(chosen-1)*rev)/count+rev/64)%rev;
-            const auto search=(idPhase+rev-rotationNs_[ch][drive])%rev;
+            const auto spinup=!ch && hardwareControl_?miniSpinupNs_:0;
+            const auto search=spinup+(idPhase+rev-rotationNs_[ch][drive])%rev;
             const auto bytes=address?6:sectorLength(ch,track,side,chosen,drive);
-            // FM-11's 2HD C0/H0 is a 26x128-byte single-density
-            // boot track (250 kbps). The remaining 2HD tracks are
-            // 500 kbps MFM. The original 6809 ROM reads C0/H0 by PIO,
-            // so 16us DRQ there would make an otherwise valid boot fail.
-            const auto bitrate=(ch==1 && track==0 && side==0 &&
-                                disk.sectorsPerTrack==26 &&
-                                (address || bytes==128))?250000ULL:
-                                (ch?500000ULL:250000ULL);
+            // Legacy mode retains geometry-derived timing. Hardware
+            // mode uses DDEN (fixed MFM on the mini card) / FD34 bit 6.
+            const auto bitrate=hardwareControl_?
+                (ch && sectorMfm(ch,track,side,chosen,drive)?500000ULL:250000ULL):
+                ((ch==1 && track==0 && side==0 && disk.sectorsPerTrack==26 &&
+                  (address || bytes==128))?250000ULL:(ch?500000ULL:250000ULL));
             const auto transfer=(std::uint64_t(bytes)*8*1000000000ULL+bitrate-1)/bitrate;
             t.remainingNs=search;
             t.transferNs=transfer;
@@ -136,6 +202,9 @@ public:
         cancelTrackWrite(ch);
         cancelSeek(ch,drive);
         finishTransfer();
+        // D0 on an idle FDC exposes the Type-I write-protect input.
+        // Preserve the pre-existing force-interrupt latch/IRQ behavior.
+        if(command==0xd0 && writeProtected(ch,drive))status_=0x40;
         auto& q=force_[ch];
         q=ForceInterruptState{};
         q.drive=drive;
@@ -144,12 +213,13 @@ public:
         // Immediate INTRQ is published by the issuing CPU adapter.
         // Do not leave a second deferred event that could re-assert IRQ.
         q.irq=false;
-        q.lastReady=ch?has2hd(drive):has2d(drive);
+        immediateIrq_[ch]=(command&8)!=0;
+        q.lastReady=mediaReady(ch,drive);
         if(commandWake_)commandWake_();
         return (command&0x08)!=0;
     }
     void cancelForceInterrupt(unsigned ch) {
-        if(ch<2)force_[ch]=ForceInterruptState{};
+        if(ch<2) {force_[ch]=ForceInterruptState{};immediateIrq_[ch]=false;}
     }
     bool forceInterruptPending(unsigned ch) const {
         return ch<2 && force_[ch].irq;
@@ -165,7 +235,7 @@ public:
         if(seekTimed_ || ch>1)return false;
         auto& q=force_[ch];
         if(!q.armed)return false;
-        const bool ready=ch?has2hd(q.drive):has2d(q.drive);
+        const bool ready=mediaReady(ch,q.drive);
         const bool changed=ready!=q.lastReady;
         const bool readyDown=changed && !ready && (q.mask&0x02);
         const bool readyUp=changed && ready && (q.mask&0x01);
@@ -181,13 +251,14 @@ public:
     // The medium is updated only after the complete stream arrives.
     bool beginTrackWrite(unsigned ch,unsigned drive,unsigned track,unsigned side) {
         if(!seekTimed_ || ch>1 || drive>3 || side>1 ||
-           !(ch?has2hd(drive):has2d(drive)) ||
-           seek_[ch][drive].pending || seek_[ch][drive].head!=track)return false;
+           !driveEnabled(ch) || !mediaReady(ch,drive) ||
+           seek_[ch][drive].pending || seek_[ch][drive].head!=track ||
+           !formatDensityAllowed(ch,track,side,drive))return false;
         if(beforeCommand_)beforeCommand_();
         auto& t=tracks_[ch];
         t=TrackWriteState{};
         t.active=true;t.drive=drive;t.track=track;t.side=side;
-        t.length=ch?10900u:6400u;
+        t.length=trackWriteLength(ch);
         t.bytes.reserve(t.length);
         t.ready=true; // first DRQ begins with the write data interval
         traceTiming("WRITE TRACK begin ch="+std::to_string(ch)+
@@ -195,6 +266,16 @@ public:
             " bytes="+std::to_string(t.length));
         if(commandWake_)commandWake_();
         return true;
+    }
+    bool formatDensityAllowed(unsigned ch,unsigned track,unsigned side,unsigned drive) const {
+        if(!hardwareControl_)return true;
+        if(!mediaReady(ch,drive))return false;
+        return !ch || standardMfm()!=
+            (medium(ch,drive).slotSize==256 && track==0 && side==0);
+    }
+    unsigned trackWriteLength(unsigned ch) const {
+        // Retain legacy formatter byte budget; FM has half the MFM rate.
+        return ch?(hardwareControl_ && !standardMfm()?5450u:10900u):6400u;
     }
     bool trackBusy(unsigned ch,unsigned drive) const {
         return ch<2 && tracks_[ch].active && tracks_[ch].drive==drive;
@@ -297,7 +378,7 @@ public:
     // the machine scheduler to service hardware DMA even when one CPU
     // instruction spans multiple disk byte times.
     std::uint64_t nextTypeIIEventNanoseconds() const {
-        std::uint64_t next=UINT64_MAX;
+        std::uint64_t next=miniSpinupNs_?miniSpinupNs_:UINT64_MAX;
         for(const auto& t:typeII_) {
             if(!t.pending)continue;
             next=std::min(next,t.remainingNs);
@@ -311,7 +392,7 @@ public:
         }
         for(unsigned ch=0;ch<2;++ch) {
             const auto& q=force_[ch];
-            if(q.armed && (q.mask&0x04)) {
+            if(q.armed && (q.mask&0x04) && (!hardwareControl_ || mediaReady(ch,q.drive))) {
                 const auto rev=revolutionNanoseconds(ch);
                 next=std::min(next,rev-rotationNs_[ch][q.drive]);
             }
@@ -329,10 +410,11 @@ public:
     }
     std::uint64_t nextDiskEventNanoseconds() const {
         auto next=nextTypeIIEventNanoseconds();
+        if(miniSpinupNs_)next=std::min(next,miniSpinupNs_);
         for(unsigned ch=0;ch<2;++ch) {
             const auto& q=force_[ch];
             if(q.armed) {
-                const bool ready=ch?has2hd(q.drive):has2d(q.drive);
+                const bool ready=mediaReady(ch,q.drive);
                 if(ready!=q.lastReady)next=0;
             }
         }
@@ -380,14 +462,18 @@ public:
     }
     void advanceSeekNanoseconds(std::uint64_t ns) {
         if(!seekTimed_ || !ns)return;
+        const auto spinup=miniSpinupNs_;
+        miniSpinupNs_-=std::min(ns,miniSpinupNs_);
         for(unsigned ch=0;ch<2;++ch) {
+            const auto rotationElapsed=ch || !hardwareControl_?ns:
+                (miniMotorEnabled()?ns-std::min(ns,spinup):0);
             const auto rev=revolutionNanoseconds(ch);
             auto& q=force_[ch];
             if(q.armed) {
-                const bool ready=ch?has2hd(q.drive):has2d(q.drive);
+                const bool ready=mediaReady(ch,q.drive);
                 const bool changed=ready!=q.lastReady;
-                const bool index=(q.mask&0x04) &&
-                    ns>=rev-rotationNs_[ch][q.drive];
+                const bool index=(q.mask&0x04) && (!hardwareControl_ || ready) &&
+                    rotationElapsed>=rev-rotationNs_[ch][q.drive];
                 const bool readyDown=changed && !ready && (q.mask&0x02);
                 const bool readyUp=changed && ready && (q.mask&0x01);
                 if(index || readyDown || readyUp) {
@@ -397,7 +483,7 @@ public:
                 q.lastReady=ready;
             }
             for(unsigned d=0;d<4;++d)
-                rotationNs_[ch][d]=(rotationNs_[ch][d]+ns%rev)%rev;
+                rotationNs_[ch][d]=(rotationNs_[ch][d]+rotationElapsed%rev)%rev;
             auto& t=typeII_[ch];
             if(t.pending) {
                 if(t.transferring && t.bytePaced && t.bytePeriodNs) {
@@ -458,7 +544,8 @@ public:
         if(s.pending)return 0x01;
         return BYTE((s.head==0?0x04:0) |
               (indexPulse(ch,drive)?0x02:0) |
-              ((ch==0?has2d(drive):has2hd(drive))?0:0x80));
+              (mediaReady(ch,drive)?0:0x80) |
+              (writeProtected(ch,drive)?0x40:0));
     }
     // The controller drive-select bits address independent inserted media.
     void setMountedDrive(unsigned drive) {
@@ -469,6 +556,12 @@ public:
     bool present(unsigned drive) const {return drive<4 && !media2hd_[drive].raw.empty();}
     unsigned sectorsPerTrack(unsigned channel,unsigned drive=0) const {
         return channel<2 && drive<4?medium(channel,drive).sectorsPerTrack:0;
+    }
+    // D88 header byte 1Ah, bit 4 is the physical write-protect flag.
+    bool writeProtected(unsigned ch,unsigned drive) const {
+        if(ch>1 || drive>3)return false;
+        const auto& disk=medium(ch,drive);
+        return disk.d88.size()>0x1a && (disk.d88[0x1a]&0x10);
     }
     bool has2d(unsigned drive=0) const {return drive<4 && !media2d_[drive].raw.empty();}
     bool has2hd(unsigned drive=0) const {return drive<4 && !media2hd_[drive].raw.empty();}
@@ -520,6 +613,8 @@ public:
         }
         using std::swap;
         swap(medium(channel,drive),replacement.medium(channel,drive));
+        if(commandFault_.channel==channel && commandFault_.drive==drive)
+            clearCommandFault();
         // Reset per-drive head/rotation on media insertion, and discard
         // deferred force-interrupt state only when this drive was targeted.
         seek_[channel][drive]=SeekState{};
@@ -540,6 +635,7 @@ public:
         disk.slotSize=256;
         disk.offsets.assign(40u*2*16,0);
         disk.lengths.assign(disk.offsets.size(),256);
+        disk.mfm.assign(disk.offsets.size(),true);
         disk.dirty=false;
         if(commandWake_)commandWake_();
     }
@@ -571,6 +667,8 @@ public:
         disk.offsets.assign(77u*2*disk.sectorsPerTrack,0);
         disk.lengths.assign(disk.offsets.size(),disk.slotSize);
         if(compact)std::fill_n(disk.lengths.begin(),26,128);
+        disk.mfm.assign(disk.offsets.size(),true);
+        if(compact)std::fill_n(disk.mfm.begin(),26,false);
         disk.dirty=false;
         if(commandWake_)commandWake_();
     }
@@ -622,6 +720,7 @@ public:
         std::vector<bool> seen(std::size_t(tracks)*2*sectorsPerTrack);
         std::vector<std::size_t> offsets(seen.size());
         std::vector<unsigned> lengths(seen.size(),sectorSize);
+        std::vector<bool> mfm(seen.size(),true);
         for(unsigned trackIndex=0;trackIndex<tracks*2;++trackIndex) {
             const auto trackStart=le32(0x20+trackIndex*4);
             if(!trackStart)continue;
@@ -646,6 +745,7 @@ public:
                     throw std::invalid_argument(is2hd?
                         "D88 sector layout is not FM-11 2HD":
                         "D88 sector layout is not FM-11 2D");
+                const bool sectorIsMfm=(d88[cursor+6]&0x40)==0;
                 cursor+=16;
                 if(length>d88.size()-cursor)
                     throw std::invalid_argument("D88 sector data is truncated");
@@ -654,6 +754,7 @@ public:
                 seen[idx]=true;
                 offsets[idx]=cursor;
                 lengths[idx]=length;
+                mfm[idx]=sectorIsMfm;
                 std::copy_n(d88.begin()+cursor,length,raw.begin()+idx*sectorSize);
                 cursor+=length;
             }
@@ -669,6 +770,7 @@ public:
         disk.d88=d88;
         disk.offsets=std::move(offsets);
         disk.lengths=std::move(lengths);
+        disk.mfm=std::move(mfm);
     }
 
     // Decode WD17xx WRITE TRACK fields: zero sync, FE C/H/R/N F7
@@ -681,11 +783,16 @@ public:
                      const std::vector<BYTE>& stream) {
         if(channel>1 || drive>3 || side>1)return false;
         auto& disk=medium(channel,drive);
-        if(disk.raw.empty() || track>=(channel==0?40u:77u))return false;
+        if(writeProtected(channel,drive) || disk.raw.empty() || track>=(channel==0?40u:77u))return false;
         const unsigned sectors=disk.sectorsPerTrack;
         const unsigned size=(channel==1 && disk.slotSize==256 && track==0 && side==0)
                            ?128:disk.slotSize;
         if(size!=128 && size!=256 && size!=1024)return false;
+        const bool formatMfm=!(channel==1 && size==128);
+        // Only the known FM-11 geometries can be serialized by the current
+        // RAW/D88 backend. Do not silently format an unsupported density.
+        if(hardwareControl_ && (!mediaReady(channel,drive) ||
+            (channel && standardMfm()!=formatMfm)))return false;
         const BYTE n=size==128?0:size==256?1:3;
         std::vector<std::vector<BYTE>> payloads(sectors);
         std::vector<bool> seen(sectors,false);
@@ -723,7 +830,10 @@ public:
         }
 
         auto newLengths=disk.lengths;
-        for(unsigned id=0;id<sectors;++id)newLengths[trackBase+id]=size;
+        auto newMfm=disk.mfm;
+        for(unsigned id=0;id<sectors;++id) {
+            newLengths[trackBase+id]=size;newMfm[trackBase+id]=formatMfm;
+        }
         std::vector<BYTE> newD88;
         std::vector<std::size_t> newOffsets=disk.offsets;
         if(!disk.d88.empty()) {
@@ -748,7 +858,7 @@ public:
                     newD88[header+1]=BYTE(t&1);
                     newD88[header+2]=BYTE(id+1);
                     newD88[header+3]=BYTE(len==128?0:len==256?1:3);
-                    newD88[header+6]=BYTE(channel==1 && t==0?0x40:0);
+                    newD88[header+6]=BYTE(newMfm[idx]?0:0x40);
                     put16(header+4,sectors);
                     put16(header+14,len);
                     newOffsets[idx]=newD88.size();
@@ -767,6 +877,7 @@ public:
         disk.raw=std::move(newRaw);
         disk.d88=std::move(newD88);
         disk.lengths=std::move(newLengths);
+        disk.mfm=std::move(newMfm);
         disk.offsets=std::move(newOffsets);
         disk.dirty=true;
         return true;
@@ -781,8 +892,18 @@ public:
         const unsigned tracks=channel==0?40:77;
         if(disk.raw.empty() || track>=tracks || sector<1 ||
            sector>disk.sectorsPerTrack)return false;
+        if(hardwareControl_ && (!motorAvailable(channel) ||
+            !driveEnabled(channel) ||
+            sectorMfm(channel,track,side,sector,drive)!=(channel?standardMfm():true)))
+            return false;
         offset=((track*2+(side&1))*disk.sectorsPerTrack+(sector-1))*disk.slotSize;
         return true;
+    }
+    bool sectorMfm(unsigned channel,unsigned track,unsigned side,unsigned sector,unsigned drive=0) const {
+        const auto& disk=medium(channel,drive);
+        if(!sector)return true;
+        const auto idx=(std::size_t(track)*2+(side&1))*disk.sectorsPerTrack+sector-1;
+        return idx>=disk.mfm.size() || disk.mfm[idx];
     }
     std::size_t sectorLength(unsigned channel,unsigned track=0,unsigned side=0,
                              unsigned sector=1,unsigned drive=0) const {
@@ -811,6 +932,7 @@ public:
     void setSectorWriter(SectorWriter writer) {sectorWriter_=std::move(writer);}
     bool writeSector(unsigned channel,std::size_t offset,const BYTE* bytes,unsigned drive=0) {
         if(channel>1 || drive>3 || !bytes) {status_=0x10;return false;}
+        if(writeProtected(channel,drive)) {status_=0x40;return false;}
         const auto& disk=medium(channel,drive);
         if(!disk.slotSize || offset%disk.slotSize || offset>=disk.raw.size()) {
             status_=0x10;return false;
@@ -846,10 +968,77 @@ public:
     // Command and data ports are dispatched separately by DMA adapters.
     BYTE registerValue(unsigned reg) const {return registers_.at(reg);}
     void writeRegister(unsigned reg,BYTE value) {registers_.at(reg)=value;}
+    BYTE& registerLatch(unsigned reg) {return registers_.at(reg);}
+    bool driveEnabled(unsigned ch) const {return !(registers_[ch?0x35:0x1d]&0x40);}
+    bool miniMotorEnabled() const {return registers_[0x1d]&0x80;}
+    bool standardMfm() const {return registers_[0x34]&0x40;}
+    bool standardReset() const {return registers_[0x34]&0x80;}
+    bool irqLevel(unsigned ch) const {return registers_[ch?0x37:0x1f]&0x40;}
+    void setIrqLevel(unsigned ch,bool level) {
+        auto& latch=registers_[ch?0x37:0x1f];
+        latch=BYTE((latch&~0x40)|(level?0x40:0));
+        if(!ch)registers_[0x1c]=BYTE((registers_[0x1c]&1)|(level?0x40:0));
+    }
+    void acknowledgeStatus(unsigned ch) {
+        if(!immediateIrq_[ch])setIrqLevel(ch,false);
+    }
+    BYTE interfaceStatus(unsigned ch) const {
+        const bool drq=typeIIBytePaced(ch)?typeIIByteReady(ch):
+            (trackByteReady(ch) || (transferChannel_==ch && (status_&2)));
+        return BYTE((ch?0:registers_[0x1c]&1)|(irqLevel(ch)?0x40:0)|(drq?0x80:0));
+    }
+    BYTE standardSense() const {
+        // RDY0..3 retain the established positive convention; DSNS
+        // is not yet known. Fujitsu's 8088 disk BIOS interprets bit 7
+        // high as the 256-byte-sector standard disk type; low selects
+        // 128 bytes and truncates DMA for our supported 2HD media.
+        // The actual electrical meaning for other drive types and the
+        // deselected/empty state remains unknown; preserve idle high.
+        BYTE value=0xc0;
+        for(unsigned d=0;d<4;++d)if(has2hd(d))value|=BYTE(1u<<d);
+        return value;
+    }
+    void writeInterface(unsigned reg,BYTE value) {
+        if(reg==0x1c) {
+            registers_[reg]=BYTE((registers_[reg]&0x40)|(value&1));
+            return;
+        }
+        if(reg==0x1d) {
+            const bool changed=bool(value&0x80)!=miniMotorEnabled();
+            registers_[reg]=value;
+            if(hardwareControl_ && changed) {
+                miniSpinupNs_=seekTimed_ && miniMotorEnabled()?miniSpinupDelayNs:0;
+                if(miniMotorEnabled())rotationNs_[0].fill(0);
+                else if(typeII_[0].pending || tracks_[0].active ||
+                        (transferChannel_==0 && transferPosition_<transferLength_)) {
+                    cancelTypeII(0);cancelTrackWrite(0);
+                    if(transferChannel_==0) {finishTransfer();status_=0x80;}
+                    setIrqLevel(0,true);
+                }
+                if(commandWake_)commandWake_();
+            }
+            return;
+        }
+        if(reg==0x35) {registers_[reg]=value;return;}
+        if(reg!=0x34)return;
+        const bool resetEdge=!(registers_[reg]&0x80) && (value&0x80);
+        registers_[reg]=value;
+        if(resetEdge) {
+            cancelTypeII(1);cancelTrackWrite(1);cancelForceInterrupt(1);
+            for(unsigned d=0;d<4;++d)cancelSeek(1,d);
+            if(transferChannel_==1) {
+                finishTransfer();transferLength_=transferPosition_=0;
+                transferWriting_=false;status_=0;
+            }
+            for(unsigned r=0x30;r<=0x33;++r)registers_[r]=0;
+            setIrqLevel(1,false);
+        }
+    }
     // Whole-controller RESET: preserve mounted media, dirty flags, host
     // writers and selected timing mode, but discard every command and
     // partial sector. Never commit a partially transferred write.
     void resetRegisters() {
+        clearCommandFault();
         registers_.fill(0);
         resetSeekTiming();
         transferBuffer_.fill(0);
@@ -880,7 +1069,7 @@ public:
         transferChannel_=channel;transferDrive_=drive;
         transferWriting_=false;transferLength_=0;transferPosition_=0;
         std::size_t off=0;
-        if(!sectorOffset(channel,track,side,sector,drive,off)) {
+        if(!driveEnabled(channel) || !sectorOffset(channel,track,side,sector,drive,off)) {
             status_=0x10;return false;
         }
         const auto len=sectorLength(channel,track,side,sector,drive);
@@ -896,6 +1085,8 @@ public:
             for(unsigned j=0;j<8;++j)
                 crc=std::uint16_t((crc<<1)^((crc&0x8000)?0x1021:0));
         };
+        if(hardwareControl_ && sectorMfm(channel,track,side,sector,drive))
+            for(unsigned i=0;i<3;++i)add(0xa1);
         add(0xfe);
         for(unsigned j=0;j<4;++j)add(transferBuffer_[j]);
         transferBuffer_[4]=BYTE(crc>>8);transferBuffer_[5]=BYTE(crc);
@@ -911,7 +1102,8 @@ public:
         transferPosition_=transferLength_;
         transferWriting_=false;
         status_=0;
-        if(!sectorOffset(channel,track,side,sector,drive,transferOffset_)) {
+        if(writing && writeProtected(channel,drive)) {status_=0x40;return false;}
+        if(!driveEnabled(channel) || !sectorOffset(channel,track,side,sector,drive,transferOffset_)) {
             status_=0x10;
             return false;
         }
@@ -981,6 +1173,8 @@ private:
     // Direct load APIs also invalidate outstanding work on that medium.
     // UI exchangeMedia already does so under the machine bus lock.
     void cancelMediaWork(unsigned channel,unsigned drive) {
+        if(commandFault_.channel==channel && commandFault_.drive==drive)
+            clearCommandFault();
         if(typeIIBusy(channel,drive))cancelTypeII(channel);
         if(lastCompleted_[channel].drive==drive)lastCompleted_[channel]=TypeIIState{};
         if(trackBusy(channel,drive))cancelTrackWrite(channel);
@@ -1022,7 +1216,8 @@ private:
     std::array<TrackWriteState,2> tracks_{};
     std::function<void(const std::string&)> timingTrace_;
     std::function<void()> beforeCommand_,commandWake_;
-    bool seekTimed_=false;
+    bool seekTimed_=false,hardwareControl_=false;
+    std::uint64_t miniSpinupNs_=0;
     std::array<std::array<SeekState,4>,2> seek_{};
     std::array<std::array<std::uint64_t,4>,2> rotationNs_{};
     std::array<TypeIIState,2> typeII_{};
@@ -1041,6 +1236,7 @@ private:
         bool compact2hd=false;
         std::vector<std::size_t> offsets;
         std::vector<unsigned> lengths;
+        std::vector<bool> mfm;
         unsigned sectorsPerTrack=16,slotSize=256;
         bool dirty=false;
     };
@@ -1055,9 +1251,11 @@ private:
     unsigned mountedDrive_=0;
     std::array<Disk,4> media2d_{},media2hd_{};
     std::array<BYTE,256> registers_{};
+    std::array<bool,2> immediateIrq_{};
     std::array<BYTE,1024> transferBuffer_{};
     std::size_t transferOffset_=0,transferPosition_=256,transferLength_=256;
     unsigned transferChannel_=0,transferDrive_=0;
     bool transferWriting_=false;
+    CommandFault commandFault_{};
     BYTE status_=0;
 };
