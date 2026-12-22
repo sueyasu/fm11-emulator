@@ -9,7 +9,16 @@ own DMA and controller-register adapters.
 ```ini
 [floppy]
 timing = fast
+hardware_control = true
 ```
+
+`hardware_control` (default `true`) enables strict, hardware-correct
+motor and FM/MFM density control; `false` is a compatibility option
+for older guest drivers that omit motor or density initialization.
+D88/D77 write-protect flags are honored before any data transfer.
+See [FDD interface](fdd-interface.md) for the register contract,
+strictness rules, write-protect behavior and the monitor `fdd fault`
+error-injection command.
 
 - Fast (default): synchronous command execution and sector-atomic DMA;
   6809 programmed I/O completes when the final data byte is transferred.

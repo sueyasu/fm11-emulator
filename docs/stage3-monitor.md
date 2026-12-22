@@ -29,6 +29,7 @@ Commands (addresses are **hexadecimal**; step counts and dump lengths are **deci
 - `wil`: list all I/O watchpoints
 - `wic [PORT]`: clear I/O watchpoints on the selected CPU (all if no port is specified)
 - `log start FILE`, `log stop`, `log status`: append monitor input/output to a log. Logging is off by default; repeated `log start` does not reopen the file and `log stop` closes it. Starting again appends to the same file
+- `fdd fault status`, `fdd fault clear`, `fdd fault 2d|2hd DRIVE read|write|format crc|rnf|lost|protect|writefault COUNT`: deterministic FDC command-error injection for guest error-handling tests (off by default). See [FDD interface](fdd-interface.md) for semantics and the guest regression procedure
 
 `step` on an inactive main/optional card is refused; select that
 card using guest hardware mechanisms first. The sub CPU can be stepped
