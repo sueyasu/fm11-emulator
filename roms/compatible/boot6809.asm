@@ -604,7 +604,7 @@ hdd_drain
 
 * Legacy floppy read/restore services. X points to stock parameter block:
 * +2 word DMA address, +4 cylinder, +5 sector ID, +6 side,
-* +7 drive, +8 physical DMA bank, +9 density/mode (not used by current FDC).
+* +7 drive, +8 physical DMA bank, +9 standard FD density (0=FM, nonzero=MFM).
 * Read returns U=actual byte count, A=0/C=0 success, A=10/C=1 error.
 * Preserve B/X/Y/DP and caller interrupt masks. Restore preserves U.
 * All accesses are explicit extended or indexed: caller DP is arbitrary.
@@ -621,6 +621,13 @@ api_read2hd
         orcc    #$50
         ldy     #$FD30
         lbsr    api_select
+* api_select has selected the side in FM mode. Honor the caller's
+* density for the standard FD read service; the mini FD is fixed MFM.
+        tst     9,x
+        beq     api_read
+        lda     4,y
+        ora     #$40
+        sta     4,y
 api_read
         lda     4,x
         cmpa    1,y

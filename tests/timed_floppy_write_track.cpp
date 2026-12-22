@@ -54,6 +54,12 @@ static int check6809(unsigned ch) {
     else fdc->load2d(std::vector<BYTE>(40u*2*16*256,0xe5));
     machine.reset();
     fdc->enableSeekTiming(true);
+    // A completed RESTORE must not leave the Type-I TRACK 0 bit in
+    // the following WRITE TRACK command's Type-III status.
+    const WORD cmd=WORD(ch?0xfd30:0xfd18);
+    cpu->writeCpu(cmd,0x0b);
+    machine.advanceTimeNanoseconds(100000000ULL);
+    if(!fdc->seekComplete(ch,0) || !(cpu->readCpu(cmd)&0x04))return 4;
     machine.startRealtimeDisks(1.0,1.0,true);
     auto lock=machine.lockMainBus();
     const unsigned length=ch?10900:6400;
@@ -71,7 +77,7 @@ static int check6809(unsigned ch) {
     cpu->writeCpu(WORD(ch?0xfd34:0xfd1c),BYTE(side));
     cpu->writeCpu(WORD(ch?0xfd35:0xfd1d),0);
     cpu->writeCpu(WORD(ch?0xfd30:0xfd18),0xf0);
-    if((cpu->readCpu(WORD(ch?0xfd30:0xfd18))&1)==0)return 1;
+    if((cpu->readCpu(cmd)&1)==0 || fdc->seekComplete(ch,0))return 1;
     // Start with the command armed while paused; the first observation
     // must not depend on host scheduling between I/O instructions.
     lock.unlock();
@@ -136,8 +142,8 @@ static int check8088(unsigned ch,bool masked) {
     }))return 6;
     if(!waitFor(machine,[&]{return !fdc->trackBusy(ch,0);}))return 7;
     lock.lock();
-    if((bus.readIo(WORD(ch?0xfd30:0xfd18))&1)!=0 ||
-       (bus.readIo(WORD(ch?0xfd37:0xfd1f))&0x40)==0)
+    if((bus.readIo(WORD(ch?0xfd37:0xfd1f))&0x40)==0 ||
+       (bus.readIo(WORD(ch?0xfd30:0xfd18))&1)!=0)
         return 7;
     if(masked) {
         if((bus.readIo(WORD(ch?0xfd30:0xfd18))&0x04)==0 ||
@@ -304,7 +310,7 @@ static int check8088SeekThenTrack(unsigned ch,unsigned speed) {
     }
     const auto& medium=ch?fdc->raw2hd():fdc->raw2d();
     const unsigned offset=2*sectors*256; // C1/H0/S1
-    if(bus.readIo(cmd)!=0 || (bus.readIo(irq)&0x40)==0 ||
+    if((bus.readIo(irq)&0x40)!=0 || bus.readIo(cmd)!=0 ||
        bus.dmaChannel(ch).count!=0xffff ||
        medium[offset]!=1)return 5;
     return 0;

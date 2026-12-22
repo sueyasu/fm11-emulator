@@ -42,6 +42,7 @@ Bytes make2hdD88() {
             out[cursor+2]=BYTE(sec);
             out[cursor+3]=BYTE(n);
             le16(out,cursor+4,26);
+            out[cursor+6]=BYTE(t==0?0x40:0);
             le16(out,cursor+14,len);
             if(t==0 && sec<=4) {
                 for(unsigned i=0;i<len;++i) {
@@ -50,6 +51,8 @@ Bytes make2hdD88() {
                         offset==1?0xfe:BYTE(offset^0x3c);
                 }
             }
+            if(t==1 && sec==1)
+                for(unsigned i=0;i<len;++i)out[cursor+16+i]=BYTE(i^0xa7);
             cursor+=16+len;
         }
     }
@@ -63,7 +66,8 @@ Bytes makeHdd(unsigned drive) {
     return bytes;
 }
 bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
-          unsigned media,unsigned caseNumber,unsigned installed=0) {
+          unsigned media,unsigned caseNumber,unsigned installed=0,
+          bool strict=false,bool timed=false,bool mfmRead=false) {
     Machine machine;
     auto board=std::make_unique<Main8088Board>(cpuType);
     auto* card=board.get();
@@ -79,6 +83,9 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
     if(installed&8)for(unsigned u=0;u<4;++u)
         if(u!=drive)machine.systemBoard().hddDevice()->load(makeHdd(u),u);
     machine.reset();
+    machine.systemBoard().floppyDevice()->enableHardwareControl(strict);
+    machine.systemBoard().floppyDevice()->enableSeekTiming(timed);
+    if(timed)machine.set8088ClockHz(5000000);
     card->bus().setRamKiB(caseNumber%2?128:1024);
     card->bus().writeMemory(0x0500,0xa5);
     card->bus().writeMemory(0x10500,0x5a);
@@ -212,14 +219,18 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
                 card->bus().writeMemory(0x1105,0x10);
                 card->bus().writeMemory(0x1107,media==2?0:1);
                 card->bus().writeMemory(0x1109,BYTE(bootUnit));
+                if(mfmRead) {
+                    card->bus().writeMemory(0x1108,1); // C0/H1
+                    card->bus().writeMemory(0x110b,1); // MFM
+                }
                 for(unsigned j=0;j<500000;++j) {
                     machine.executeOne();
                     if(core.pc()==0x7c15)break;
                     if(core.pc()!=0x7c13)continue;
-                    const unsigned len=media==1?128:256;
+                    const unsigned len=media==1&&!mfmRead?128:256;
                     bool readOkay=card->bus().readRam(0x1101)==0;
                     for(unsigned k=0;k<len;++k) {
-                        const BYTE expected=k==0?0xeb:k==1?0xfe:
+                        const BYTE expected=mfmRead?BYTE(k^0xa7):k==0?0xeb:k==1?0xfe:
                             media==0?BYTE(k^0x5a):
                             media==1?BYTE(k^0x3c):BYTE(k^0xa5^drive);
                         if(card->bus().readRam(0x10800+k)!=expected)readOkay=false;
@@ -230,6 +241,8 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
                             dma.baseCount==0xffff && dma.count==WORD(0xffff-len) &&
                             dma.address==WORD(0x0800+len) && dma.bank==1;
                     }
+                    if(media==1)
+                        readOkay=readOkay && bool(card->bus().readIo(0xfd34)&0x40)==mfmRead;
                     if(readOkay)return true;
                     break;
                 }
@@ -241,7 +254,7 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
         }
     }
     std::cerr<<"compatible boot ROM failed case "<<caseNumber
-             <<" CPU="<<int(cpuType)<<" media="<<media
+             <<" CPU="<<int(cpuType)<<" media="<<media<<" strict="<<strict<<" timed="<<timed
              <<" DIP="<<std::hex<<dipsw
              <<" PC="<<core.pc()<<std::dec<<"\n";
     return false;
@@ -289,6 +302,12 @@ int main(int argc,char** argv) {
         if(!boot(rom,cpu,0x9f,1,++count,7))return 10+count; // HDD disabled
         if(!boot(rom,cpu,0x5f,2,++count,7))return 10+count; // 2HD disabled
         if(!boot(rom,cpu,0xdf,0,++count,7))return 10+count; // HDD and 2HD disabled
+        // Enforce control bits at every drive and test both standard densities.
+        for(bool timed:{false,true})for(unsigned drive=0;drive<4;++drive) {
+            if(!boot(rom,cpu,0xdf-drive,0,++count,1,true,timed))return 10+count;
+            if(!boot(rom,cpu,0xbf-drive,1,++count,2,true,timed))return 10+count;
+            if(!boot(rom,cpu,0xbf-drive,1,++count,2,true,timed,true))return 10+count;
+        }
     }
     return 0;
 }

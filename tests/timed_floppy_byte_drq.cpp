@@ -188,8 +188,8 @@ int main() {
     }
     if(received!=128)return 27;
     romMachine.advanceTimeNanoseconds(32000);
-    if(romCpu->readCpu(0xfd30)!=0 ||
-       (romCpu->readCpu(0xfd37)&0x40)==0)return 28;
+    if((romCpu->readCpu(0xfd37)&0x40)==0 ||
+       romCpu->readCpu(0xfd30)!=0)return 28;
 
     // NitrOS-9's second-stage 2HD IPL reads C0/H1 MFM sectors.
     // The 500-kbps byte clock is faster than its former PIO loop;
@@ -221,8 +221,8 @@ int main() {
        (*mfmCpu->physicalMemory())[0x600]!=1)
         return 33;
     mfmDmaMachine.advanceTimeNanoseconds(200000000);
-    if(mfmCpu->readCpu(0xfd30)!=0 ||
-       (mfmCpu->readCpu(0xfd37)&0x40)==0 ||
+    if((mfmCpu->readCpu(0xfd37)&0x40)==0 ||
+       mfmCpu->readCpu(0xfd30)!=0 ||
        (mfmCpu->readCpu(0xfd51)&0x80)==0 ||
        mfmCpu->readCpu(0xfd46)!=0 || mfmCpu->readCpu(0xfd47)!=0)
         return 29;

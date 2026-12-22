@@ -31,11 +31,12 @@ static int check(unsigned ch,bool timed) {
     auto pending=[&] {
         return cpu->irqPending() &&
                (cpu->readCpu(0xfd03)&source) &&
-               (!ch || (cpu->readCpu(0xfd2c)&0x40));
+               (!ch || !(cpu->readCpu(0xfd2c)&0x40));
     };
     auto acknowledge=[&] {
-        return (cpu->readCpu(ack)&0x40) &&
-               !cpu->irqPending() && !(cpu->readCpu(0xfd03)&source);
+        if(!(cpu->readCpu(ack)&0x40) || !cpu->irqPending())return false;
+        (void)cpu->readCpu(cmd);
+        return !(cpu->readCpu(ack)&0x40) && !cpu->irqPending() && !(cpu->readCpu(0xfd03)&source);
     };
     auto finish=[&] {
         if(timed)m.advanceTimeNanoseconds(500000000);

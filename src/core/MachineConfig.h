@@ -70,6 +70,7 @@ struct MachineConfig {
     std::array<std::string,4> bubbleImages{}; // each 128 KiB, 64-byte pages
     double floppySpeed=1.0,hddSpeed=1.0;
     bool hddTimed=false; // independent opt-in MDC timing
+    bool floppyHardwareControl=true; // enforce physical motor and density control
     bool floppyTimed=false; // opt-in FDC Type-I mechanical delay
     std::string serial0="pty"; // host endpoint for shared 8251A
     bool serialClocked=false; // opt-in virtual character timing

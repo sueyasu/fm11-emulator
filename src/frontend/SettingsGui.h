@@ -511,6 +511,7 @@ private:
     }
     void timing() {
         ImGui::Checkbox(fm11::i18n::translate("Timed FDD operations"),&edited_.floppyTimed);
+        ImGui::Checkbox(fm11::i18n::translate("Strict FDD motor and density control"),&edited_.floppyHardwareControl);
         ImGui::Checkbox(fm11::i18n::translate("Timed HDD operations"),&edited_.hddTimed);
         ImGui::Checkbox(fm11::i18n::translate("Clocked serial transfers"),&edited_.serialClocked);
     }

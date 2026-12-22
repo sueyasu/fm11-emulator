@@ -358,8 +358,7 @@ void Machine::publishDiskIrqs()
     for(auto* cpu:main6809Boards_) {
         cpu->syncTimedDiskIrqs(
             hdd.timingEnabled(),hdd.irqPending(),
-            fdc.seekTimingEnabled() && fdc.seekComplete(0,fdc.registerValue(0x1d)&3),
-            fdc.seekTimingEnabled() && fdc.seekComplete(1,fdc.registerValue(0x35)&3));
+            fdc.irqLevel(0),fdc.irqLevel(1));
     }
     // 8088 PIC edge capture remains on the main CPU owner.
 }

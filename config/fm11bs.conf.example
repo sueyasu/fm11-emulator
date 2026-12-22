@@ -64,6 +64,8 @@ scale = 1
 # 2D Mini-FDC: up to four independent physical drives.
 # Raw 320 KiB images and 2D D88 containers are accepted.
 [floppy]
+# Enforce motor and density control (default). Set false for old guest drivers.
+hardware_control = true
 # timing = fast  # default: synchronous FDC commands
 # timing = timed # mechanical movement, rotation and byte-paced DRQ
 
