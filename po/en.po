@@ -30,5 +30,5 @@ msgstr "Exit"
 msgid "Font"
 msgstr "Font"
 
-msgid "Version 0.5"
-msgstr "Version 0.5"
+msgid "Version 0.6"
+msgstr "Version 0.6"
