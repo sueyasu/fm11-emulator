@@ -11,7 +11,7 @@ and an independent MC6809/HD6309 display subsystem.
   menus, configuration editor, live floppy mounting and reset.
 - Full-system headless operation using the same hardware and scheduler.
 - 128 KiB to 1 MiB shared main RAM, in 128 KiB steps.
-- Four 2D and four 2HD floppy drives, one MDC hard disk, DMA,
+- Four 2D and four 2HD floppy drives, four MDC hard disks, DMA,
   fast or timed disk operation, and host image write-through.
 - RS-232C via PTY or physical serial port, keyboard/PF input,
   ANK and two JIS Kanji font banks, graphics and beeper.
@@ -184,7 +184,7 @@ Main settings:
 | display_cpu | cpu = 6809 or 6309, clock_hz, rom, ank_rom, kanji_rom, kanji2_rom, speed, speed_limit, idle |
 | display | height = 200 or 400; aspect = crt or native; scale = 0.5..8 |
 | serial | serial0 = pty, none or device path; flow_control; timing |
-| floppy | timing = fast or timed |
+| floppy | timing = fast or timed; hardware_control = true (default) or false |
 | floppy_2d / floppy_2hd | drive0 through drive3 |
 | hdd | drive0 through drive3 (image aliases drive0); timing = fast or timed |
 
@@ -299,7 +299,8 @@ A temporary floppy override selects one drive per invocation:
 Successful writes are persisted to the host image, including supported
 WRITE TRACK formatting. Keep backups, and do not mount the same writable
 image in multiple drives or emulator instances.
-See [FDD](stage2-disk.md) and [HDD](stage2-mdc.md).
+See [FDD](stage2-disk.md), [FDD interface](fdd-interface.md) and
+[HDD](stage2-mdc.md).
 
 ## GUI, headless operation and debugger
 
@@ -372,7 +373,7 @@ disk mode, serial setup and speed settings identical between runs.
 - [8088 hardware-reference tests](8088-singlestep.md), [V20 tests](v20-singlestep.md)
 - [Shared main RAM](shared-main-ram.md), [DIP switches](stage2-dipsw.md)
 - [8251A](stage2-usart8251.md), [serial backend](stage2-serial-backend.md)
-- [FDD](stage2-disk.md), [MDC](stage2-mdc.md), [beeper](stage2-beeper.md), [Kanji ROM](stage2-kanji.md)
+- [FDD](stage2-disk.md), [FDD interface](fdd-interface.md), [MDC](stage2-mdc.md), [beeper](stage2-beeper.md), [Kanji ROM](stage2-kanji.md)
 - [Compatible display firmware](../roms/compatible/DISPLAY.md), [command inventory](../roms/compatible/SUBSYSTEM-STATUS.md), [console ABI](../roms/compatible/CONSOLE-COMMANDS.md)
 - [Compatible font generation](../roms/compatible/FONTS.md)
 

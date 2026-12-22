@@ -17,9 +17,9 @@ python3 tools/make_compatible_font_roms.py \
   --unscii fonts/unscii-16.hex --k8x12 fonts/k8x12.bdf \
   --output build-release/roms/compatible \
   --provenance build-release/roms/compatible/font-provenance.json
-python3 tools/package_deb.py --build build-release --version 0.4
+python3 tools/package_deb.py --build build-release --version 0.6
 . /etc/os-release
-DEB="build-release/fm11-emulator_0.4-1~ubuntu${VERSION_ID}_amd64.deb"
+DEB="build-release/fm11-emulator_0.6-1~ubuntu${VERSION_ID}_amd64.deb"
 dpkg-deb --info "$DEB"
 dpkg-deb --contents "$DEB"
 sudo apt install "./$DEB"
@@ -27,7 +27,7 @@ sudo apt install "./$DEB"
 
 The version is an example. The script detects the Ubuntu release from
 /etc/os-release and sets the Debian Version and default filename to
-0.4-1~ubuntu24.04 or 0.4-1~ubuntu26.04. Use --revision 2 for a packaging-only
+0.6-1~ubuntu24.04 or 0.6-1~ubuntu26.04. Use --revision 2 for a packaging-only
 revision, or --output to select an alternative filename. The package name
 remains fm11-emulator. dpkg-shlibdeps generates versioned dependencies
 from the installed ELF and Ubuntu package metadata. Python is a runtime
