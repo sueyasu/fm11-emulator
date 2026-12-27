@@ -310,18 +310,27 @@ command issue drive the timed transfer, so guest register writes
 during the rotational search cannot retarget it, and TR/SCR writes
 during BUSY are ignored on the 8088 card as well as the 6809 card.
 
-On the 8088 card, fast mode now has the same programmed-I/O path as
-the 6809 card when the 8237 channel is masked, a short DMA read
-completes successfully at terminal count, and a short or
-wrong-direction DMA transfer reports Lost Data without touching
-memory or media. The existing multi-record track-end model (normal
-completion with SCR at the final sector, rather than a search for a
-nonexistent ID) is unchanged, as is the buffer-level Lost Data data
-model: status is reported, but bytes are not dropped or zero-filled
-in the stream. Type III error classification remains FDC-4 and
-Type IV conditional interrupts remain FDC-5.
+DMA transfer count and FDC command termination are separate, as on
+the chip. A multi-record command does not end at DMA terminal count
+(no such wiring is confirmed on the mini FDC card): it continues
+through successive sector IDs with the sector register advancing,
+accumulating Lost Data for unserviced DRQs, until a terminating
+error, FORCE INTERRUPT from the guest, or the search for the ID
+past the last sector on the side-track times out with Record Not
+Found and SCR one past the final sector. The same applies inside a
+single data field: a short DMA read loses the remaining bytes, and
+a short or wrong-direction DMA write completes the field with zero
+bytes on the medium, both reporting Lost Data. On the 8088 card,
+fast mode has the same programmed-I/O path as the 6809 card when
+the 8237 channel is masked. D77 containers share the D88 layout and
+go through the same loader, including sector ID, size, density,
+CRC-error attributes, deleted marks and write-protect flag. Type
+III error classification remains FDC-4 and Type IV conditional
+interrupts remain FDC-5.
 
 `fdc3_type2` covers the mark/CRC medium model, timed classification,
-side compare, deleted-mark round trips, E delay and absent-media
-NOT READY across both adapters, both controllers and both timing
-modes, plus 8088 fast PIO and short/wrong-direction DMA.
+side compare, deleted-mark round trips, E delay, absent-media
+NOT READY and multi-record/DMA-count separation across both
+adapters, both controllers and both timing modes, plus 8088 fast
+PIO and short/wrong-direction DMA. `floppy_multi_sector` covers
+DMA/PIO multi-record transfers and DMA edge cases on both cards.

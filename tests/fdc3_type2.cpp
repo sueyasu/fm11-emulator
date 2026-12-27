@@ -262,8 +262,10 @@ static bool pio8088(unsigned ch) {
     for(unsigned sec=3;sec<=last;++sec)
         for(unsigned i=0;i<length;++i)
             CHECK(t.r(WORD(t.base+3))==BYTE(sec));
-    CHECK(t.r(t.base)==0);
-    CHECK(t.r(t.base+2)==last);
+    // Past the last ID the command ends with Record Not Found and
+    // SCR one past the final sector, not with success.
+    CHECK(t.r(t.base)==0x10);
+    CHECK(t.r(t.base+2)==last+1);
     // PIO write with deleted mark, read back through PIO.
     t.w(t.base+2,5);t.w(t.base,0xa1);
     CHECK(t.r(t.base)==0x03);
@@ -279,19 +281,48 @@ static bool pio8088(unsigned ch) {
 static bool shortDma8088(unsigned ch) {
     Adapter t(true,false,ch);
     const unsigned length=ch?128:256;
-    // Short DMA read: success, only the requested bytes move.
+    // Short DMA read: DMA ends at its count, the FDC finishes the
+    // data field and reports Lost Data for the unserviced bytes.
     t.fill(0x4000,0xaa,length);
-    CHECK(t.command(0x80,1,false,length/2)==0);
+    CHECK(t.command(0x80,1,false,length/2)==0x04);
     CHECK(t.mem(0x4000)==1 && t.mem(0x4000+length/2)==0xaa);
-    // Short DMA write: Lost Data, media unchanged.
+    // Short DMA write: supplied bytes plus zero padding are written.
     t.fill(0x4000,0x55,length);
     CHECK(t.command(0xa0,1,true,length/2)==0x04);
-    CHECK(t.command(0x80,1,false,length)==0 && t.mem(0x4000)==1);
+    t.fill(0x4000,0,length);
+    CHECK(t.command(0x80,1,false,length)==0 && t.mem(0x4000)==0x55 &&
+          t.mem(0x4000+length/2)==0);
     // Wrong-direction DMA: Lost Data, memory untouched.
     t.fill(0x4000,0xaa,length);
     t.w(t.base+1,0);t.w(t.base+2,1);t.dma(true,length); // mem->I/O
     t.w(t.base,0x80); // READ SECTOR needs I/O->mem
     CHECK(t.r(t.base)==0x04 && t.mem(0x4000)==0xaa);
+    return true;
+}
+
+// DMA terminal count must not end a multi-record command. Without
+// FORCE INTERRUPT it runs unserviced to the track end and ends with
+// Record Not Found + Lost Data; with FORCE INTERRUPT the guest ends
+// it at the DMA boundary, as real drivers do.
+static bool multiDmaSeparation(bool x86,bool timed,unsigned ch) {
+    Adapter t(x86,timed,ch);
+    const unsigned length=ch?128:256;
+    const unsigned last=ch?26:16;
+    t.fill(0x4000,0,2*length);
+    CHECK(t.command(0x90,1,false,2*length)==0x14);
+    CHECK(t.mem(0x4000)==1 && t.mem(0x4000+length)==2);
+    CHECK(t.r(WORD(t.base+2))==last+1);
+    if(timed) {
+        Adapter u(x86,timed,ch);
+        u.fill(0x4000,0,2*length);
+        u.w(u.base+1,0);u.w(u.base+2,1);u.dma(false,2*length);
+        u.w(u.base,0x90);
+        u.tick(400000000ULL); // DMA done, FDC still searching onward
+        CHECK(u.mem(0x4000)==1 && u.mem(0x4000+length)==2);
+        CHECK((u.r(u.base)&1)!=0); // BUSY survives DMA terminal count
+        u.w(u.base,0xd0); // FORCE INTERRUPT ends the command
+        CHECK((u.r(u.base)&1)==0);
+    }
     return true;
 }
 
@@ -306,5 +337,10 @@ int main() {
         if(!pio8088(ch))return 20+ch;
         if(!shortDma8088(ch))return 30+ch;
     }
+    for(unsigned x86=0;x86<2;++x86)
+        for(unsigned timed=0;timed<2;++timed)
+            for(unsigned ch=0;ch<2;++ch)
+                if(!multiDmaSeparation(x86!=0,timed!=0,ch))
+                    return 40+x86*4+timed*2+ch;
     return 0;
 }

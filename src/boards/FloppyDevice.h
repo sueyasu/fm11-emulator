@@ -152,7 +152,7 @@ public:
                rotationNs_[ch][drive]<2000000ULL;
     }
     bool beginTypeII(unsigned ch,unsigned drive,unsigned track,unsigned side,
-                     unsigned sector,BYTE command) {
+                     unsigned sector,BYTE command,BYTE accumulated=0) {
         if(!seekTimed_ || ch>1 || drive>3 ||
            ((command&0xe0)!=0x80 && (command&0xe0)!=0xa0 &&
             (command&0xf0)!=0xc0))return false;
@@ -163,6 +163,7 @@ public:
         t=TypeIIState{};
         typeIIResult_[ch]=0;
         t.pending=true;t.drive=drive;t.command=command;
+        t.accumulated=accumulated;
         lastCompleted_[ch]=TypeIIState{};
         t.track=track;t.side=side;t.sector=sector;
         t.multi=((command&0xf0)==0x90 || (command&0xf0)==0xb0);
@@ -348,23 +349,31 @@ public:
     void cancelTrackWrite(unsigned ch) {
         if(ch<2)tracks_[ch]=TrackWriteState{};
     }
-    // After one timed sector completes, the adapter checks its DMA
-    // terminal count before deciding whether a multi-sector command
-    // should search for the next sector ID.
-    bool continueMultiTypeII(unsigned ch,bool dmaOrPioReady) {
+    // Multi-record continuation is a property of the FDC command,
+    // not of the DMA channel: terminal count, a masked channel or
+    // unserviced DRQs (Lost Data) do not end it. It ends on a
+    // terminating error, on FORCE INTERRUPT, or after the sector
+    // register passes the last ID on the side-track and the search
+    // for the nonexistent next ID times out with Record Not Found.
+    // The dmaOrPioReady argument is retained for call-site clarity
+    // and deliberately does not gate continuation.
+    bool continueMultiTypeII(unsigned ch,bool dmaOrPioReady=true) {
+        (void)dmaOrPioReady;
         // Bit 5 is record type on reads (not an error) but Write
-        // Fault on writes (an error); only mask it for reads.
-        const BYTE benign=(lastCompleted_[ch].command&0x20)?0:0x20;
-        if(ch>1 || !dmaOrPioReady || !lastCompleted_[ch].multi ||
+        // Fault on writes (an error); Lost Data never terminates.
+        const BYTE benign=BYTE(0x06 |
+            ((lastCompleted_[ch].command&0x20)?0:0x20));
+        if(ch>1 || !lastCompleted_[ch].multi ||
            (typeIIResult_[ch]&~benign)!=0 ||
            (transferStatus(ch)&~benign)!=0)return false;
         const auto prior=lastCompleted_[ch];
         lastCompleted_[ch]=TypeIIState{};
-        const auto& disk=medium(ch,prior.drive);
         const unsigned next=prior.sector+1;
-        if(next>disk.sectorsPerTrack)return false; // end of side-track
         registers_[ch?0x32:0x1a]=BYTE(next);
-        return beginTypeII(ch,prior.drive,prior.track,prior.side,next,prior.command);
+        // No per-sector head-load delay inside a multi-record command.
+        return beginTypeII(ch,prior.drive,prior.track,prior.side,next,
+                           BYTE(prior.command&~0x04),
+                           BYTE(typeIIResult_[ch]&0x04));
     }
     bool typeIIBusy(unsigned ch,unsigned drive) const {
         return ch<2 && drive<4 && typeII_[ch].pending &&
@@ -426,6 +435,10 @@ public:
     }
     bool typeIILostData(unsigned ch) const {
         return ch<2 && typeII_[ch].lostData;
+    }
+    // Adapter substituted a zero byte for an unserviced write DRQ.
+    void markTypeIILostData(unsigned ch) {
+        if(ch<2)typeII_[ch].lostData=true;
     }
     BYTE typeIIResult(unsigned ch) const {
         return ch<2?typeIIResult_[ch]:0x10;
@@ -505,7 +518,15 @@ public:
             " expected="+std::to_string(t.byteCount)+
             " lost="+std::to_string(t.lostData));
         if(completed) {
-            typeIIResult_[ch]=BYTE(t.result |
+            // An unserviced WRITE data field is completed with zero
+            // bytes on the medium, exactly as the chip writes them.
+            if(t.found && (t.command&0xe0)==0xa0 &&
+               transfer_[ch].writing &&
+               transfer_[ch].position<transfer_[ch].length) {
+                while(transfer_[ch].position<transfer_[ch].length)
+                    transferWrite(ch,0);
+            }
+            typeIIResult_[ch]=BYTE(t.accumulated | t.result |
                 ((t.found && t.bytePaced &&
                   (t.lostData || t.byteServed!=t.byteCount))?0x04:0));
             lastCompleted_[ch]=t;
@@ -1546,6 +1567,10 @@ private:
         // time (record type / data CRC on success, RNF+ID CRC or
         // NOT READY on failure), plus whether a data phase exists.
         BYTE result=0;
+        // Sticky status carried across multi-record sectors (Lost
+        // Data). DMA terminal count does not end the command, so a
+        // multi-record transfer can accumulate it sector by sector.
+        BYTE accumulated=0;
         bool found=false;
         std::uint64_t remainingNs=0,transferNs=0,overrunNs=0;
         bool transferring=false;
