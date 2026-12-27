@@ -30,6 +30,26 @@ int main() {
     if(!f.beginSector(1,0,0,2,0,true))return 7;
     for(unsigned i=0;i<1024;++i)f.transferWrite(1,0x66);
     if(f.transferStatus(1)!=0 || f.raw2hd()[1024]!=0x66)return 8;
+    // Invalid controller indices must neither access an array outside
+    // the two FDCs nor alias the standard controller's register latch.
+    f.forceInterrupt(0,0,0xd8);
+    f.setIrqLevel(1,true);
+    for(unsigned ch:{2u,~0u}) {
+        if(f.trackBusyStatus(ch)!=0x80 || f.typeIIBusyStatus(ch,0)!=0x80 ||
+           f.controllerBusy(ch) || f.acceptCommand(ch,0x80) ||
+           f.acceptCommand(ch,0xd0) || f.forceInterrupt(ch,0,0xd0) ||
+           f.forceReady(ch) || f.mediaReady(ch,0) ||
+           f.irqLevel(ch) || f.interfaceStatus(ch) ||
+           f.pollFastForceInterrupt(ch))return 9;
+        f.setIrqLevel(ch,false);
+        f.acknowledgeStatus(ch);
+        f.sampleForceReady(ch);
+        if(!f.irqLevel(0) || !f.irqLevel(1) ||
+           f.commandLatch(0)!=0xd8)return 10;
+    }
+    f.forceInterrupt(0,0,0xd0);
+    f.acknowledgeStatus(1);
+    if(f.irqLevel(0) || f.irqLevel(1))return 11;
     // Deterministic register traffic across all MDC command bytes,
     // with invalid units, CHR/LBA and transfer lengths.
     MdcHddDevice m;
