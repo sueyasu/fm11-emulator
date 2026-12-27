@@ -256,7 +256,10 @@ void Main8088Bus::floppyCommand(BYTE command,unsigned channel)
             setDmaRequest(channel,false);
         }
         if(floppy_->transferPosition(channel)!=floppy_->transferLength(channel)) {
-            if(writing) {
+            if(writing && !floppy_->transferPosition(channel)) {
+                floppy_->transferError(channel,0x04);
+                break; // initial DRQ unserviced: no write gate
+            } else if(writing) {
                 while(floppy_->transferPosition(channel)<
                       floppy_->transferLength(channel))
                     floppy_->transferWrite(channel,0);
@@ -274,6 +277,9 @@ void Main8088Bus::floppyCommand(BYTE command,unsigned channel)
             ~(0x04|(writing?0:0x20)))!=0 || !multi)break;
         sector+=1;
         floppy_->writeRegister(base+2,BYTE(sector));
+        if(floppy_->continueFastMultiTypeII(channel,drive,track,side,sector,
+                                          command,accumulated))return;
+        break;
     }
     if(multi)floppy_->transferError(channel,
         BYTE(floppy_->transferStatus(channel)|accumulated));
@@ -596,6 +602,8 @@ void Main8088Bus::writeIoUnobserved(WORD port,BYTE value)
     }
     else if(port==0xfd1c || port==0xfd1d || port==0xfd34 || port==0xfd35) {
         floppy_->writeInterface(port&0xff,value);
+        if(port==0xfd1d && !floppy_->motorAvailable(0))pioPending_[0]=false;
+        if(port==0xfd34 && floppy_->standardReset())pioPending_[1]=false;
         refreshSystemIrq();
     }
     else if(port==0xfd1e || port==0xfd1f || port==0xfd36 || port==0xfd37) {}
@@ -930,15 +938,7 @@ void Main8088Bus::serviceTimedFloppy()
         // Leave DRQ asserted; the byte clock reports LOST DATA, and a
         // PIO guest can still service the data register directly.
         const unsigned dmaType=(dmaChannels_[channel].mode>>2)&3;
-        if(dmaType!=(floppy_->typeIIWriting(channel)?2u:1u)) {
-            if(floppy_->typeIIWriting(channel) &&
-               (dmaMask_&(1u<<channel))==0 && !(dmaCommand_&0x04)) {
-                floppy_->transferWrite(channel,0);
-                floppy_->markTypeIILostData(channel);
-                floppy_->acceptTypeIIByte(channel);
-            }
-            continue;
-        }
+        if(dmaType!=(floppy_->typeIIWriting(channel)?2u:1u))continue;
         setDmaRequest(channel,true);
         const auto before=floppy_->transferPosition(channel);
         const bool transferred=serviceDma();

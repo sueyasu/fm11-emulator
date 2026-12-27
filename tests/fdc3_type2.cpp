@@ -66,7 +66,7 @@ static bool coreMarks() {
     CHECK(f.typeIIFailureStatus(0,3,0,0,1)==0x80); // no media
     // Data mark missing: read has no data field, write rewrites it.
     CHECK(!f.beginSector(0,0,0,6,0,false,0x80));
-    CHECK(f.transferStatus(0)==0x10);
+    CHECK(f.transferStatus(0)==0x18);
     CHECK(f.beginSector(0,0,0,6,0,true,0xa0));
     for(unsigned i=0;i<256;++i)f.transferWrite(0,0x5a);
     CHECK(f.transferStatus(0)==0 && f.sectorMark(0,0,0,6)==0);
@@ -185,7 +185,7 @@ struct Adapter {
     }
     void w(WORD addr,BYTE v){if(x86)q->bus().writeIo(addr,v);else p->writeCpu(addr,v);}
     BYTE r(WORD addr){return x86?q->bus().readIo(addr):p->readCpu(addr);}
-    void tick(std::uint64_t ns){if(timed)m.advanceTimeNanoseconds(ns);}
+    void tick(std::uint64_t ns){if(timed || f->typeIIClockActive())m.advanceTimeNanoseconds(ns);}
     BYTE mem(unsigned addr){return x86?q->bus().readRam(addr):p->readPhysical(addr);}
     void fill(unsigned addr,BYTE v,unsigned n){
         for(unsigned i=0;i<n;++i)
@@ -312,7 +312,7 @@ static bool multiDmaSeparation(bool x86,bool timed,unsigned ch) {
     CHECK(t.command(0x90,1,false,2*length)==0x14);
     CHECK(t.mem(0x4000)==1 && t.mem(0x4000+length)==2);
     CHECK(t.r(WORD(t.base+2))==last+1);
-    if(timed) {
+    {
         Adapter u(x86,timed,ch);
         u.fill(0x4000,0,2*length);
         u.w(u.base+1,0);u.w(u.base+2,1);u.dma(false,2*length);
@@ -326,9 +326,81 @@ static bool multiDmaSeparation(bool x86,bool timed,unsigned ch) {
     return true;
 }
 
+static bool missedBytes() {
+    FloppyDevice f;
+    auto img=d88(0,{{0x10,0xb0}});
+    img[0x2b0+16]=0x11;img[0x2b0+17]=0x22;img[0x2b0+18]=0x33;
+    f.loadD88(img);f.enableSeekTiming(true);
+    BYTE cmd=0;bool done=false;
+    auto start=[&](BYTE c) {
+        return f.beginTypeII(0,0,0,0,1,c) &&
+            (f.advanceSeekNanoseconds(f.nextTypeIIEventNanoseconds()),true) &&
+            f.takeTypeIIEvent(0,cmd,done) && !done &&
+            f.beginSector(0,0,0,1,0,(c&0x20)!=0,c);
+    };
+    CHECK(start(0x80));f.startTypeIIBytePacing(0);
+    CHECK(f.transferRead(0)==0x11 && f.acceptTypeIIByte(0));
+    f.advanceSeekNanoseconds(64000);
+    CHECK(f.typeIIByteReady(0) && f.typeIILostData(0));
+    CHECK(f.transferRead(0)==0x33 && f.acceptTypeIIByte(0));
+    f.cancelTypeII(0);f.finishTransfer(0);
+    CHECK(start(0xb0));f.startTypeIIBytePacing(0);
+    f.advanceSeekNanoseconds(22*32000-1);
+    CHECK(!f.typeIIReady() && f.typeIIByteReady(0));
+    f.advanceSeekNanoseconds(1);
+    CHECK(f.takeTypeIIEvent(0,cmd,done) && done && f.typeIIResult(0)==4);
+    CHECK(!f.continueMultiTypeII(0));
+    CHECK(f.raw2d()[0]==0x11 && f.sectorReadStatus(0,0,0,1)==0x28);
+    CHECK(start(0xa0));f.startTypeIIBytePacing(0);
+    f.transferWrite(0,0x55);CHECK(f.acceptTypeIIByte(0));
+    f.advanceSeekNanoseconds(24*32000);
+    CHECK(f.typeIIByteReady(0) && f.typeIILostData(0));
+    f.transferWrite(0,0x77);CHECK(f.acceptTypeIIByte(0));
+    f.advanceSeekNanoseconds(20000000);
+    CHECK(f.takeTypeIIEvent(0,cmd,done) && done && f.typeIIResult(0)==4);
+    CHECK(f.raw2d()[0]==0x55 && f.raw2d()[1]==0 && f.raw2d()[2]==0x77);
+    return true;
+}
+static bool writeBoundary(bool x86,bool timed,unsigned ch) {
+    Adapter t(x86,timed,ch);
+    const unsigned n=ch?128:256;
+    t.fill(0x4000,0x75,n);
+    t.w(t.base+1,0);t.w(t.base+2,1);t.dma(false,n);
+    t.w(t.base,0xa0);t.tick(1000000000);
+    CHECK(t.r(t.base)==4);
+    CHECK(t.command(0x80,1,false,n)==0 && t.mem(0x4000)==1);
+    t.fill(0x4000,0x75,n);
+    t.w(t.base+2,1);t.dma(true,n);t.w(t.base,0xb0);
+    for(unsigned i=0;i<10000 && t.r(t.base+2)==1;++i)
+        t.tick(std::max<std::uint64_t>(1,t.f->nextTypeIIEventNanoseconds()));
+    CHECK(t.r(t.base+2)==2 && (t.r(t.base)&1));
+    t.w(t.base,0xd0);
+    CHECK(!(t.r(t.base)&1));
+    CHECK(t.command(0x80,1,false,n)==0 && t.mem(0x4000)==0x75);
+    CHECK(t.command(0x80,2,false,n)==0 && t.mem(0x4000)==2);
+    t.fill(0x4000,0x76,n);
+    CHECK(t.command(0xb0,1,true,n)==4 && t.r(t.base+2)==2);
+    CHECK(t.command(0x80,2,false,n)==0 && t.mem(0x4000)==2);
+    if(!ch) {
+        // Motor stop while a PIO sector is pending clears BUSY/DRQ.
+        if(x86)t.w(0x1a,4);else t.w(0xfd50,0);
+        t.w(t.base+2,1);t.w(t.base,0x80);
+        if(timed)t.tick(t.f->nextTypeIIEventNanoseconds());
+        CHECK(t.r(0xfd1f)&0x80);
+        t.w(t.select,0);
+        CHECK((t.r(0xfd1f)&0xc0)==0x40);
+        CHECK(t.r(t.base)==0x80);
+    }
+    // Disabled drive must not appear ready in compatibility mode.
+    t.f->enableHardwareControl(false);t.w(t.select,0x40);
+    CHECK(t.command(0x80,1,false,n)==0x80);
+    return true;
+}
+
 int main() {
     if(!coreMarks())return 1;
     if(!coreTimed())return 2;
+    if(!missedBytes())return 3;
     for(unsigned x86=0;x86<2;++x86)
         for(unsigned timed=0;timed<2;++timed)
             for(unsigned ch=0;ch<2;++ch)
@@ -342,5 +414,10 @@ int main() {
             for(unsigned ch=0;ch<2;++ch)
                 if(!multiDmaSeparation(x86!=0,timed!=0,ch))
                     return 40+x86*4+timed*2+ch;
+    for(unsigned x86=0;x86<2;++x86)
+        for(unsigned timed=0;timed<2;++timed)
+            for(unsigned ch=0;ch<2;++ch)
+                if(!writeBoundary(x86!=0,timed!=0,ch))
+                    return 50+x86*4+timed*2+ch;
     return 0;
 }

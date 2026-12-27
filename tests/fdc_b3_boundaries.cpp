@@ -53,7 +53,8 @@ static int multiEdges(unsigned ch) {
     if(!f.beginSector(ch,0,0,1,0,true))return 12;
     f.startTypeIIBytePacing(ch);
     for(unsigned j=0;j<8;++j) {
-        if(j)f.advanceSeekNanoseconds(ch?16000:32000);
+        if(j)do { f.advanceSeekNanoseconds(f.nextTypeIIEventNanoseconds()); }
+        while(!f.typeIIByteReady(ch) && !f.typeIIReady());
         if(!f.typeIIByteReady(ch))return 13;
         f.transferWrite(ch,0xa5);
         if(!f.acceptTypeIIByte(ch))return 14;
@@ -66,7 +67,7 @@ static int multiEdges(unsigned ch) {
         if((ch?f.raw2hd():f.raw2d())[j]!=0x45)return 17;
 
     // A DRQ that is left pending while the medium rotates is LOST
-    // DATA, and the write data field is completed with zero bytes.
+    // DATA; without the first byte the write gate never opens.
     if(!f.beginTypeII(ch,0,0,0,1,0xb0))return 18;
     f.advanceSeekNanoseconds(f.nextTypeIIEventNanoseconds());
     if(!f.takeTypeIIEvent(ch,cmd,done) || done)return 19;
@@ -75,10 +76,10 @@ static int multiEdges(unsigned ch) {
     f.advanceSeekNanoseconds(10000000);
     if(!f.takeTypeIIEvent(ch,cmd,done) || !done ||
        f.typeIIResult(ch)!=0x04) return 21;
-    // Lost Data does not terminate a multi-record command either.
-    if(!f.continueMultiTypeII(ch))return 21;
+    // Initial write DRQ timeout terminates even a multi-record command.
+    if(f.continueMultiTypeII(ch))return 21;
     f.cancelTypeII(ch);
-    if((ch?f.raw2hd():f.raw2d())[0]!=0)return 22;
+    if((ch?f.raw2hd():f.raw2d())[0]!=0x45)return 22;
     return 0;
 }
 // Inject a host write error on the second sector after the first
@@ -268,7 +269,7 @@ static int endTrack6809(unsigned ch,bool timed) {
     for(unsigned j=0;j<512;++j)cpu->writePhysical(0x5000+j,0xaa);
     cpu->writeCpu(ch?0xfd51:0xfd50,0x04);
     cpu->writeCpu(cmd,0x90);
-    if(timed)m.advanceTimeNanoseconds(2000000000ULL);
+    m.advanceTimeNanoseconds(2000000000ULL);
     if(cpu->readCpu(cmd)!=0x10)return 4; // RNF past the last ID
     if(cpu->readCpu(count)!=1 || cpu->readCpu(WORD(count+1))!=0)
         return 1;
@@ -302,7 +303,7 @@ static int endTrack8088(unsigned ch,bool timed) {
     bus.writeIo(0x1b,BYTE(0x44+ch));
     bus.writeIo(0x1a,BYTE(ch));
     bus.writeIo(ch?0xfd30:0xfd18,0x90);
-    if(timed)m.advanceTimeNanoseconds(2000000000ULL);
+    m.advanceTimeNanoseconds(2000000000ULL);
     if(bus.readIo(ch?0xfd30:0xfd18)!=0x10)return 4;
     if(bus.dmaChannel(ch).count!=0x00ff)return 1;
     if(bus.readIo(ch?0xfd32:0xfd1a)!=last+1)return 2;
