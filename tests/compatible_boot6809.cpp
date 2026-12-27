@@ -74,7 +74,8 @@ bool floppyDmaHandoff(Main6809Board& card) {
            card.readCpu(0xfd56)==8;
 }
 // Exercise the fixed stock-ROM ABI through guest instructions, not HLE.
-bool legacyFloppy(const Main6809Board::BootRomImage& rom,bool hd,bool timed,bool strict,bool fm=false) {
+bool legacyFloppy(const Main6809Board::BootRomImage& rom,bool hd,bool timed,bool strict,bool fm=false,
+                  unsigned clockHz=2000000,unsigned stall=0) {
     Machine machine;
     auto board=std::make_unique<Main6809Board>(CpuType::MC6809);
     auto* card=board.get();
@@ -117,25 +118,62 @@ bool legacyFloppy(const Main6809Board::BootRomImage& rom,bool hd,bool timed,bool
         machine.systemBoard().floppyDevice()->loadD882hd(disk);
     } else machine.systemBoard().floppyDevice()->load2d(raw);
     machine.reset();
-    card->setCpuClockHz(2000000);
+    card->setCpuClockHz(clockHz);
     machine.systemBoard().floppyDevice()->enableHardwareControl(strict);
     machine.systemBoard().floppyDevice()->enableSeekTiming(timed);
     machine.writeDisplayMemory(0xafe0,1);
-    bool wasHalted=false,apiTimerInstalled=false;
-    for(unsigned i=0;i<1500000;++i) {
+    bool wasHalted=false,iplEntered=false,stalled=false;
+    unsigned expiries=0;
+    std::uint64_t controlWrites=0,lastArm=0;
+    const unsigned ch=hd?1:0;
+    auto f=machine.systemBoard().floppyDevice();
+    auto ptm=machine.systemBoard().ptmDevice();
+    for(unsigned i=0;i<(clockHz>2000000?12000000u:1500000u);++i) {
         machine.executeOne();
         const bool halted=machine.displayHalted();
         if(wasHalted && !halted)machine.writeDisplayMemory(0xafe0,1);
         wasHalted=halted;
-        if(card->cpu().pc()==0x0400 && !apiTimerInstalled) {
-            card->writeCpu(0xfd39,0);card->writeCpu(0xfd38,0x20);
-            card->writeCpu(0xfd3e,0x7a);card->writeCpu(0xfd3f,0x55);
-            apiTimerInstalled=true;
+        if(card->cpu().pc()==0x0400 && !iplEntered) {
+            if(ptm->channels[2].control!=0 || ptm->channels[2].latch!=0xffff)
+                return false;
+            // The public boot API owns T3, not the other PTM channels.
+            // Select CR1 and give T1/T2 non-default configurations:
+            // writing any timer control register in the API is a bug.
+            card->writeCpu(0xfd39,3);
+            card->writeCpu(0xfd38,0x80);
+            card->writeCpu(0xfd3a,0x01);card->writeCpu(0xfd3b,0x23);
+            card->writeCpu(0xfd3c,0x23);card->writeCpu(0xfd3d,0x45);
+            controlWrites=card->ioWriteCount(0x38)+card->ioWriteCount(0x39);
+            iplEntered=true;
+        }
+        if(iplEntered && stall && !stalled &&
+           (stall==1?f->seekBusy(ch,0):f->typeIIBusy(ch))) {
+            machine.startRealtimeDisks(1.0,1.0,true);
+            stalled=true;
+        }
+        const auto& t3=ptm->channels[2];
+        if(stalled && t3.latch==57599 && t3.loaded==57599 &&
+           card->ioWriteCount(0x3f)!=lastArm) {
+            lastArm=card->ioWriteCount(0x3f);
+            if(!f->controllerBusy(ch) || ++expiries>5)return false;
+            machine.systemBoard().advanceTimeNanoseconds(3000000000ULL);
+        }
+        const auto timerOkay=[&] {
+            return iplEntered && t3.control==0 && t3.latch==0xffff &&
+                   ptm->channels[0].control==0x80 && ptm->channels[0].latch==0x0123 &&
+                   ptm->channels[1].control==3 && ptm->channels[1].latch==0x2345 &&
+                   card->ioWriteCount(0x38)+card->ioWriteCount(0x39)==controlWrites;
+        };
+        if(card->cpu().pc()==0x0416 && stall) {
+            const bool ok=stalled && expiries==5 && timerOkay() &&
+                !f->controllerBusy(ch) && (dynamic_cast<Cpu6x09&>(card->cpu()).registers().cc&1) &&
+                dynamic_cast<Cpu6x09&>(card->cpu()).registers().a==0x0a &&
+                (stall==1 || !(card->readCpu(0xfd50+ch)&4));
+            machine.stopRealtimeDisks();
+            return ok;
         }
         if(card->cpu().pc()==0x0420) {
-            const auto& t3=machine.systemBoard().ptmDevice()->channels[2];
-            if(!apiTimerInstalled || t3.control!=0x20 || t3.latch!=0x7a55)
-                return false; // public API must not borrow the OS timer
+            if(stall || !timerOkay())return false;
             for(unsigned j=0;j<length;++j)
                 if(card->readCpu(0x0800+j)!=BYTE(j^0xa7))return false;
             if(hd && bool(card->readCpu(0xfd34)&0x40)!=!fm) {
@@ -387,6 +425,17 @@ int main(int argc,char** argv) {
         if(!legacyFloppy(rom,false,timed,strict) ||
            !legacyFloppy(rom,true,timed,strict) ||
            !legacyFloppy(rom,true,timed,strict,true))return 6;
+    }
+    // A fast CPU must also survive rotation while executing the public
+    // ROM API after IPL entry, not just the initial boot transfer.
+    for(bool hd:{false,true}) {
+        if(!legacyFloppy(rom,hd,true,true,false,50000000) ||
+           (hd && !legacyFloppy(rom,true,true,true,true,50000000)))return 9;
+        for(unsigned stall:{1u,2u})
+            if(!legacyFloppy(rom,hd,true,true,false,2000000,stall)) {
+                std::cerr<<"Public API timeout failed, HD="<<hd<<" stall="<<stall<<"\n";
+                return 9;
+            }
     }
     for(bool hd:{false,true})for(bool read:{false,true})
         if(!floppyTimeout(rom,read,hd)) {
