@@ -241,3 +241,32 @@ while SEEK is BUSY (ignored) from an idle WRITE TRACK with head mismatch
 Detailed Type I flags/physical head movement, Type II transfer timing,
 Type III track representation/INDEX, and Type IV conditional interrupt
 semantics are the following stages, not completed by FDC-1.
+
+## FDC-2 — Type I positioning and status
+
+Both adapters and both FDCs now use one RESTORE/SEEK/STEP state machine.
+The internal track counter and mechanical cylinder are separate: SEEK
+steps by the difference between the data and track registers, STEP retains
+the controller direction, and U controls updating the track register.
+Each drive retains its physical cylinder across selection and media changes.
+TRACK00 is a drive input. Fast completes the same steps synchronously;
+timed exposes the selected step interval (provisional standard 2 MHz,
+confirmed mini 1 MHz), and the counter advances per step. Strict Fast and
+Timed require a physical cylinder match for sector lookup.
+
+V loads the head, allows settling (15 ms at 2 MHz, 30 ms at 1 MHz), and
+searches for an ID with a matching cylinder and selected density; a failed
+search reports seek error after the model's five revolutions. D88 A0 ID CRC
+markers are retained, including when another track is formatted; if no
+valid matching ID is found and a bad ID is encountered, CRC error is also
+reported. RAW assumes valid ID fields. D88 is still restricted to supported
+canonical CHRN geometries. Type II/III error classification is a later stage.
+
+Type I reads expose BUSY, INDEX, TRACK00, CRC/seek error, head-loaded,
+write protect and NOT READY. A data-less seek can complete without an
+inserted disk; NOT READY still reflects the drive. Reading status acknowledges
+normal INTRQ without reasserting it on later scheduler ticks. The HLT input
+wiring is not confirmed: head-loaded reflects the modeled HLD/assumed HLT,
+with idle unload after 15 index edges (synthetic polled edges in Fast).
+Mechanical end stops, rotational ID placement and spin-up remain models,
+not measurements on the physical standard FDC.

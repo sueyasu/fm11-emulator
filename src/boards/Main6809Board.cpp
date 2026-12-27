@@ -47,7 +47,6 @@ void Main6809Board::reset()
     floppyWriteOffset_=0;
     floppySector_.fill(0);
     floppyOffset_=256;
-    floppyIndexPolls_=0;
     ptmIrqAcknowledged_=false;
     ioOutputLatch_.fill(0);
     ioStatusLatch_.fill(0);
@@ -778,12 +777,7 @@ BYTE Main6809Board::readIoUnobserved(WORD address)
             return floppy_->typeIITransferring(1,floppy_->registerLatch(0x35)&3) &&
                    (floppy_->registerLatch(0x30)&0x02) ? 0x03 : 0x01;
         }
-        if(floppy_->seekTimingEnabled()) {
-            const unsigned drive=floppy_->registerLatch(0x35)&3;
-            if(floppy_->seekBusy(1,drive))return 0x01;
-            if(floppy_->seekComplete(1,drive))
-                return floppy_->typeIStatus(1,drive);
-        }
+        if(floppy_->typeIStatusMode(1))return floppy_->typeIStatus(1,floppy_->registerValue(0x35)&3);
         // Return the status, acknowledge
         // INTRQ (bit 0), then merge the one-shot DRQ latch.
         return floppy_->registerValue(0x30);
@@ -816,22 +810,10 @@ BYTE Main6809Board::readIoUnobserved(WORD address)
             return floppy_->typeIITransferring(0,floppy_->registerValue(0x1d)&3) &&
                    (floppy_->registerLatch(0x18)&0x02) ? 0x03 : 0x01;
         }
-        if(floppy_->seekTimingEnabled() && floppy_->typeIStatusLatch(0))
-            return floppy_->typeIStatus(0,floppy_->registerValue(0x1d)&3);
-        if(!floppy_->typeIStatusLatch(0)) {
-            if(floppy_->transferActive(0))return BYTE(0x01 | (floppy_->transferStatus(0)&0x02));
-            if(!floppy_->hardwareControlEnabled())return floppy_->registerLatch(0x18);
-            return BYTE((floppy_->registerLatch(0x18)&0x7f) |
-                (floppy_->mediaReady(0,floppy_->registerValue(0x1d)&3)?0:0x80));
-        }
-        // The index hole produces a short pulse once per revolution.
-        // Model its periodic assertion in polling-driven firmware even
-        // when the guest has no dedicated index pulse clock yet.
-        const bool index=floppy_->seekTimingEnabled()
-            ?floppy_->indexPulse(0,floppy_->registerValue(0x1d)&3)
-            :(++floppyIndexPolls_%256u)<16u;
-        return static_cast<BYTE>((floppy_->registerLatch(0x18)&~(floppy_->hardwareControlEnabled()?0x82u:0x02u)) |
-            ((floppy_->mediaReady(0,floppy_->registerValue(0x1d)&3) && index)?0x02u:0) |
+        if(floppy_->typeIStatusMode(0))return floppy_->typeIStatus(0,floppy_->registerValue(0x1d)&3);
+        if(floppy_->transferActive(0))return BYTE(0x01 | (floppy_->transferStatus(0)&0x02));
+        if(!floppy_->hardwareControlEnabled())return floppy_->registerLatch(0x18);
+        return BYTE((floppy_->registerLatch(0x18)&0x7f) |
             (floppy_->mediaReady(0,floppy_->registerValue(0x1d)&3)?0:0x80));
     }
     case 0x1e:return 0;
@@ -1050,6 +1032,12 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
             break;
         }
         floppy_->cancelForceInterrupt(1);
+        if((value&0x80)==0) {
+            floppy_->finishTransfer(1);
+            floppy_->beginTypeI(1,floppy_->registerValue(0x35)&3,value);
+            setExtendedIrqSource(0x40,floppy_->irqLevel(1));
+            break;
+        }
         if(!floppy_->driveEnabled(1)) {
             floppy_->registerLatch(0x30)=0x80;setExtendedIrqSource(0x40,true);
             break;
@@ -1088,12 +1076,6 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
             break;
         }
         if((value&0xf0)!=0xf0)floppy_->cancelTrackWrite(1);
-        if(floppy_->beginTypeI(1,floppy_->registerLatch(0x35)&3,value)) {
-            floppy_->finishTransfer(1);
-            floppy_->registerLatch(0x30)=0x01;floppy_->registerLatch(0x37)=0;
-            setExtendedIrqSource(0x40,false);
-            break;
-        }
         floppy_->cancelSeek(1,floppy_->registerLatch(0x35)&3);
         if(!timedTypeIIDispatch_ &&
            floppy_->beginTypeII(1,floppy_->registerLatch(0x35)&3,
@@ -1104,27 +1086,9 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
             setExtendedIrqSource(0x40,false);
             break;
         }
-        // Type I RESTORE/SEEK/STEP need not access
-        // the disk. Not Ready is returned only when Verify is requested.
-        // The boot ROM issues RESTORE $08 with no 2HD disk present.
         BYTE status=0;
         const bool hasDisk=floppy_->present(floppy_->registerLatch(0x35)&3);
-        if((value&0x80)==0) {
-            switch(value&0xe0) {
-            case 0x00:
-                if((value&0x10)==0)floppy_->registerLatch(0x31)=0;
-                else floppy_->registerLatch(0x31)=floppy_->registerLatch(0x33);
-                break;
-            case 0x20:
-                if(value&0x10)
-                    floppy_->registerLatch(0x31)=static_cast<BYTE>(floppy_->registerLatch(0x31)+1);
-                break;
-            case 0x40: ++floppy_->registerLatch(0x31); break;
-            case 0x60: --floppy_->registerLatch(0x31); break;
-            }
-            if((value&0x04) && !hasDisk)status=0x80;
-            if(floppy_->writeProtected(1,floppy_->registerValue(0x35)&3))status|=0x40;
-        } else if((value&0xf0)==0xc0) {
+        if((value&0xf0)==0xc0) {
             const unsigned drive=floppy_->registerLatch(0x35)&3;
             if(!floppy_->beginReadAddress(1,floppy_->registerLatch(0x31),
                                           floppy_->registerLatch(0x34)&1,drive))
@@ -1359,6 +1323,13 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
             break;
         }
         floppy_->cancelForceInterrupt(0);
+        if((value&0x80)==0) {
+            floppy_->finishTransfer(0);
+            floppyOffset_=256;floppyWritePio_=false;
+            floppy_->beginTypeI(0,floppy_->registerValue(0x1d)&3,value);
+            setMainIrqSource(0x08,floppy_->irqLevel(0));
+            break;
+        }
         if(!floppy_->driveEnabled(0) || ((value&0x80) && !floppy_->motorAvailable(0))) {
             floppy_->registerLatch(0x18)=0x80;floppy_->typeIStatusLatch(0)=false;floppyOffset_=256;floppyWritePio_=false;setMainIrqSource(0x08,true);
             break;
@@ -1408,13 +1379,6 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
             break;
         }
         if((value&0xf0)!=0xf0)floppy_->cancelTrackWrite(0);
-        if(floppy_->beginTypeI(0,floppy_->registerValue(0x1d)&3,value)) {
-            floppy_->finishTransfer(0);
-            floppyOffset_=256;floppyWritePio_=false;
-            floppy_->typeIStatusLatch(0)=true;floppy_->registerLatch(0x18)=0x01;
-            setMainIrqSource(0x08,false);
-            break;
-        }
         floppy_->cancelSeek(0,floppy_->registerValue(0x1d)&3);
         if(!timedTypeIIDispatch_ &&
            floppy_->beginTypeII(0,floppy_->registerValue(0x1d)&3,
@@ -1519,45 +1483,11 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
                 floppy_->writeRegister(0x1f,floppy_->registerValue(0x1c));
                 break;
             }
-            // WD179x Type-I commands update the track register. The boot
-            // ROM uses RESTORE before attempting to read IPL sectors.
-            // Previously these commands were all silently ignored.
-            switch(value&0xf0) {
-            case 0x00: // RESTORE
-                floppy_->writeRegister(0x19,0);
-                break;
-            case 0x10: // SEEK (target supplied in data register)
-                floppy_->writeRegister(0x19,floppy_->registerValue(0x1b));
-                break;
-            case 0x20: case 0x30: // STEP
-            case 0x40: case 0x50: // STEP IN
-            case 0x60: case 0x70: // STEP OUT
-                // STEP without a remembered direction remains at current
-                // track; STEP IN/OUT update the track counter.
-                if((value&0xe0)==0x40 && floppy_->registerValue(0x19)<255)
-                    floppy_->writeRegister(0x19,floppy_->registerValue(0x19)+1);
-                if((value&0xe0)==0x60 && floppy_->registerValue(0x19)>0)
-                    floppy_->writeRegister(0x19,floppy_->registerValue(0x19)-1);
-                break;
-            default:
-                break;
-            }
-            // WD179x Type-I status: bit 2 is asserted at track zero.
-            // The boot ROM checks this after RESTORE to verify that
-            // the selected drive has reached its home position.
-            floppy_->registerLatch(0x18)=((value&0xf0)==0xd0) ? 0 : static_cast<BYTE>(
-                (floppy_->mediaReady(0,floppy_->registerValue(0x1d)&3)?0:0x80) |
-                (floppy_->registerValue(0x19)==0?0x04:0) |
-                (floppy_->writeProtected(0,floppy_->registerValue(0x1d)&3)?0x40:0));
-            // Latch completion unconditionally
-            // for Type I and force-interrupt commands.
-            floppy_->writeRegister(0x1c,floppy_->registerValue(0x1c)|0x40);
-            floppy_->writeRegister(0x1f,floppy_->registerValue(0x1c));
             break;
         }
         // Type-I status bit 1 is INDEX, not DRQ. Type-II/III PIO
         // commands must defer INTRQ until the final data byte.
-        if(floppy_->typeIStatusLatch(0) || !(floppy_->registerLatch(0x18)&0x02)) {
+        if(!(floppy_->registerLatch(0x18)&0x02)) {
             floppy_->writeRegister(0x1c,static_cast<BYTE>(floppy_->registerValue(0x1c)|0x40));
             floppy_->writeRegister(0x1f,floppy_->registerValue(0x1c));
             setMainIrqSource(0x08,true);

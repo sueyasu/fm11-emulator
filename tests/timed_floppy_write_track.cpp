@@ -199,7 +199,7 @@ static int check8088RejectedTrack(unsigned ch,bool seekPending) {
     // The MB8877A command register must not be loaded while BUSY,
     // except for FORCE INTERRUPT. An illegal WRITE TRACK during SEEK
     // is ignored; an idle WRITE TRACK with a head mismatch still fails.
-    if(bus.readIo(cmd)!=(seekPending?0x01:0x20) || fdc->trackBusy(ch,0) ||
+    if((bus.readIo(cmd)&(seekPending?0x39:0xff))!=(seekPending?0x21:0x20) || fdc->trackBusy(ch,0) ||
        bus.dmaChannel(ch).count!=before || fdc->seekBusy(ch,0)!=seekPending)
         return 2;
     lock.unlock();
@@ -253,7 +253,7 @@ static int check8088SeekThenTrack(unsigned ch,unsigned speed) {
     if(!waitFor(machine,[&]{return fdc->seekComplete(ch,0);}))return 3;
     lock.lock();
     if(fdc->seekBusy(ch,0) || !fdc->seekComplete(ch,0) ||
-       fdc->headTrack(ch,0)!=1 || bus.readIo(cmd)!=0)return 3;
+       fdc->headTrack(ch,0)!=1 || (bus.readIo(cmd)&0x99)!=0)return 3;
 
     const auto bytes=formatStream(1,0,sectors,length);
     for(unsigned j=0;j<length;++j)bus.writeMemory(addr+j,bytes[j]);

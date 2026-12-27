@@ -228,7 +228,6 @@ private:
     std::size_t floppyWriteOffset_ = 0;
     std::array<BYTE,256> floppySector_{};
     unsigned floppyOffset_ = 256;
-    std::uint32_t floppyIndexPolls_ = 0;
     std::uint64_t fdcReads_=0,fdcReadSuccesses_=0,fdcReadFailures_=0;
     std::uint64_t hdReadAttempts_=0,hdReadSuccesses_=0,hdReadFailures_=0;
     std::array<std::uint64_t,4> hdAttemptsByDrive_{},hdFailuresByDrive_{};
