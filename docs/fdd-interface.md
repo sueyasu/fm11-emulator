@@ -334,9 +334,8 @@ mode; motor stop aborts pending mini-FDC PIO with BUSY/DRQ cleared. On the 8088 
 fast mode has the same programmed-I/O path as the 6809 card when
 the 8237 channel is masked. D77 containers share the D88 layout and
 go through the same loader, including sector ID, size, density,
-CRC-error attributes, deleted marks and write-protect flag. Type
-III error classification remains FDC-4 and Type IV conditional
-interrupts remain FDC-5.
+CRC-error attributes, deleted marks and write-protect flag. Type III track commands are covered by FDC-4 below; Type IV
+conditional interrupts remain FDC-5.
 
 `fdc3_type2` covers the mark/CRC medium model, timed classification,
 side compare, deleted-mark round trips, E delay, absent-media
@@ -366,3 +365,59 @@ The compatible boot tests exercise strict timed floppy boot with
 artificially high CPU clocks, controller stalls during RESTORE
 and READ, DMA/FDC cleanup, and preservation of an OS-configured
 PTM channel during public ROM calls.
+
+## FDC-4 — Type III commands (MB8877A)
+
+Reference: Fujitsu MB8876A/MB8877A data sheet, command table, status
+summary and IBM 3740/System 34 formatting examples (pp. 4-32–4-36),
+https://map.grauw.nl/resources/disk/fujitsu_mb8876a.pdf.
+
+READ ADDRESS transfers CHRN and the two ID CRC bytes, including a bad
+ID CRC (08h); a missing ID mark is skipped, while deleted data marks,
+missing data marks and data CRC errors do not affect the ID read.
+The sector register receives the ID cylinder byte, not the ID sector
+number. Strict mode uses the physical cylinder and MFM sync bytes in
+CRC calculation; consecutive Fast ID reads advance the modeled spindle.
+Compatibility Fast mode retains legacy logical-cylinder/CRC behavior.
+The E bit delays timed commands by 30 ms (mini) or 15 ms (standard).
+
+READ TRACK is implemented on both CPU cards, with DMA or programmed
+I/O. Timed mode waits for INDEX and streams one revolution. The
+strict-mode nominal lengths are 6250 bytes for mini MFM (300 rpm,
+250 kbit/s), 10416 for standard MFM (360 rpm, 500 kbit/s), and 5208
+for standard FM (360 rpm, 250 kbit/s). The data includes generated gaps,
+ID and data marks, CRCs, and D88 error/deleted-mark metadata; READ
+TRACK does not report sector-level CRC or RNF status. Short transfers
+report Lost Data. The sector register is unchanged.
+
+Strict WRITE TRACK waits for the modeled INDEX in Timed mode and
+consumes one revolution of physical byte slots. F7 consumes two
+slots but only one host/DMA byte; DMA terminal count and the FDC
+completion interrupt are independent. Fast strict mode uses the
+same slot budget without real-time delay. Both adapters support
+PIO as well as DMA. NOT READY and Write Protect are checked
+before transfer; insufficient bytes report Lost Data (04h), and
+an unrepresentable format or failed persistence reports Write Fault
+(20h), not RNF. Legacy non-strict mode retains the previous
+6400/10900 host byte budget. Standard density remains controlled
+by FD34, mini MFM by the fixed DDEN wiring.
+
+This is a sector-image model, not a flux or raw-bitstream emulator:
+READ TRACK synthesizes gaps and CRC bytes; exact original
+rotational ID placement, gap lengths, missing clock bits, weak bits,
+arbitrary/duplicate IDs, partial physical write-gate effects and
+nonstandard formats cannot be preserved by RAW/D88. WRITE TRACK
+requires a complete supported FM-11 CHRN layout and commits it
+atomically; in strict/timed operation the logical TR must match
+the physical cylinder. F7 in a sector payload cannot be represented;
+MFM F5/F6 payload bytes become A1/C2. The initial WRITE TRACK DRQ is
+modeled at the start of the write interval. The real standard FDC
+rotation/clock and exact write gate/first DRQ timings still need
+hardware confirmation.
+
+The expanded fdc_read_address test covers strict READ/WRITE TRACK,
+FM/MFM, both CPU adapters and controllers, Fast/Timed, DMA/PIO, CRC
+bytes, F7 slot accounting, short DMA and absent media. fdc3_type2
+also tests READ ADDRESS with D88 ID/data errors. Existing
+floppy_write_track and timed_floppy_write_track tests retain their
+compatibility-mode coverage.
