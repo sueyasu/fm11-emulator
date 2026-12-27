@@ -364,7 +364,8 @@ handoff they borrow the default T3 latch (continuous external
 clock, IRQ disabled) and reload FFFFh on success or failure. They
 never write the PTM control registers or the other timer latches.
 These are early boot services: T3 must still be available to the
-ROM, not configured for OS use. HDD and bubble services are unchanged.
+ROM, not configured for OS use. WAIT-1 below extends the deadline
+policy to HDD, bubble and the 8088 string API.
 
 The compatible boot tests exercise strict timed floppy boot with
 artificially high CPU clocks, controller stalls during RESTORE
@@ -373,7 +374,7 @@ at 50 MHz (6809) and 100 MHz (8088/V20), force a stalled
 controller to time out after five PTM expiries, and verify that
 T1/T2 settings are unchanged and the borrowed T3 latch is
 released. The 8088/V20 tests include SEEK stalls and retain the
-OS-owned T3 preservation check for the unchanged HDD API.
+OS-owned T3 preservation check for immediately completing HDD calls.
 
 ## FDC-4 — Type III commands (MB8877A)
 
@@ -526,3 +527,43 @@ canonical CHRN geometry (40/77 cylinders), generated track gaps/CRC,
 and no partial physical write-gate representation. The provisional
 standard FDC clock, READY/INDEX details and FM-11 interface input
 polarities (including DSNS/D2SNS) still require hardware evidence.
+
+
+## WAIT-1 — remaining compatible ROM deadlines
+
+Both boot ROMs use the existing PTM T3 deadline for HDD result
+waiting and bubble READ (up to five 57,600-tick intervals, nominally
+15 s per command). The 8088 public STRING OUT API uses a separate
+9,600-tick (500 ms) deadline for each READY and HALT phase.
+Successful device status is checked before the timer expiry; an
+already completed operation returns without arming T3.
+
+During boot, the ROM owns the timer configuration and restores
+the documented handoff state as before. After handoff, a blocking
+public ROM service requires T3 to be reserved for the ROM, in its
+default 16-bit continuous external-clock 19.2 kHz mode, no divider
+or IRQ. As for the previous FDC API, it borrows only the latch,
+reloads FFFFh on success or timeout, and does not write the control
+registers or T1/T2. The latch write is protected against IRQ/FIRQ
+(or maskable x86 interrupts) because the PTM MSB buffer is shared.
+The immediate HDD/bubble/string paths do not borrow T3. The PTM
+cannot expose the current control/latch registers for saving and
+restoring an arbitrary OS-owned configuration. Do not invoke a
+blocking ROM wait with T3 owned or reconfigured by the OS.
+
+On expiry, bubble READ masks/disables its DMA channel and resets
+the bubble controller. HDD boot/read failure disables or masks DMA
+channel 2; a timed-out command is not presumed complete. STRING OUT
+releases the HALT request if the HALT phase expires. Public register
+and error return conventions are retained.
+
+`compatible_wait6809` / `compatible_wait8088` exercise the actual
+ROM and both CPU variants, including high CPU speeds, timed HDD
+boot and read/restore API, suppression of bubble completion, and
+delayed/stalled STRING OUT READY and HALT acknowledgement. Simulated
+stalls advance PTM time without advancing the stalled disk or
+inject the delayed subsystem acknowledgement. Verify the deadline,
+CF/C status, DMA cleanup, data and unchanged T1/T2 configuration.
+The existing fast HDD API check with an unrelated T3 setting remains.
+The bubble model completes synchronously; its stalled indication is
+injected by the test, rather than claiming physical bubble timing.

@@ -207,7 +207,7 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
                     card->bus().writeIo(0xfd3a,1);card->bus().writeIo(0xfd3b,0x23);
                     card->bus().writeIo(0xfd3c,0x23);card->bus().writeIo(0xfd3d,0x45);
                 } else {
-                    // The unchanged HDD API must not borrow the OS timer.
+                    // An immediately completing HDD API must not borrow T3.
                     card->bus().writeIo(0xfd39,0);card->bus().writeIo(0xfd38,0x20);
                     card->bus().writeIo(0xfd3e,0x7a);card->bus().writeIo(0xfd3f,0x55);
                 }
