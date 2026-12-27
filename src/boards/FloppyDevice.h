@@ -118,7 +118,7 @@ public:
         s.command=command;s.side=registerValue(ch?0x34:0x1c)&1;
         s.restore=kind==0 && !(command&0x10);
         s.updateTrack=kind==0 || (command&0x10);
-        s.error=0;s.verifying=false;s.searching=false;
+        s.error=0;s.verifying=false;s.searching=false;s.spinupWait=false;
         if(s.restore) {
             directionIn_[ch]=false;
             // With no selected drive TR00 cannot acknowledge RESTORE.
@@ -138,7 +138,7 @@ public:
         s.remainingNs=stepPeriodNs(ch,command); // minimum command latency for zero steps
         registers_[ch?0x30:0x18]=1;
         setIrqLevel(ch,false);
-        if(!seekTimed_)advanceTypeI(ch,drive,UINT64_MAX);
+        if(!seekTimed_)advanceTypeI(ch,drive,UINT64_MAX,0);
         if(commandWake_)commandWake_();
         return true;
     }
@@ -546,7 +546,7 @@ public:
             }
         }
         for(unsigned ch=0;ch<2;++ch)for(unsigned d=0;d<4;++d)
-            advanceTypeI(ch,d,ns);
+            advanceTypeI(ch,d,ns,spinup);
     }
     void cancelSeek(unsigned ch,unsigned drive) {
         if(ch>1 || drive>3)return;
@@ -1061,11 +1061,15 @@ public:
             if(hardwareControl_ && changed) {
                 miniSpinupNs_=seekTimed_ && miniMotorEnabled()?miniSpinupDelayNs:0;
                 if(miniMotorEnabled())rotationNs_[0].fill(0);
-                else if(typeII_[0].pending || tracks_[0].active ||
-                        transferActive(0)) {
-                    cancelTypeII(0);cancelTrackWrite(0);
-                    transferError(0,0x80);
-                    setIrqLevel(0,true);
+                else {
+                    for(auto& s:seek_[0])
+                        if(s.pending && s.spinupWait)s.remainingNs=0;
+                    if(typeII_[0].pending || tracks_[0].active ||
+                       transferActive(0)) {
+                        cancelTypeII(0);cancelTrackWrite(0);
+                        transferError(0,0x80);
+                        setIrqLevel(0,true);
+                    }
                 }
                 if(commandWake_)commandWake_();
             }
@@ -1255,7 +1259,7 @@ private:
         std::uint64_t remainingNs=0;
         BYTE command=0,error=0;
         bool restore=false,updateTrack=false,pending=false,complete=false;
-        bool verifying=false,searching=false;
+        bool verifying=false,searching=false,spinupWait=false;
     };
     // D88 stores the ID's CRC outcome rather than the physical CRC bytes.
     // All currently supported geometries have canonical C/H/R IDs.
@@ -1270,13 +1274,37 @@ private:
         registers_[ch?0x30:0x18]=typeIStatus(ch,drive)&~2;
         setIrqLevel(ch,true);
     }
-    void advanceTypeI(unsigned ch,unsigned drive,std::uint64_t ns) {
+    void advanceTypeI(unsigned ch,unsigned drive,std::uint64_t ns,
+                      std::uint64_t spinupAtStart) {
         auto& s=seek_[ch][drive];
         auto& tr=registers_[ch?0x31:0x19];
+        const std::uint64_t total=ns;
+        // Mini stepping overlaps spindle startup, but completion and a
+        // VERIFY ID search wait for the modeled READY point. Otherwise a
+        // RESTORE issued just after motor-on completes while NOT READY is
+        // still asserted, and firmware correctly treats it as a failure
+        // even though a disk is inserted. spinupAtStart is the value
+        // before this advance interval; ns is what remains of it, so the
+        // wait below is exact for both scheduler-sized and large steps.
+        auto spinupWaitNs=[&](std::uint64_t nsLeft)->std::uint64_t {
+            if(ch || !hardwareControl_ || !seekTimed_ ||
+               !miniMotorEnabled() || !spinupAtStart)return 0;
+            const std::uint64_t elapsed=total-nsLeft;
+            return spinupAtStart>elapsed?spinupAtStart-elapsed:0;
+        };
         while(s.pending && ns>=s.remainingNs) {
             ns-=s.remainingNs;
-            if(s.searching) {finishTypeI(ch,drive);break;}
+            if(s.searching || (s.spinupWait && !s.verifying)) {
+                if(const std::uint64_t wait=spinupWaitNs(ns)) {
+                    s.spinupWait=true;s.remainingNs=wait;continue;
+                }
+                finishTypeI(ch,drive);break;
+            }
             if(s.verifying) {
+                if(const std::uint64_t wait=spinupWaitNs(ns)) {
+                    s.spinupWait=true;s.remainingNs=wait;continue;
+                }
+                s.spinupWait=false;
                 // Evaluate ID fields after settling, not at command issue.
                 const auto& disk=medium(ch,drive);
                 const auto rev=revolutionNanoseconds(ch);
@@ -1294,7 +1322,8 @@ private:
                     }
                 }
                 s.error=valid?0:BYTE(0x10|(crc?8:0));
-                s.searching=true;s.remainingNs=std::max<std::uint64_t>(1,wait);
+                s.verifying=false;s.searching=true;
+                s.remainingNs=std::max<std::uint64_t>(1,wait);
                 continue;
             }
             if(s.steps) {
@@ -1319,7 +1348,8 @@ private:
             if((s.command&4) && !s.error) {
                 headLoaded_[ch]=true;s.verifying=true;
                 s.remainingNs=ch?15000000ULL:30000000ULL;
-                if(!ch && hardwareControl_)s.remainingNs=std::max(s.remainingNs,miniSpinupNs_);
+            } else if(const std::uint64_t wait=spinupWaitNs(ns)) {
+                s.spinupWait=true;s.remainingNs=wait;
             } else {finishTypeI(ch,drive);break;}
         }
         if(s.pending)s.remainingNs-=ns;

@@ -55,7 +55,10 @@ the application applies the configuration at machine creation.
 - FD1D bit 7: high starts the mini spindle. A stopped motor rejects data
   commands with NOT READY, suppresses INDEX and stops rotation. Timed mode
   models a provisional 300 ms startup, with seek and spinup overlapping;
-  a sector command issued during startup waits before searching for an ID.
+  Type I stepping proceeds during startup, but BUSY/INTRQ completion and
+  a VERIFY ID search wait for the modeled READY point, as does a sector
+  command before searching for an ID. Stopping the motor ends that wait
+  and completion then reports the live NOT READY input.
   Fast mode starts immediately. Stopping the motor aborts outstanding data
   transfers; it does not commit a partial write. READY edge force interrupts
   reflect motor state. There is no corresponding motor requirement for
@@ -264,8 +267,12 @@ canonical CHRN geometries. Type II/III error classification is a later stage.
 
 Type I reads expose BUSY, INDEX, TRACK00, CRC/seek error, head-loaded,
 write protect and NOT READY. A data-less seek can complete without an
-inserted disk; NOT READY still reflects the drive. Reading status acknowledges
-normal INTRQ without reasserting it on later scheduler ticks. The HLT input
+inserted disk; NOT READY still reflects the drive. On the mini FDC in
+timed hardware-control mode, stepping overlaps the provisional spindle
+startup while completion and VERIFY wait for READY, so a RESTORE issued
+immediately after motor-on does not complete with transient NOT READY.
+Reading status acknowledges normal INTRQ without reasserting it on
+later scheduler ticks. The HLT input
 wiring is not confirmed: head-loaded reflects the modeled HLD/assumed HLT,
 with idle unload after 15 index edges (synthetic polled edges in Fast).
 Mechanical end stops, rotational ID placement and spin-up remain models,
