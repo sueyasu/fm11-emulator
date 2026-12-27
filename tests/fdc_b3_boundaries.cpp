@@ -90,7 +90,8 @@ static int midWriteError(unsigned ch) {
             return 2;
         if(!f.beginSector(ch,0,0,sector,0,true))return 3;
         for(unsigned j=0;j<256;++j)f.transferWrite(ch,0x73);
-        if(f.transferStatus(ch)!=(sector==1?0:0x10))return 4;
+        // Host persistence failure is Write Fault (20h), not RNF.
+        if(f.transferStatus(ch)!=(sector==1?0:0x20))return 4;
         f.advanceSeekNanoseconds(f.nextTypeIIEventNanoseconds());
         if(!f.takeTypeIIEvent(ch,cmd,done) || !done)return 5;
         if(f.continueMultiTypeII(ch,true)!=(sector==1))return 6;

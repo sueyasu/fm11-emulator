@@ -15,7 +15,7 @@ int main()
     }
     FloppyDevice fdc;
     if(fdc.beginSector(0,0,0,1,0,false))return 2;
-    if(fdc.transferStatus(0)!=0x10)return 3;
+    if(fdc.transferStatus(0)!=0x80)return 3; // no media: NOT READY
     fdc.finishTransfer(0);
     if(fdc.transferStatus(0)!=0)return 4;
     fdc.enableSeekTiming(true);

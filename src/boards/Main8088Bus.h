@@ -142,6 +142,11 @@ private:
     std::array<DmaWrite,4> dmaWriters_{};
     std::shared_ptr<MainBoard> mainBoard_;
     bool timedTypeIIDispatch_=false;
+    // Fast-mode programmed-I/O Type II state (DMA channel masked).
+    std::array<bool,2> pioPending_{{false,false}},pioMulti_{{false,false}};
+    std::array<BYTE,2> pioCommand_{{0,0}};
+    std::array<unsigned,2> pioTrack_{{0,0}},pioSide_{{0,0}},pioDrive_{{0,0}};
+    void completePioIfDone(unsigned channel);
     std::shared_ptr<FloppyDevice> floppy_=std::make_shared<FloppyDevice>();
     void floppyCommand(BYTE command,unsigned channel);
     BYTE floppyReadData(unsigned channel);

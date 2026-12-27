@@ -224,6 +224,7 @@ private:
     std::shared_ptr<FloppyDevice> floppy_=std::make_shared<FloppyDevice>();
     bool floppyWritePio_ = false;
     std::array<bool,2> fastMultiPio_{{false,false}};
+    std::array<BYTE,2> fastMultiCommand_{{0,0}};
     bool fastMultiDma2d_=false;
     std::size_t floppyWriteOffset_ = 0;
     std::array<BYTE,256> floppySector_{};

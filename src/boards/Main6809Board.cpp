@@ -169,10 +169,12 @@ bool Main6809Board::floppySectorOffset(std::size_t& offset)
     const unsigned side=floppy_->registerValue(0x1c)&1;
     const unsigned sector=floppy_->registerValue(0x1a);
     const unsigned drive=floppy_->registerValue(0x1d)&3;
-    if(!floppy_->sectorOffset(0,track,side,sector,drive,offset)) {
-        floppy_->registerLatch(0x18)=0x10;
+    if(!FloppyDevice::sideCompareOk(fastMultiCommand_[0],side) ||
+       !floppy_->sectorOffset(0,track,side,sector,drive,offset)) {
+        floppy_->registerLatch(0x18)=
+            floppy_->typeIIFailureStatus(0,drive,track,side,sector);
         floppyOffset_=256;
-        ioRegisters_[0x50]|=0x40;
+        if(ioRegisters_[0x50]&0x04)ioRegisters_[0x50]|=0x40;
         return false;
     }
     return true;
@@ -191,7 +193,8 @@ void Main6809Board::writeFloppySector()
         floppyWriteOffset_=offset;
         floppyOffset_=0;
         floppy_->beginSector(0,floppy_->registerValue(0x19),floppy_->registerValue(0x1c)&1,
-                             floppy_->registerValue(0x1a),floppy_->registerValue(0x1d)&3,true);
+                             floppy_->registerValue(0x1a),floppy_->registerValue(0x1d)&3,true,
+                             fastMultiCommand_[0]);
         floppy_->registerLatch(0x18)=floppy_->transferStatus(0);
         return;
     }
@@ -218,8 +221,10 @@ void Main6809Board::writeFloppySector()
         const WORD address=WORD(startAddress+(down?-int(i):int(i)));
         sectorBytes[i]=readPhysical(dmaBank|address);
     }
-    if(!floppy_->writeSector(0,offset,sectorBytes.data(),(floppy_->registerValue(0x1d)&3))) {
-        floppy_->registerLatch(0x18)=0x10;
+    if(!floppy_->writeSector(0,offset,sectorBytes.data(),
+                             floppy_->registerValue(0x1d)&3,
+                             (fastMultiCommand_[0]&1)!=0)) {
+        floppy_->registerLatch(0x18)=floppy_->transferStatus(0);
         ioRegisters_[0x50]|=0x40;
         return;
     }
@@ -234,12 +239,22 @@ void Main6809Board::readFloppySector()
     ++fdcReads_;
     std::size_t offset=0;
     if(!floppySectorOffset(offset)) {++fdcReadFailures_;return;}
+    if(floppy_->sectorMark(0,floppy_->registerValue(0x19),
+                           floppy_->registerValue(0x1c)&1,
+                           floppy_->registerValue(0x1a),
+                           floppy_->registerValue(0x1d)&3)==0xf0) {
+        ++fdcReadFailures_;
+        floppyOffset_=256;floppy_->registerLatch(0x18)=0x10;
+        if(ioRegisters_[0x50]&0x04)ioRegisters_[0x50]|=0x40;
+        return;
+    }
     for(unsigned i=0;i<256;++i)floppySector_[i]=floppy_->read(0,offset+i,(floppy_->registerValue(0x1d)&3));
     floppyOffset_=0;
     floppy_->registerLatch(0x18)=0x02; // DRQ for programmed I/O
     const bool dma=(ioRegisters_[0x50]&0x04)!=0;
     if(!dma)floppy_->beginSector(0,floppy_->registerValue(0x19),floppy_->registerValue(0x1c)&1,
-                                 floppy_->registerValue(0x1a),floppy_->registerValue(0x1d)&3,false);
+                                 floppy_->registerValue(0x1a),floppy_->registerValue(0x1d)&3,false,
+                                 fastMultiCommand_[0]);
     if(dma) {
         if(ioRegisters_[0x50]&1) {
             ++fdcReadFailures_;
@@ -273,7 +288,9 @@ void Main6809Board::readFloppySector()
         // DMA consumes the entire FDC request; do not leave PIO DRQ
         // or a stale data offset after completing the DMA block.
         floppyOffset_=256;
-        floppy_->registerLatch(0x18)=0;
+        floppy_->registerLatch(0x18)=floppy_->sectorReadStatus(
+            0,floppy_->registerValue(0x19),floppy_->registerValue(0x1c)&1,
+            floppy_->registerValue(0x1a),floppy_->registerValue(0x1d)&3);
         advanceDmaChannel(0,transfer);
     }
     ++fdcReadSuccesses_;
@@ -743,17 +760,23 @@ BYTE Main6809Board::readIoUnobserved(WORD address)
             floppy_->registerLatch(0x33)=data;
             if(paced)floppy_->acceptTypeIIByte(1);
             else if(floppy_->transferPosition(1)==floppy_->transferLength(1)) {
+                const BYTE result=floppy_->transferStatus(1);
                 const unsigned next=unsigned(floppy_->registerLatch(0x32))+1;
-                if(fastMultiPio_[1] && next<=floppy_->sectorsPerTrack(1,
-                       floppy_->registerLatch(0x35)&3) &&
-                   floppy_->beginSector(1,floppy_->registerLatch(0x31),
-                       floppy_->registerLatch(0x34)&1,next,
-                       floppy_->registerLatch(0x35)&3,false)) {
+                bool continued=false,attempted=false;
+                if(fastMultiPio_[1] && (result&~0x20)==0 &&
+                   next<=floppy_->sectorsPerTrack(1,
+                       floppy_->registerLatch(0x35)&3)) {
+                    attempted=true;
                     floppy_->registerLatch(0x32)=BYTE(next);
-                    floppy_->registerLatch(0x30)=0x03;
-                } else {
+                    continued=floppy_->beginSector(1,floppy_->registerLatch(0x31),
+                       floppy_->registerLatch(0x34)&1,next,
+                       floppy_->registerLatch(0x35)&3,false,fastMultiCommand_[1]);
+                    if(continued)floppy_->registerLatch(0x30)=0x03;
+                }
+                if(!continued) {
                     fastMultiPio_[1]=false;
-                    floppy_->registerLatch(0x30)=0;
+                    floppy_->registerLatch(0x30)=
+                        attempted?floppy_->transferStatus(1):result;
                     floppy_->registerLatch(0x37)=0x40;
                     setExtendedIrqSource(0x40,true);
                 }
@@ -770,17 +793,12 @@ BYTE Main6809Board::readIoUnobserved(WORD address)
         floppy_->acknowledgeStatus(1);
         setExtendedIrqSource(0x40,floppy_->irqLevel(1));
         if(floppy_->trackBusy(1,floppy_->registerLatch(0x35)&3))return 0x01;
-        if(floppy_->typeIIBusy(1,floppy_->registerLatch(0x35)&3)) {
-            if(floppy_->typeIIBytePaced(1))
-                return BYTE(0x01 | (floppy_->typeIIByteReady(1)?0x02:0) |
-                            (floppy_->typeIILostData(1)?0x04:0));
-            return floppy_->typeIITransferring(1,floppy_->registerLatch(0x35)&3) &&
-                   (floppy_->registerLatch(0x30)&0x02) ? 0x03 : 0x01;
-        }
+        if(floppy_->typeIIBusy(1))
+            return floppy_->typeIIBusyStatus(1,floppy_->typeIIDrive(1));
         if(floppy_->typeIStatusMode(1))return floppy_->typeIStatus(1,floppy_->registerValue(0x35)&3);
-        // Return the status, acknowledge
-        // INTRQ (bit 0), then merge the one-shot DRQ latch.
-        return floppy_->registerValue(0x30);
+        // NOT READY is a live drive input over the completion latch.
+        return BYTE((floppy_->registerValue(0x30)&0x7f) |
+            (floppy_->mediaReady(1,floppy_->registerValue(0x35)&3)?0:0x80));
     }
     case 0x36:
         return floppy_->standardSense();
@@ -803,16 +821,10 @@ BYTE Main6809Board::readIoUnobserved(WORD address)
         floppy_->acknowledgeStatus(0);
         setMainIrqSource(0x08,floppy_->irqLevel(0));
         if(floppy_->trackBusy(0,floppy_->registerValue(0x1d)&3))return 0x01;
-        if(floppy_->typeIIBusy(0,floppy_->registerValue(0x1d)&3)) {
-            if(floppy_->typeIIBytePaced(0))
-                return BYTE(0x01 | (floppy_->typeIIByteReady(0)?0x02:0) |
-                            (floppy_->typeIILostData(0)?0x04:0));
-            return floppy_->typeIITransferring(0,floppy_->registerValue(0x1d)&3) &&
-                   (floppy_->registerLatch(0x18)&0x02) ? 0x03 : 0x01;
-        }
+        if(floppy_->typeIIBusy(0))
+            return floppy_->typeIIBusyStatus(0,floppy_->typeIIDrive(0));
         if(floppy_->typeIStatusMode(0))return floppy_->typeIStatus(0,floppy_->registerValue(0x1d)&3);
         if(floppy_->transferActive(0))return BYTE(0x01 | (floppy_->transferStatus(0)&0x02));
-        if(!floppy_->hardwareControlEnabled())return floppy_->registerLatch(0x18);
         return BYTE((floppy_->registerLatch(0x18)&0x7f) |
             (floppy_->mediaReady(0,floppy_->registerValue(0x1d)&3)?0:0x80));
     }
@@ -835,19 +847,20 @@ BYTE Main6809Board::readIoUnobserved(WORD address)
         if(paced)floppy_->acceptTypeIIByte(0);
         else if(floppy_->transferPosition(0)==floppy_->transferLength(0)) {
             floppyOffset_=256;
-            floppy_->registerLatch(0x18)=0;
-            if(fastMultiPio_[0]) {
+            floppy_->registerLatch(0x18)=floppy_->transferStatus(0);
+            if(fastMultiPio_[0] &&
+               (floppy_->registerLatch(0x18)&~0x20)==0) {
                 const unsigned next=unsigned(floppy_->registerValue(0x1a))+1;
-                std::size_t offset=0;
-                if(floppy_->sectorOffset(0,floppy_->registerValue(0x19),
-                    floppy_->registerValue(0x1c)&1,next,
-                    floppy_->registerValue(0x1d)&3,offset)) {
+                if(next<=floppy_->sectorsPerTrack(0,
+                       floppy_->registerValue(0x1d)&3)) {
                     floppy_->writeRegister(0x1a,BYTE(next));
                     if(floppy_->beginSector(0,floppy_->registerValue(0x19),
                          floppy_->registerValue(0x1c)&1,next,
-                         floppy_->registerValue(0x1d)&3,false)) {
+                         floppy_->registerValue(0x1d)&3,false,
+                         fastMultiCommand_[0])) {
                         floppyOffset_=0;floppy_->registerLatch(0x18)=0x02;
-                    }
+                    } else floppy_->registerLatch(0x18)=
+                        floppy_->transferStatus(0);
                 } else fastMultiPio_[0]=false;
             }
             if(floppyOffset_==256) {
@@ -1075,6 +1088,7 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
             setExtendedIrqSource(0x40,true);
             break;
         }
+        fastMultiCommand_[1]=value;
         if((value&0xf0)!=0xf0)floppy_->cancelTrackWrite(1);
         floppy_->cancelSeek(1,floppy_->registerLatch(0x35)&3);
         if(!timedTypeIIDispatch_ &&
@@ -1092,7 +1106,7 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
             const unsigned drive=floppy_->registerLatch(0x35)&3;
             if(!floppy_->beginReadAddress(1,floppy_->registerLatch(0x31),
                                           floppy_->registerLatch(0x34)&1,drive))
-                status=0x10;
+                status=floppy_->transferStatus(1);
             else if(!(ioRegisters_[0x51]&4)) {
                 floppy_->registerLatch(0x32)=floppy_->registerValue(0x32);
                 status=0x03;
@@ -1124,7 +1138,12 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
             unsigned sector=floppy_->registerLatch(0x32);
             for(;;) {
                 std::size_t offset=0;
-                if(!floppy_->sectorOffset(1,track,side,sector,drive,offset)) {
+                if(!FloppyDevice::sideCompareOk(value,side) ||
+                   !floppy_->sectorOffset(1,track,side,sector,drive,offset)) {
+                    status=floppy_->typeIIFailureStatus(1,drive,track,side,sector);
+                    break;
+                }
+                if(!write && floppy_->sectorMark(1,track,side,sector,drive)==0xf0) {
                     status=0x10;break;
                 }
                 const unsigned size=unsigned(floppy_->sectorLength(
@@ -1148,16 +1167,20 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
                         const WORD at=WORD(start+(down?-int(j):int(j)));
                         sectorData[j]=readPhysical(bank|at);
                     }
-                    if(!floppy_->writeSector(1,offset,sectorData.data(),drive)) {
-                        status=0x10;break;
+                    if(!floppy_->writeSector(1,offset,sectorData.data(),drive,
+                                             (value&1)!=0)) {
+                        status=floppy_->transferStatus(1);break;
                     }
+                    status=0;
                 } else {
                     for(unsigned j=0;j<n;++j) {
                         const WORD at=WORD(start+(down?-int(j):int(j)));
                         writePhysical(bank|at,floppy_->read(1,offset+j,drive));
                     }
+                    status=floppy_->sectorReadStatus(1,track,side,sector,drive);
                 }
                 advanceDmaChannel(1,n);
+                if(status&0x08)break; // data CRC terminates the command
                 if(count==n)break;
                 if(n<size || sector>=floppy_->sectorsPerTrack(1,drive))break;
                 ++sector;
@@ -1182,19 +1205,26 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
                 hdLastSector_=static_cast<BYTE>(sector);
                 hdLastSide_=static_cast<BYTE>(side);
                 std::size_t offset=0;
-                if(!floppy_->sectorOffset(1,track,side,sector,drive,offset)) {
+                if(!FloppyDevice::sideCompareOk(value,side) ||
+                   !floppy_->sectorOffset(1,track,side,sector,drive,offset)) {
                     ++hdReadFailures_;
                     ++hdFailuresByDrive_[drive];
                     ++hdBadChs_;
-                    status=0x10; // Record Not Found
+                    status=floppy_->typeIIFailureStatus(1,drive,track,side,sector);
+                } else if(!(value&0x20) &&
+                          floppy_->sectorMark(1,track,side,sector,drive)==0xf0 &&
+                          (ioRegisters_[0x51]&0x04)) {
+                    status=0x10; // ID found, no data address mark
                 } else {
                     const unsigned length=static_cast<unsigned>(floppy_->sectorLength(1,track,side,sector,drive));
                     const bool dma=(ioRegisters_[0x51]&0x04)!=0;
                     if(!dma) {
-                        ++hdReadSuccesses_;
-                        floppy_->beginSector(1,track,side,sector,drive,(value&0x20)!=0);
-                        fastMultiPio_[1]=(value&0x10)!=0;
-                        status=0x03;
+                        if(floppy_->beginSector(1,track,side,sector,drive,
+                                                (value&0x20)!=0,value)) {
+                            ++hdReadSuccesses_;
+                            fastMultiPio_[1]=(value&0x10)!=0;
+                            status=0x03;
+                        } else status=floppy_->transferStatus(1);
                     } else {
                         const unsigned count=(unsigned(ioRegisters_[0x46])<<8)|ioRegisters_[0x47];
                         {
@@ -1224,15 +1254,18 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
                                     const WORD address=WORD(start+(down?-int(i):int(i)));
                                     sectorBytes[i]=readPhysical(bank|address);
                                 }
-                                if(!floppy_->writeSector(1,offset,sectorBytes.data(),drive))
-                                    status=0x10;
+                                if(!floppy_->writeSector(1,offset,sectorBytes.data(),
+                                                         drive,(value&1)!=0))
+                                    status=floppy_->transferStatus(1);
                             } else {
                                 for(unsigned i=0;i<transfer;++i) {
                                     const WORD address=WORD(start+(down?-int(i):int(i)));
                                     writePhysical(bank|address,floppy_->read(1,offset+i,drive));
                                 }
+                                if(transfer)status=floppy_->sectorReadStatus(
+                                    1,track,side,sector,drive);
                             }
-                            if(!status)advanceDmaChannel(1,transfer);
+                            if(!(status&~((value&0x20)?0:0x20)))advanceDmaChannel(1,transfer);
                         }
                     }
                 }
@@ -1288,15 +1321,18 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
             if(paced)floppy_->acceptTypeIIByte(1);
             else if(floppy_->transferPosition(1)==floppy_->transferLength(1)) {
                 const unsigned next=unsigned(floppy_->registerLatch(0x32))+1;
+                bool continued=false;
                 if(floppy_->transferStatus(1)==0 && fastMultiPio_[1] &&
-                   next<=floppy_->sectorsPerTrack(1,floppy_->registerLatch(0x35)&3) &&
-                   floppy_->beginSector(1,floppy_->registerLatch(0x31),
-                       floppy_->registerLatch(0x34)&1,next,floppy_->registerLatch(0x35)&3,true)) {
+                   next<=floppy_->sectorsPerTrack(1,floppy_->registerLatch(0x35)&3)) {
                     floppy_->registerLatch(0x32)=BYTE(next);
-                    floppy_->registerLatch(0x30)=0x03;
-                } else {
+                    continued=floppy_->beginSector(1,floppy_->registerLatch(0x31),
+                       floppy_->registerLatch(0x34)&1,next,
+                       floppy_->registerLatch(0x35)&3,true,fastMultiCommand_[1]);
+                    if(continued)floppy_->registerLatch(0x30)=0x03;
+                }
+                if(!continued) {
                     fastMultiPio_[1]=false;
-                    floppy_->registerLatch(0x30)=floppy_->transferStatus(1)==0?0:0x20;
+                    floppy_->registerLatch(0x30)=floppy_->transferStatus(1);
                     floppy_->registerLatch(0x37)=0x40;
                     setExtendedIrqSource(0x40,true);
                 }
@@ -1428,12 +1464,14 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
             const bool multi=(value&0xf0)==0x90 || (value&0xf0)==0xb0;
             const bool write=(value&0x20)!=0;
             const bool dma=(ioRegisters_[0x50]&4)!=0;
+            fastMultiCommand_[0]=value;
             fastMultiPio_[0]=multi && !dma;
             fastMultiDma2d_=multi && dma;
             for(;;) {
                 if(write)writeFloppySector();
                 else readFloppySector();
-                if(!multi || !dma || floppy_->registerLatch(0x18)!=0)break;
+                if(!multi || !dma ||
+                   (floppy_->registerLatch(0x18)&~(write?0:0x20))!=0)break;
                 const unsigned left=(unsigned(ioRegisters_[0x42])<<8)|
                                      ioRegisters_[0x43];
                 const unsigned next=floppy_->registerValue(0x1a)+1u;
@@ -1510,17 +1548,17 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
                 if(floppy_->registerLatch(0x18)!=0)fastMultiPio_[0]=false;
                 if(fastMultiPio_[0]) {
                     const unsigned next=unsigned(floppy_->registerValue(0x1a))+1;
-                    std::size_t offset=0;
-                    if(floppy_->sectorOffset(0,floppy_->registerValue(0x19),
-                        floppy_->registerValue(0x1c)&1,next,
-                        floppy_->registerValue(0x1d)&3,offset)) {
+                    if(next<=floppy_->sectorsPerTrack(0,
+                           floppy_->registerValue(0x1d)&3)) {
                         floppy_->writeRegister(0x1a,BYTE(next));
                         if(floppy_->beginSector(0,floppy_->registerValue(0x19),
                               floppy_->registerValue(0x1c)&1,next,
-                              floppy_->registerValue(0x1d)&3,true)) {
+                              floppy_->registerValue(0x1d)&3,true,
+                              fastMultiCommand_[0])) {
                             floppyOffset_=0;floppyWritePio_=true;
                             floppy_->registerLatch(0x18)=0x02;
-                        }
+                        } else floppy_->registerLatch(0x18)=
+                            floppy_->transferStatus(0);
                     } else fastMultiPio_[0]=false;
                 }
                 if(floppyOffset_==256) {
@@ -1750,15 +1788,17 @@ void Main6809Board::serviceTimedFloppy()
         // exactly one byte per request, without an atomic DMA burst.
         while(floppy_->takeTypeIIEvent(channel,command,completed)) {
             if(!completed) {
-                const unsigned track=floppy_->registerValue(channel?0x31:0x19);
-                const unsigned side=channel?(floppy_->registerLatch(0x34)&1):
-                                            (floppy_->registerValue(0x1c)&1);
-                const unsigned sector=channel?floppy_->registerLatch(0x32):
-                                              floppy_->registerValue(0x1a);
+                // Use the parameters captured at command issue; guest
+                // register writes during the search must not retarget
+                // the transfer to another drive/side/sector.
+                unsigned pDrive=drive,track=0,side=0,sector=0;
+                BYTE pCommand=command;
+                floppy_->typeIIParams(channel,pDrive,track,side,sector,pCommand);
                 const bool writing=(command&0x20)!=0;
                 if(((command&0xf0)==0xc0?
-                       floppy_->beginReadAddress(channel,track,side,drive):
-                       floppy_->beginSector(channel,track,side,sector,drive,writing))) {
+                       floppy_->beginReadAddress(channel,track,side,pDrive):
+                       floppy_->beginSector(channel,track,side,sector,pDrive,
+                                            writing,command))) {
                     if(channel==1 && (command&0xf0)==0xc0)
                         floppy_->registerLatch(0x32)=floppy_->registerValue(0x32);
                     floppy_->startTypeIIBytePacing(channel);
@@ -1772,7 +1812,7 @@ void Main6809Board::serviceTimedFloppy()
                         floppy_->registerLatch(0x30)=0x03;
                     }
                 } else {
-                    floppy_->transferError(channel,0x10);
+                    floppy_->transferError(channel,floppy_->transferStatus(channel));
                 }
                 if(channel==0) {
                     floppy_->writeRegister(0x1c,floppy_->registerValue(0x1c)&1);
@@ -1784,7 +1824,7 @@ void Main6809Board::serviceTimedFloppy()
                 }
             } else {
                 const BYTE result=BYTE(floppy_->typeIIResult(channel) |
-                                      (floppy_->transferStatus(channel)&0x14));
+                                      (floppy_->transferStatus(channel)&0x74));
                 // HD6844 count reaches zero on terminal completion;
                 // with PIO, continue through the rest of the side-track.
                 const unsigned ctl=channel?0x51:0x50;
@@ -1792,7 +1832,8 @@ void Main6809Board::serviceTimedFloppy()
                 const unsigned left=(unsigned(ioRegisters_[cnt])<<8)|
                                     ioRegisters_[cnt+1];
                 const bool more=!(ioRegisters_[ctl]&4) || left!=0;
-                if(!result && floppy_->continueMultiTypeII(channel,more)) {
+                if((result&~((command&0x20)?0:0x20))==0 &&
+                   floppy_->continueMultiTypeII(channel,more)) {
                     if(channel==0) {
                         floppy_->registerLatch(0x18)=0x01;
                         floppyOffset_=256;floppyWritePio_=false;

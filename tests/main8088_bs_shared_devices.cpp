@@ -131,7 +131,7 @@ int main() {
     });
     sector[1]=0x7e;
     if(floppy->writeSector(0,256,sector.data()) ||
-       floppy->read(0,257)==0x7e || floppy->transferStatus(0)!=0x10) {
+       floppy->read(0,257)==0x7e || floppy->transferStatus(0)!=0x20) {
         std::fputs("FAIL: failed host image write was acknowledged\n",stderr);
         return 15;
     }

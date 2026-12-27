@@ -16,6 +16,7 @@ void Main8088Bus::reset()
     resetDma();
     // Shared FDC transfer state survives an individual CPU-card reset.
     timedTypeIIDispatch_=false;
+    pioPending_.fill(false);
     if(!mainBoard_)floppy_->resetRegisters();
 }
 
@@ -35,18 +36,56 @@ void Main8088Bus::loadFloppy2hd(const std::vector<BYTE>& image)
 
 BYTE Main8088Bus::floppyReadData(unsigned channel)
 {
-    return floppy_->transferRead(channel);
+    const BYTE value=floppy_->transferRead(channel);
+    completePioIfDone(channel);
+    return value;
 }
 
 void Main8088Bus::floppyWriteData(unsigned channel,BYTE value)
 {
     floppy_->transferWrite(channel,value);
+    completePioIfDone(channel);
+}
+
+// Fast-mode PIO completion: publish the classified status and IRQ
+// only after the guest moves the final byte, continuing a
+// multi-record command into the next sector ID.
+void Main8088Bus::completePioIfDone(unsigned channel)
+{
+    if(channel>1 || !pioPending_[channel] ||
+       floppy_->transferPosition(channel)!=floppy_->transferLength(channel))
+        return;
+    const unsigned base=channel==0?0x18:0x30;
+    const BYTE result=floppy_->transferStatus(channel);
+    if(pioMulti_[channel] &&
+       (result&~((pioCommand_[channel]&0x20)?0:0x20))==0) {
+        const unsigned next=unsigned(floppy_->registerValue(base+2))+1;
+        if(next<=floppy_->sectorsPerTrack(channel,pioDrive_[channel])) {
+            floppy_->writeRegister(base+2,BYTE(next));
+            if(floppy_->beginSector(channel,pioTrack_[channel],
+                    pioSide_[channel],next,pioDrive_[channel],
+                    (pioCommand_[channel]&0x20)!=0,pioCommand_[channel])) {
+                floppy_->writeRegister(base,0x03); // BUSY + DRQ
+                return;
+            }
+            pioPending_[channel]=false;
+            floppy_->writeRegister(base,floppy_->transferStatus(channel));
+            floppy_->setIrqLevel(channel,true);
+            return;
+        }
+    }
+    pioPending_[channel]=false;
+    floppy_->writeRegister(base,result);
+    floppy_->setIrqLevel(channel,true);
 }
 
 void Main8088Bus::floppyCommand(BYTE command,unsigned channel)
 {
     if(!timedTypeIIDispatch_ && !floppy_->acceptCommand(channel,command))return;
-    if(!timedTypeIIDispatch_)floppy_->cancelTypeII(channel);
+    if(!timedTypeIIDispatch_) {
+        floppy_->cancelTypeII(channel);
+        pioPending_[channel]=false;
+    }
     if((command&0xf0)!=0xf0)floppy_->cancelTrackWrite(channel);
     const unsigned base=channel==0?0x18:0x30;
     const auto complete=[&] {
@@ -164,6 +203,7 @@ void Main8088Bus::floppyCommand(BYTE command,unsigned channel)
            floppy_->registerValue(channel==0?0x1c:0x34)&1,
            floppy_->registerValue(base+2),command)) {
         floppy_->finishTransfer(channel);
+        floppy_->writeRegister(base,0x01); // BUSY during the search
         floppy_->writeRegister(channel==0?0x1f:0x37,0);
         return;
     }
@@ -174,17 +214,41 @@ void Main8088Bus::floppyCommand(BYTE command,unsigned channel)
     const unsigned track=floppy_->registerValue(base+1);
     const unsigned side=floppy_->registerValue(channel==0?0x1c:0x34)&1;
     unsigned sector=floppy_->registerValue(base+2);
-    // In fast mode a multi-sector command keeps the FDC active through
-    // successive sector IDs while the 8237 still has DMA capacity.
+    // Fast mode: a masked/disabled 8237 channel means the guest
+    // moves bytes itself through the data register (PIO), as on the
+    // 6809 card. An unmasked channel with the wrong transfer type
+    // cannot service DRQ: Lost Data, without touching memory.
+    const unsigned dmaType=(dmaChannels_[channel].mode>>2)&3;
+    const bool dmaUsable=(dmaMask_&(1u<<channel))==0 &&
+        !(dmaCommand_&0x04) && (dmaChannels_[channel].mode&0xc0)!=0xc0;
+    if(!dmaUsable) {
+        const bool started=address?
+            floppy_->beginReadAddress(channel,track,side,drive):
+            floppy_->beginSector(channel,track,side,sector,drive,writing,command);
+        if(!started) {complete();return;}
+        pioPending_[channel]=true;
+        pioMulti_[channel]=multi;
+        pioCommand_[channel]=command;
+        pioTrack_[channel]=track;pioSide_[channel]=side;pioDrive_[channel]=drive;
+        floppy_->writeRegister(base,0x03); // BUSY + DRQ
+        return;
+    }
+    if(dmaType!=(writing?2u:1u)) {
+        // Still classify a missing ID before reporting Lost Data.
+        const bool started=address?
+            floppy_->beginReadAddress(channel,track,side,drive):
+            floppy_->beginSector(channel,track,side,sector,drive,writing,command);
+        if(started)floppy_->transferError(channel,0x04);
+        complete();
+        return;
+    }
+    // A multi-sector command keeps the FDC active through successive
+    // sector IDs while the 8237 still has DMA capacity.
     for(;;) {
         const bool started=address?
             floppy_->beginReadAddress(channel,track,side,drive):
-            floppy_->beginSector(channel,track,side,sector,drive,writing);
+            floppy_->beginSector(channel,track,side,sector,drive,writing,command);
         if(!started)break;
-        if(timedTypeIIDispatch_) {
-            floppy_->startTypeIIBytePacing(channel);
-            return;
-        }
         setDmaRequest(channel,true);
         for(unsigned n=0;n<floppy_->transferLength(channel);++n) {
             if(!serviceDma() ||
@@ -192,23 +256,22 @@ void Main8088Bus::floppyCommand(BYTE command,unsigned channel)
         }
         setDmaRequest(channel,false);
         if(floppy_->transferPosition(channel)!=floppy_->transferLength(channel)) {
-            // Preserve legacy short-DMA handling for single-sector
-            // commands. A multi-sector command may legitimately stop
-            // at DMA terminal count within the final sector.
-            if(multi && dmaChannels_[channel].count==0xffff)
-                floppy_->finishTransfer(channel); // TC ends a short final DMA block
-            else floppy_->transferError(channel);
+            // DMA terminal count inside a read sector ends the
+            // command successfully (the rest of the data field is
+            // drained); a short write is Lost Data and commits
+            // nothing. Neither is Record Not Found.
+            if(writing)floppy_->transferError(channel,0x04);
+            else floppy_->transferError(channel,
+                floppy_->sectorReadStatus(channel,track,side,sector,drive));
             break;
         }
-        // A failed host write must terminate a multi-sector command.
-        // Starting another sector would clear the FIFO error status.
-        if(floppy_->transferStatus(channel)!=0 || !multi ||
+        // A failed host write or a data CRC must terminate a
+        // multi-sector command; a deleted mark (record type) does not.
+        if((floppy_->transferStatus(channel)&~(writing?0:0x20))!=0 || !multi ||
            dmaChannels_[channel].count==0xffff ||
            (dmaMask_&(1u<<channel))!=0)break;
         const unsigned nextSector=sector+1;
-        std::size_t nextOffset=0;
-        if(!floppy_->sectorOffset(channel,track,side,nextSector,drive,
-                                 nextOffset))break;
+        if(nextSector>floppy_->sectorsPerTrack(channel,drive))break;
         sector=nextSector;
         floppy_->writeRegister(base+2,BYTE(sector));
     }
@@ -388,20 +451,14 @@ BYTE Main8088Bus::readIoUnobserved(WORD port) const
             const_cast<Main8088Bus*>(this)->refreshSystemIrq();
             const unsigned selected=floppy_->registerValue(channel==0?0x1d:0x35)&3;
             if(floppy_->trackBusy(channel,selected))return 0x01;
-            if(floppy_->typeIIBusy(channel,selected)) {
-                if(floppy_->typeIIBytePaced(channel))
-                    return BYTE(0x01 | (floppy_->typeIIByteReady(channel)?0x02:0) |
-                                (floppy_->typeIILostData(channel)?0x04:0));
-                return floppy_->typeIITransferring(channel,selected) &&
-                       (floppy_->transferStatus(channel)&0x02) ? 0x03 : 0x01;
-            }
+            if(floppy_->typeIIBusy(channel))
+                return floppy_->typeIIBusyStatus(channel,floppy_->typeIIDrive(channel));
             if(floppy_->typeIStatusMode(channel))return floppy_->typeIStatus(channel,selected);
             const bool ready=floppy_->driveEnabled(channel) && floppy_->mediaReady(channel,selected);
             const BYTE status=floppy_->transferActive(channel)?
                 BYTE(1|(floppy_->transferStatus(channel)&2)):
                 floppy_->registerValue(channel?0x30:0x18);
-            return BYTE((!channel && floppy_->hardwareControlEnabled()?status&0x7f:status) |
-                        (ready?0:0x80));
+            return BYTE((status&0x7f) | (ready?0:0x80));
         }
         if(port==0xfd1b || port==0xfd33) {
             const unsigned channel=port==0xfd1b?0:1;
@@ -828,20 +885,38 @@ void Main8088Bus::serviceTimedFloppy()
         bool completed=false;
         while(floppy_->takeTypeIIEvent(channel,command,completed)) {
             if(!completed) {
-                timedTypeIIDispatch_=true;
-                floppyCommand(command,channel);
-                timedTypeIIDispatch_=false;
+                // Sector arrival: arm the data phase from the
+                // parameters captured at command issue, not from
+                // guest registers changed during the search.
+                unsigned drive=0,track=0,side=0,sector=0;
+                BYTE issued=command;
+                floppy_->typeIIParams(channel,drive,track,side,sector,issued);
+                const bool started=(command&0xf0)==0xc0?
+                    floppy_->beginReadAddress(channel,track,side,drive):
+                    floppy_->beginSector(channel,track,side,sector,drive,
+                                         (command&0x20)!=0,command);
+                if(started) {
+                    floppy_->startTypeIIBytePacing(channel);
+                    floppy_->writeRegister(channel?0x30:0x18,0x03);
+                } else {
+                    floppy_->transferError(channel,floppy_->transferStatus(channel));
+                }
                 // IRQ stays deasserted until FDC transfer completion.
                 floppy_->writeRegister(channel==0?0x1f:0x37,0);
+                floppy_->setIrqLevel(channel,false);
             } else {
                 const BYTE result=BYTE(floppy_->typeIIResult(channel) |
-                                       (floppy_->transferStatus(channel)&0x14));
+                                       (floppy_->transferStatus(channel)&0x74));
                 // 8237 terminal count masks the channel and wraps count
-                // to FFFF. Do not start the next sector after TC.
+                // to FFFF. Do not start the next sector after TC. A
+                // PIO guest (channel masked, bytes moved through the
+                // data register) continues to the track end instead.
+                const bool pio=(dmaMask_&(1u<<channel))!=0;
                 const bool moreDma=floppy_->transferPosition(channel)==floppy_->transferLength(channel) &&
-                    dmaChannels_[channel].count!=0xffff &&
-                    (dmaMask_&(1u<<channel))==0;
-                if(!result && floppy_->continueMultiTypeII(channel,moreDma)) {
+                    (pio || (dmaChannels_[channel].count!=0xffff &&
+                             (dmaMask_&(1u<<channel))==0));
+                if((result&~((command&0x20)?0:0x20))==0 &&
+                    floppy_->continueMultiTypeII(channel,moreDma)) {
                     floppy_->writeRegister(channel==0?0x1f:0x37,0);
                     continue;
                 }
@@ -852,8 +927,12 @@ void Main8088Bus::serviceTimedFloppy()
         }
 
         if(!floppy_->typeIIByteReady(channel))continue;
-        // Leave the DRQ asserted if masked/disabled: the next byte slot
-        // will then report WD179x LOST DATA.
+        // A wrong-direction 8237 channel must not move bytes (it
+        // would write the data latch into memory on a WRITE SECTOR).
+        // Leave DRQ asserted; the byte clock reports LOST DATA, and a
+        // PIO guest can still service the data register directly.
+        const unsigned dmaType=(dmaChannels_[channel].mode>>2)&3;
+        if(dmaType!=(floppy_->typeIIWriting(channel)?2u:1u))continue;
         setDmaRequest(channel,true);
         const auto before=floppy_->transferPosition(channel);
         const bool transferred=serviceDma();
