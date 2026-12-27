@@ -91,11 +91,67 @@ static bool verifyIds(bool timed) {
     CHECK((f.typeIStatus(0,0)&0xfd)==0x64);
     return true;
 }
+static bool spinupTypeI() {
+    // Regression: boot firmware turns the mini motor on and immediately
+    // issues RESTORE, then rejects a completion status with NOT READY.
+    // Stepping overlaps the modeled 300 ms startup, but BUSY/INTRQ
+    // completion (and VERIFY's ID search) wait for READY.
+    FloppyDevice f;f.enableHardwareControl(true);f.enableSeekTiming(true);
+    f.load2d(std::vector<BYTE>(40u*2*16*256,0));
+    const std::uint64_t spinup=FloppyDevice::miniSpinupDelayNs;
+    const std::uint64_t step=FloppyDevice::stepPeriodNs(0,0x0b);
+    f.writeInterface(0x1d,0x80);
+    CHECK(f.beginTypeI(0,0,0x0b)); // RESTORE, head load, no verify
+    f.advanceSeekNanoseconds(step);
+    CHECK(f.seekBusy(0,0) && !f.irqLevel(0));
+    CHECK((f.typeIStatus(0,0)&0x91)==0x81); // BUSY + NOT READY, no seek error
+    f.advanceSeekNanoseconds(spinup-step-1);
+    CHECK(f.seekBusy(0,0));
+    f.advanceSeekNanoseconds(1);
+    CHECK(!f.seekBusy(0,0) && f.irqLevel(0));
+    CHECK((f.typeIStatus(0,0)&0x91)==0 && f.registerValue(0x19)==0);
+    // Physical steps still happen during startup, not after it.
+    f.writeRegister(0x1b,2);
+    CHECK(f.beginTypeI(0,0,0x1b)); // SEEK to cylinder 2
+    f.advanceSeekNanoseconds(2*step);
+    CHECK(!f.seekBusy(0,0) && f.headTrack(0,0)==2);
+    f.writeInterface(0x1d,0);f.writeInterface(0x1d,0x80);
+    CHECK(f.beginTypeI(0,0,0x0b));
+    f.advanceSeekNanoseconds(step);
+    CHECK(f.headTrack(0,0)==1 && f.seekBusy(0,0));
+    f.advanceSeekNanoseconds(step);
+    CHECK(f.headTrack(0,0)==0 && f.seekBusy(0,0));
+    CHECK((f.typeIStatus(0,0)&0x91)==0x81);
+    f.advanceSeekNanoseconds(spinup-2*step);
+    CHECK(!f.seekBusy(0,0) && (f.typeIStatus(0,0)&0x91)==0);
+    // VERIFY must not evaluate IDs before READY, even when one advance
+    // interval crosses both the step and head-settling deadlines.
+    f.writeInterface(0x1d,0);f.writeInterface(0x1d,0x80);
+    CHECK(f.beginTypeI(0,0,0x0f)); // RESTORE + VERIFY
+    f.advanceSeekNanoseconds(100000000);
+    CHECK(f.seekBusy(0,0) && (f.typeIStatus(0,0)&0x10)==0);
+    f.advanceSeekNanoseconds(spinup-100000000);
+    CHECK(f.seekBusy(0,0) && (f.typeIStatus(0,0)&0x90)==0);
+    f.advanceSeekNanoseconds(FloppyDevice::revolutionNanoseconds(0));
+    CHECK(!f.seekBusy(0,0) && f.irqLevel(0));
+    CHECK((f.typeIStatus(0,0)&0x90)==0);
+    // Stopping the motor ends the startup wait; completion then reports
+    // the live NOT READY input instead of waiting out a dead deadline.
+    f.writeInterface(0x1d,0);f.writeInterface(0x1d,0x80);
+    CHECK(f.beginTypeI(0,0,0x0b));
+    f.advanceSeekNanoseconds(step);
+    CHECK(f.seekBusy(0,0));
+    f.writeInterface(0x1d,0);
+    f.advanceSeekNanoseconds(1);
+    CHECK(!f.seekBusy(0,0) && (f.typeIStatus(0,0)&0x91)==0x80);
+    return true;
+}
 int main() {
     for(bool timed:{false,true}) {
         for(bool x86:{false,true})for(unsigned ch=0;ch<2;++ch)
             if(!adapter(x86,timed,ch)){std::fprintf(stderr,"timed=%d x86=%d ch=%u\n",timed,x86,ch);return 1;}
         if(!verifyIds(timed))return 2;
     }
+    if(!spinupTypeI())return 3;
     return 0;
 }
