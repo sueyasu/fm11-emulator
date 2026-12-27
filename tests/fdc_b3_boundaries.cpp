@@ -27,8 +27,14 @@ static int multiEdges(unsigned ch) {
         if(f.transferRead(ch)!=0x45)return 4;
     f.advanceSeekNanoseconds(f.nextTypeIIEventNanoseconds());
     if(!f.takeTypeIIEvent(ch,cmd,done) || !done ||
-       f.typeIIResult(ch)!=0 || f.continueMultiTypeII(ch,true))return 5;
-    if(f.registerValue(ch?0x32:0x1a)==BYTE(last+1))return 6;
+       f.typeIIResult(ch)!=0) return 5;
+    // The command continues past the last ID: SCR advances and the
+    // search for the nonexistent ID ends with Record Not Found.
+    if(!f.continueMultiTypeII(ch))return 6;
+    if(f.registerValue(ch?0x32:0x1a)!=BYTE(last+1))return 6;
+    f.advanceSeekNanoseconds(5*rev);
+    if(!f.takeTypeIIEvent(ch,cmd,done) || !done ||
+       f.typeIIResult(ch)!=0x10 || f.continueMultiTypeII(ch))return 6;
 
     // Missing sector IDs must not produce phantom data, and time out
     // after five revolutions.
@@ -60,7 +66,7 @@ static int multiEdges(unsigned ch) {
         if((ch?f.raw2hd():f.raw2d())[j]!=0x45)return 17;
 
     // A DRQ that is left pending while the medium rotates is LOST
-    // DATA. In particular, no incomplete WRITE may hit the image.
+    // DATA, and the write data field is completed with zero bytes.
     if(!f.beginTypeII(ch,0,0,0,1,0xb0))return 18;
     f.advanceSeekNanoseconds(f.nextTypeIIEventNanoseconds());
     if(!f.takeTypeIIEvent(ch,cmd,done) || done)return 19;
@@ -68,9 +74,11 @@ static int multiEdges(unsigned ch) {
     f.startTypeIIBytePacing(ch);
     f.advanceSeekNanoseconds(10000000);
     if(!f.takeTypeIIEvent(ch,cmd,done) || !done ||
-       f.typeIIResult(ch)!=0x04 || f.continueMultiTypeII(ch,true))
-        return 21;
-    if((ch?f.raw2hd():f.raw2d())[0]!=0x45)return 22;
+       f.typeIIResult(ch)!=0x04) return 21;
+    // Lost Data does not terminate a multi-record command either.
+    if(!f.continueMultiTypeII(ch))return 21;
+    f.cancelTypeII(ch);
+    if((ch?f.raw2hd():f.raw2d())[0]!=0)return 22;
     return 0;
 }
 // Inject a host write error on the second sector after the first
@@ -166,10 +174,9 @@ static int cpuAddressLatch() {
     if(b.readCpu(0xfd32)!=1 || b.readCpu(0xfd33)!=0)return 1;
     return 0;
 }
-// HD6844 short READ: both fast and timed modes complete at DMA terminal
-// count without reporting Lost Data. Timed mode drains the remaining
-// rotational data field. Neither mode may modify bytes outside the
-// 128-byte block or advance to another sector.
+// HD6844 short READ: DMA ends at its count, the FDC finishes the
+// data field and reports Lost Data. Neither mode may modify bytes
+// outside the 128-byte block or advance to another sector.
 static int shortDma6809(unsigned ch,bool timed) {
     Machine m;
     auto board=std::make_unique<Main6809Board>(CpuType::MC6809);
@@ -189,9 +196,9 @@ static int shortDma6809(unsigned ch,bool timed) {
     cpu->writeCpu(cnt,0);cpu->writeCpu(WORD(cnt+1),128);
     for(unsigned j=0;j<256;++j)cpu->writePhysical(0x3000+j,0xaa);
     cpu->writeCpu(ctl,0x04);
-    cpu->writeCpu(cmd,0x90);
+    cpu->writeCpu(cmd,0x80);
     if(timed)m.advanceTimeNanoseconds(300000000);
-    if(cpu->readCpu(cmd)!=0)return 1;
+    if(cpu->readCpu(cmd)!=0x04)return 1;
     if((cpu->readCpu(ctl)&0xc0)!=0x80)return 5;
     if(cpu->readCpu(addr)!=0x30 || cpu->readCpu(WORD(addr+1))!=0x80)
         return 6;
@@ -203,7 +210,7 @@ static int shortDma6809(unsigned ch,bool timed) {
     if(cpu->readCpu(ch?0xfd32:0xfd1a)!=1)return 4;
     return 0;
 }
-// The 8237 adapter retains its existing short-transfer semantics.
+// The 8237 adapter follows the same short-transfer semantics.
 static int shortDma8088(unsigned ch,bool timed) {
     Machine m;
     auto board=std::make_unique<Main8088Board>(CpuType::I8088);
@@ -227,9 +234,9 @@ static int shortDma8088(unsigned ch,bool timed) {
     bus.writeIo(WORD(0x20+ch),0);
     bus.writeIo(0x1b,BYTE(0x44+ch));
     bus.writeIo(0x1a,BYTE(ch));
-    bus.writeIo(cmd,0x90);
+    bus.writeIo(cmd,0x80);
     if(timed)m.advanceTimeNanoseconds(300000000);
-    if((bus.readIo(cmd)&0x04)!=BYTE(timed?0x04:0))return 1;
+    if(bus.readIo(cmd)!=0x04)return 1;
     if(bus.dmaChannel(ch).count!=0xffff)return 2;
     for(unsigned j=0;j<256;++j)
         if(bus.readRam(0x3000+j)!=(j<128?0x45:0xaa))
@@ -261,10 +268,11 @@ static int endTrack6809(unsigned ch,bool timed) {
     for(unsigned j=0;j<512;++j)cpu->writePhysical(0x5000+j,0xaa);
     cpu->writeCpu(ch?0xfd51:0xfd50,0x04);
     cpu->writeCpu(cmd,0x90);
-    if(timed)m.advanceTimeNanoseconds(500000000);
+    if(timed)m.advanceTimeNanoseconds(2000000000ULL);
+    if(cpu->readCpu(cmd)!=0x10)return 4; // RNF past the last ID
     if(cpu->readCpu(count)!=1 || cpu->readCpu(WORD(count+1))!=0)
         return 1;
-    if(cpu->readCpu(ch?0xfd32:0xfd1a)!=last)return 2;
+    if(cpu->readCpu(ch?0xfd32:0xfd1a)!=last+1)return 2;
     for(unsigned j=0;j<512;++j)
         if(cpu->readPhysical(0x5000+j)!=(j<256?0x45:0xaa))
             return 3;
@@ -294,9 +302,10 @@ static int endTrack8088(unsigned ch,bool timed) {
     bus.writeIo(0x1b,BYTE(0x44+ch));
     bus.writeIo(0x1a,BYTE(ch));
     bus.writeIo(ch?0xfd30:0xfd18,0x90);
-    if(timed)m.advanceTimeNanoseconds(500000000);
+    if(timed)m.advanceTimeNanoseconds(2000000000ULL);
+    if(bus.readIo(ch?0xfd30:0xfd18)!=0x10)return 4;
     if(bus.dmaChannel(ch).count!=0x00ff)return 1;
-    if(bus.readIo(ch?0xfd32:0xfd1a)!=last)return 2;
+    if(bus.readIo(ch?0xfd32:0xfd1a)!=last+1)return 2;
     for(unsigned j=0;j<512;++j)
         if(bus.readRam(0x5000+j)!=(j<256?0x45:0xaa))
             return 3;
