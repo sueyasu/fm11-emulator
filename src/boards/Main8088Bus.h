@@ -44,10 +44,10 @@ public:
     }
     void setFloppyDevice(std::shared_ptr<FloppyDevice> device) {
         floppy_=std::move(device);
-        setDmaDevice(0,[this](){return floppyReadData();},
-                       [this](BYTE value){floppyWriteData(value);});
-        setDmaDevice(1,[this](){return floppyReadData();},
-                       [this](BYTE value){floppyWriteData(value);});
+        setDmaDevice(0,[this](){return floppyReadData(0);},
+                       [this](BYTE value){floppyWriteData(0,value);});
+        setDmaDevice(1,[this](){return floppyReadData(1);},
+                       [this](BYTE value){floppyWriteData(1,value);});
     }
     void serviceTimedFloppy(); // elapsed Type-II FDC events
     void loadFloppy2d(const std::vector<BYTE>& image);
@@ -144,8 +144,8 @@ private:
     bool timedTypeIIDispatch_=false;
     std::shared_ptr<FloppyDevice> floppy_=std::make_shared<FloppyDevice>();
     void floppyCommand(BYTE command,unsigned channel);
-    BYTE floppyReadData();
-    void floppyWriteData(BYTE value);
+    BYTE floppyReadData(unsigned channel);
+    void floppyWriteData(unsigned channel,BYTE value);
     void resetDma();
     BYTE readDma(WORD port) const;
     void writeDma(WORD port,BYTE value);

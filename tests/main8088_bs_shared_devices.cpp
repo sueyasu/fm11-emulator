@@ -120,8 +120,8 @@ int main() {
         return 12;
     }
     if(!floppy->beginSector(0,0,0,3,0,true))return 13;
-    for(BYTE value:sector)floppy->transferWrite(value);
-    if(completed!=2 || lastOffset!=512 || floppy->transferStatus()!=0 ||
+    for(BYTE value:sector)floppy->transferWrite(0,value);
+    if(completed!=2 || lastOffset!=512 || floppy->transferStatus(0)!=0 ||
        floppy->read(0,512)!=0x5a) {
         std::fputs("FAIL: 8088 DMA shared sector commit\n",stderr);
         return 14;
@@ -131,7 +131,7 @@ int main() {
     });
     sector[1]=0x7e;
     if(floppy->writeSector(0,256,sector.data()) ||
-       floppy->read(0,257)==0x7e || floppy->transferStatus()!=0x10) {
+       floppy->read(0,257)==0x7e || floppy->transferStatus(0)!=0x10) {
         std::fputs("FAIL: failed host image write was acknowledged\n",stderr);
         return 15;
     }

@@ -59,7 +59,7 @@ public:
     BYTE hdLastSide() const {return hdLastSide_;}
     std::uint64_t fdcSuccessfulReads() const {return fdcReadSuccesses_;}
     std::uint64_t fdcFailedReads() const {return fdcReadFailures_;}
-    BYTE fdcStatus() const {return floppyStatus_;}
+    BYTE fdcStatus() const {return floppy_->registerValue(0x18);}
     std::uint64_t ioReadCount(unsigned reg) const {return ioReadCounts_.at(reg);}
     std::uint64_t ioWriteCount(unsigned reg) const {return ioWriteCounts_.at(reg);}
     BYTE lastIoWrite(unsigned reg) const {return lastIoWrites_.at(reg);}
@@ -228,8 +228,6 @@ private:
     std::size_t floppyWriteOffset_ = 0;
     std::array<BYTE,256> floppySector_{};
     unsigned floppyOffset_ = 256;
-    BYTE floppyStatus_ = 0;
-    bool floppyTypeIStatus_ = false;
     std::uint32_t floppyIndexPolls_ = 0;
     std::uint64_t fdcReads_=0,fdcReadSuccesses_=0,fdcReadFailures_=0;
     std::uint64_t hdReadAttempts_=0,hdReadSuccesses_=0,hdReadFailures_=0;
