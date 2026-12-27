@@ -319,8 +319,18 @@ error, FORCE INTERRUPT from the guest, or the search for the ID
 past the last sector on the side-track times out with Record Not
 Found and SCR one past the final sector. The same applies inside a
 single data field: a short DMA read loses the remaining bytes, and
-a short or wrong-direction DMA write completes the field with zero
-bytes on the medium, both reporting Lost Data. On the 8088 card,
+a write that has received its first byte fills subsequent missed
+DRQ positions with zero bytes. An unserved initial WRITE DRQ
+terminates the whole command with Lost Data without opening the
+write gate or changing the sector, including its D88 attributes.
+The initial deadline is 11 FM or 22 MFM byte times (WD179x
+compatible timing); exact on-disk gaps remain approximated.
+Missed read bytes are discarded at their actual positions. Fast DMA
+multi-record transfers service the first sector synchronously and
+subsequent sectors through the event scheduler, allowing the guest
+to issue FORCE INTERRUPT or reprogram DMA at terminal count.
+Disabling the selected drive reports NOT READY even in compatibility
+mode; motor stop aborts pending mini-FDC PIO with BUSY/DRQ cleared. On the 8088 card,
 fast mode has the same programmed-I/O path as the 6809 card when
 the 8237 channel is masked. D77 containers share the D88 layout and
 go through the same loader, including sector ID, size, density,
@@ -332,5 +342,6 @@ interrupts remain FDC-5.
 side compare, deleted-mark round trips, E delay, absent-media
 NOT READY and multi-record/DMA-count separation across both
 adapters, both controllers and both timing modes, plus 8088 fast
-PIO and short/wrong-direction DMA. `floppy_multi_sector` covers
+PIO, short/wrong-direction DMA, first WRITE DRQ timeout, missed
+byte positions and preservation of the next sector at a DMA boundary. `floppy_multi_sector` covers
 DMA/PIO multi-record transfers and DMA edge cases on both cards.

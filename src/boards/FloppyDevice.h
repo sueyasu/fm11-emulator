@@ -83,7 +83,7 @@ public:
         return ch || !hardwareControl_ || miniMotorEnabled();
     }
     bool mediaReady(unsigned ch,unsigned drive) const {
-        return motorAvailable(ch) && (!hardwareControl_ || driveEnabled(ch)) &&
+        return motorAvailable(ch) && driveEnabled(ch) &&
                (ch || !hardwareControl_ || !miniSpinupNs_) &&
                (ch?has2hd(drive):has2d(drive));
     }
@@ -152,8 +152,9 @@ public:
                rotationNs_[ch][drive]<2000000ULL;
     }
     bool beginTypeII(unsigned ch,unsigned drive,unsigned track,unsigned side,
-                     unsigned sector,BYTE command,BYTE accumulated=0) {
-        if(!seekTimed_ || ch>1 || drive>3 ||
+                     unsigned sector,BYTE command,BYTE accumulated=0,
+                     bool fastContinuation=false) {
+        if((!seekTimed_ && !fastContinuation) || ch>1 || drive>3 ||
            ((command&0xe0)!=0x80 && (command&0xe0)!=0xa0 &&
             (command&0xf0)!=0xc0))return false;
         if(beforeCommand_)beforeCommand_();
@@ -220,8 +221,12 @@ public:
                   (address || bytes==128))?250000ULL:(ch?500000ULL:250000ULL));
             const auto transfer=(std::uint64_t(bytes)*8*1000000000ULL+bitrate-1)/bitrate;
             t.remainingNs=search;
-            t.transferNs=transfer;
             t.bytePeriodNs=1000000000ULL*8/bitrate;
+            // The first WRITE DRQ precedes write-gate activation. FD1793
+            // specifies 11 FM / 22 MFM byte times before checking DR.
+            // The remaining data-field timing is a sector-level model.
+            t.firstWriteNs=writing?t.bytePeriodNs*(sectorMfm(ch,track,side,chosen,drive)?22:11):0;
+            t.transferNs=transfer+t.firstWriteNs;
             t.byteCount=bytes;
             traceTiming("begin ch="+std::to_string(ch)+" d="+std::to_string(drive)+
                 " C="+std::to_string(track)+" H="+std::to_string(side)+
@@ -351,16 +356,31 @@ public:
     }
     // Multi-record continuation is a property of the FDC command,
     // not of the DMA channel: terminal count, a masked channel or
-    // unserviced DRQs (Lost Data) do not end it. It ends on a
+    // unserviced DRQs during a data field (Lost Data) do not end it. It ends on a
     // terminating error, on FORCE INTERRUPT, or after the sector
     // register passes the last ID on the side-track and the search
     // for the nonexistent next ID times out with Record Not Found.
     // The dmaOrPioReady argument is retained for call-site clarity
     // and deliberately does not gate continuation.
+    // Fast DMA services its first sector synchronously. Subsequent IDs
+    // use the common event engine, giving the CPU a chance to issue D0
+    // at a DMA boundary (or to reprogram DMA), without linking TC to FDC.
+    bool continueFastMultiTypeII(unsigned ch,unsigned drive,unsigned track,
+                                 unsigned side,unsigned next,BYTE command,BYTE accumulated) {
+        if(!beginTypeII(ch,drive,track,side,next,BYTE(command&~4),accumulated,true))
+            return false;
+        registers_[ch?0x30:0x18]=1;
+        setIrqLevel(ch,false);
+        return true;
+    }
+    bool typeIIClockActive() const {
+        return seekTimed_ || typeII_[0].pending || typeII_[1].pending;
+    }
     bool continueMultiTypeII(unsigned ch,bool dmaOrPioReady=true) {
         (void)dmaOrPioReady;
+        if(ch>1 || lastCompleted_[ch].firstWriteAborted)return false;
         // Bit 5 is record type on reads (not an error) but Write
-        // Fault on writes (an error); Lost Data never terminates.
+        // Fault on writes (an error); initial WRITE DRQ timeout also terminates.
         const BYTE benign=BYTE(0x06 |
             ((lastCompleted_[ch].command&0x20)?0:0x20));
         if(ch>1 || !lastCompleted_[ch].multi ||
@@ -373,7 +393,7 @@ public:
         // No per-sector head-load delay inside a multi-record command.
         return beginTypeII(ch,prior.drive,prior.track,prior.side,next,
                            BYTE(prior.command&~0x04),
-                           BYTE(typeIIResult_[ch]&0x04));
+                           BYTE(typeIIResult_[ch]&0x04),!seekTimed_);
     }
     bool typeIIBusy(unsigned ch,unsigned drive) const {
         return ch<2 && drive<4 && typeII_[ch].pending &&
@@ -409,12 +429,7 @@ public:
         if(!t.bytePeriodNs)return;
         t.byteReady=true; // first byte when the data field arrives
         const auto elapsed=t.transferNs-t.remainingNs;
-        const auto slots=elapsed/t.bytePeriodNs;
-        if(slots) {
-            t.byteReady=true;
-            t.lostData=true; // first DRQ was not serviced in time
-        }
-        t.byteSlots=slots;
+        progressTypeIIBytes(ch,elapsed);
     }
     bool typeIIBytePaced(unsigned ch) const {
         return ch<2 && typeII_[ch].pending && typeII_[ch].bytePaced;
@@ -434,11 +449,41 @@ public:
         return true;
     }
     bool typeIILostData(unsigned ch) const {
-        return ch<2 && typeII_[ch].lostData;
+        return ch<2 && (typeII_[ch].lostData || (typeII_[ch].accumulated&4));
     }
-    // Adapter substituted a zero byte for an unserviced write DRQ.
-    void markTypeIILostData(unsigned ch) {
-        if(ch<2)typeII_[ch].lostData=true;
+    void progressTypeIIBytes(unsigned ch,std::uint64_t elapsed) {
+        auto& t=typeII_[ch];
+        if(!t.bytePaced || !t.bytePeriodNs || !t.byteCount || t.firstWriteAborted)return;
+        const bool writing=(t.command&0xe0)==0xa0;
+        if(writing && !t.firstWriteChecked && elapsed>=t.firstWriteNs) {
+            t.firstWriteChecked=true;
+            if(!t.byteServed) {
+                // No write gate: preserve the entire original sector,
+                // including its data mark and CRC status.
+                t.firstWriteAborted=true;t.lostData=true;t.byteReady=false;
+                t.remainingNs=0;
+                transferError(ch,0x04);
+                return;
+            }
+        }
+        const auto dataElapsed=elapsed>t.firstWriteNs?elapsed-t.firstWriteNs:0;
+        const auto slots=std::min(t.byteCount-1,dataElapsed/t.bytePeriodNs);
+        if(slots<=t.byteSlots)return;
+        // Offsets follow disk time, not the number of CPU/DMA accesses.
+        // Discard unread bytes or fill only the missed WRITE positions.
+        auto& b=transfer_[ch];
+        if(b.position<slots) {
+            t.lostData=true;
+            if(writing) {
+                while(b.position<slots && b.position<b.length && b.writing)
+                    transferWrite(ch,0);
+            } else {
+                b.position=std::min<std::size_t>(slots,b.length);
+            }
+        }
+        t.byteSlots=slots;t.byteReady=true;
+        if(!writing && b.position<b.length)
+            registers_[ch?0x33:0x1b]=b.buffer[b.position];
     }
     BYTE typeIIResult(unsigned ch) const {
         return ch<2?typeIIResult_[ch]:0x10;
@@ -451,18 +496,21 @@ public:
     // the machine scheduler to service hardware DMA even when one CPU
     // instruction spans multiple disk byte times.
     std::uint64_t nextTypeIIEventNanoseconds() const {
+        if(!typeIIClockActive())return UINT64_MAX;
         std::uint64_t next=miniSpinupNs_?miniSpinupNs_:UINT64_MAX;
         for(const auto& bank:seek_)for(const auto& s:bank)
             if(s.pending)next=std::min(next,s.remainingNs);
         for(const auto& t:typeII_) {
             if(!t.pending)continue;
             next=std::min(next,t.remainingNs);
-            if(t.transferring && t.bytePaced && t.bytePeriodNs &&
-               t.byteSlots+1<t.byteCount) {
+            if(t.transferring && t.bytePaced && t.bytePeriodNs) {
                 const auto elapsed=t.transferNs-t.remainingNs;
-                const auto boundary=(t.byteSlots+1)*t.bytePeriodNs;
-                if(boundary>elapsed)
-                    next=std::min(next,boundary-elapsed);
+                if(t.firstWriteNs && !t.firstWriteChecked && t.firstWriteNs>elapsed)
+                    next=std::min(next,t.firstWriteNs-elapsed);
+                if(t.byteSlots+1<t.byteCount) {
+                    const auto boundary=t.firstWriteNs+(t.byteSlots+1)*t.bytePeriodNs;
+                    if(boundary>elapsed)next=std::min(next,boundary-elapsed);
+                }
             }
         }
         for(unsigned ch=0;ch<2;++ch) {
@@ -484,6 +532,7 @@ public:
         return next;
     }
     std::uint64_t nextDiskEventNanoseconds() const {
+        if(!typeIIClockActive())return UINT64_MAX;
         auto next=nextTypeIIEventNanoseconds();
         if(miniSpinupNs_)next=std::min(next,miniSpinupNs_);
         for(unsigned ch=0;ch<2;++ch) {
@@ -518,17 +567,20 @@ public:
             " expected="+std::to_string(t.byteCount)+
             " lost="+std::to_string(t.lostData));
         if(completed) {
-            // An unserviced WRITE data field is completed with zero
-            // bytes on the medium, exactly as the chip writes them.
-            if(t.found && (t.command&0xe0)==0xa0 &&
-               transfer_[ch].writing &&
-               transfer_[ch].position<transfer_[ch].length) {
-                while(transfer_[ch].position<transfer_[ch].length)
-                    transferWrite(ch,0);
+            // Only a WRITE that received its first byte may fill gaps.
+            if(t.found && (t.command&0xe0)==0xa0 && transfer_[ch].writing) {
+                if(!transfer_[ch].position) {
+                    t.firstWriteAborted=true;t.lostData=true;
+                    transferError(ch,0x04);
+                } else {
+                    if(transfer_[ch].position<transfer_[ch].length)t.lostData=true;
+                    while(transfer_[ch].position<transfer_[ch].length)
+                        transferWrite(ch,0);
+                }
             }
             typeIIResult_[ch]=BYTE(t.accumulated | t.result |
-                ((t.found && t.bytePaced &&
-                  (t.lostData || t.byteServed!=t.byteCount))?0x04:0));
+                ((t.found && (t.lostData ||
+                   (t.bytePaced && t.byteServed!=t.byteCount)))?0x04:0));
             lastCompleted_[ch]=t;
             t=TypeIIState{};
         } else {
@@ -545,7 +597,7 @@ public:
         }
     }
     void advanceSeekNanoseconds(std::uint64_t ns) {
-        if(!seekTimed_ || !ns)return;
+        if(!typeIIClockActive() || !ns)return;
         const auto spinup=miniSpinupNs_;
         miniSpinupNs_-=std::min(ns,miniSpinupNs_);
         for(unsigned ch=0;ch<2;++ch) {
@@ -577,17 +629,10 @@ public:
             auto& t=typeII_[ch];
             if(t.pending) {
                 if(t.transferring && t.bytePaced && t.bytePeriodNs) {
-                    const auto oldSlots=t.byteSlots;
                     const auto elapsed=t.transferNs-t.remainingNs+
                         std::min(ns,t.remainingNs);
-                    const auto slots=std::min<std::uint64_t>(
-                        t.byteCount?t.byteCount-1:0,elapsed/t.bytePeriodNs);
-                    if(slots>oldSlots) {
-                        if(t.byteReady || slots>oldSlots+1)
-                            t.lostData=true;
-                        t.byteReady=true;
-                        t.byteSlots=slots;
-                    }
+                    progressTypeIIBytes(ch,elapsed);
+                    if(t.firstWriteAborted)continue;
                 }
                 if(ns>=t.remainingNs) {
                     // Preserve elapsed time after ID arrival so a large
@@ -1254,6 +1299,7 @@ public:
                        transferActive(0)) {
                         cancelTypeII(0);cancelTrackWrite(0);
                         transferError(0,0x80);
+                        registers_[0x18]=0x80; // BUSY/DRQ clear on abort
                         setIrqLevel(0,true);
                     }
                 }
@@ -1363,7 +1409,8 @@ public:
         // ID found but no data address mark: a read has no data
         // field to transfer. A write rewrites the mark, so it works.
         if(!writing && sectorMark(channel,track,side,sector,drive)==0xf0) {
-            t.status=0x10;return false;
+            t.status=typeIIFailureStatus(channel,drive,track,side,sector);
+            return false;
         }
         const auto length=sectorLength(channel,track,side,sector,drive);
         const auto& disk=medium(channel,drive);
@@ -1575,6 +1622,8 @@ private:
         std::uint64_t remainingNs=0,transferNs=0,overrunNs=0;
         bool transferring=false;
         bool bytePaced=false,byteReady=false,lostData=false;
+        bool firstWriteChecked=false,firstWriteAborted=false;
+        std::uint64_t firstWriteNs=0;
         std::uint64_t bytePeriodNs=0,byteCount=0,byteSlots=0,byteServed=0;
     };
     struct ForceInterruptState {
