@@ -147,7 +147,9 @@ public:
         return ch==0?200000000ULL:166666667ULL;
     }
     bool indexPulse(unsigned ch,unsigned drive) const {
-        return ch<2 && drive<4 && seekTimed_ &&
+        // INDEX monitoring advances the spindle even in Fast mode.
+        // Type-I status must expose the same pulse that raises INTRQ.
+        return ch<2 && drive<4 && (seekTimed_ || (force_[ch].mask&4)) &&
                mediaReady(ch,drive) &&
                rotationNs_[ch][drive]<2000000ULL;
     }

@@ -17,6 +17,99 @@ void writeImage(const std::string& path,std::size_t length,BYTE fill) {
     out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
     if(!out)throw std::runtime_error("test image creation failed");
 }
+// Synthetic canonical D88/D77 container with a bad CRC/deleted mark
+// in sector one. The filename extension must not affect its metadata.
+std::vector<BYTE> container(unsigned ch) {
+    std::vector<BYTE> img(0x2b0);
+    img[0x1b]=ch?0x20:0;
+    auto put=[&](std::size_t at,unsigned val,unsigned n) {
+        for(unsigned i=0;i<n;++i)img[at+i]=BYTE(val>>(8*i));
+    };
+    const unsigned sectors=ch?26:16;
+    for(unsigned t=0;t<(ch?154u:80u);++t) {
+        put(0x20+t*4,unsigned(img.size()),4);
+        const unsigned size=ch && t==0?128:256;
+        for(unsigned r=1;r<=sectors;++r) {
+            const auto pos=img.size();img.resize(pos+16+size,0);
+            img[pos]=BYTE(t/2);img[pos+1]=BYTE(t&1);
+            img[pos+2]=BYTE(r);img[pos+3]=BYTE(size==256);
+            put(pos+4,sectors,2);img[pos+6]=size==128?0x40:0;
+            if(t==0 && r==1){img[pos+7]=0x10;img[pos+8]=0xb0;}
+            put(pos+14,size,2);
+            std::fill_n(img.begin()+pos+16,size,BYTE(r));
+        }
+    }
+    put(0x1c,unsigned(img.size()),4);
+    return img;
+}
+void writeContainer(const std::string& path,const std::vector<BYTE>& img) {
+    std::ofstream out(path,std::ios::binary|std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(img.data()),img.size());
+    if(!out)throw std::runtime_error("test container creation failed");
+}
+std::vector<BYTE> readContainer(const std::string& path) {
+    std::ifstream in(path,std::ios::binary);
+    return {std::istreambuf_iterator<char>{in},std::istreambuf_iterator<char>{}};
+}
+// The actual frontend loader and host writers are used, including
+// persistence on a deleted-mark write, remount and header protection.
+bool containerRoundTrips(const std::filesystem::path& base) {
+    auto f=std::make_shared<FloppyDevice>();
+    HostImageSync sync;
+    auto mounts=std::make_shared<LiveFloppyMounts>(f,sync);
+    mounts->installWriters();
+    for(unsigned ch=0;ch<2;++ch)for(const char* ext:{".d88",".d77"}) {
+        const auto path=(base/(std::to_string(ch)+ext)).string();
+        auto img=container(ch);
+        writeContainer(path,img);
+        mounts->exchange(ch,0,path);
+        const unsigned size=ch?128:256;
+        if(f->sectorLength(ch,0,0,1)!=size ||
+           !f->beginSector(ch,0,0,1,0,false))return false;
+        for(unsigned i=0;i<size;++i)if(f->transferRead(ch)!=1)return false;
+        if(f->transferStatus(ch)!=0x28)return false;
+        if(!f->beginSector(ch,0,0,2,0,true,0xa1))return false;
+        for(unsigned i=0;i<size;++i)f->transferWrite(ch,0x72);
+        if(f->transferStatus(ch)!=0)return false;
+        const auto saved=readContainer(path);
+        const auto h=0x2b0+16+size;
+        img[h+7]=0x10;
+        std::fill_n(img.begin()+h+16,size,0x72);
+        if(saved!=img)return false; // only that header mark and sector change
+        mounts->exchange(ch,0,{});
+        mounts->exchange(ch,0,path);
+        if(f->sectorReadStatus(ch,0,0,1)!=0x28 ||
+           !f->beginSector(ch,0,0,2,0,false))return false;
+        for(unsigned i=0;i<size;++i)if(f->transferRead(ch)!=0x72)return false;
+        if(f->transferStatus(ch)!=0x20)return false;
+        // Format side 1 without altering side 0's data or error/mark
+        // metadata. The whole-container writer must work for D77 too.
+        std::vector<BYTE> stream;
+        const unsigned sectors=ch?26:16;
+        const auto track1=0x2b0+sectors*(16+size);
+        for(unsigned r=1;r<=sectors;++r) {
+            stream.insert(stream.end(),{0xfe,0,1,BYTE(r),1,0xf7,0xfb});
+            stream.insert(stream.end(),256,0xe5);
+            stream.push_back(0xf7);
+            std::fill_n(img.begin()+track1+(r-1)*(16+256)+16,256,0xe5);
+        }
+        if(!f->formatTrack(ch,0,1,0,stream) || readContainer(path)!=img)return false;
+        mounts->exchange(ch,0,{});
+        mounts->exchange(ch,0,path);
+        if(f->sectorReadStatus(ch,0,0,1)!=0x28 ||
+           !f->beginSector(ch,0,1,1,0,false))return false;
+        for(unsigned i=0;i<256;++i)if(f->transferRead(ch)!=0xe5)return false;
+        if(f->transferStatus(ch)!=0)return false;
+        // Remount the very same file with the on-media protection bit.
+        mounts->exchange(ch,0,{});img[0x1a]=0x10;writeContainer(path,img);
+        mounts->exchange(ch,0,path);
+        if(!f->writeProtected(ch,0) ||
+           f->beginSector(ch,0,0,2,0,true) || f->transferStatus(ch)!=0x40 ||
+           f->formatTrack(ch,0,0,0,{}) || readContainer(path)!=img)return false;
+        mounts->exchange(ch,0,{});
+    }
+    return sync.shutdown();
+}
 BYTE firstByte(const std::string& path) {
     std::ifstream in(path,std::ios::binary);
     return BYTE(in.get());
@@ -142,6 +235,7 @@ int main() {
     mounts->exchange(0,0,imageA);
     if(fdc->raw2d(0)[0]!=0x99 || fdc->raw2d(0)[256]!=0x11)return 35;
     if(!sync.shutdown())return 20;
+    if(!containerRoundTrips(base))return 36;
     std::filesystem::remove_all(base);
     return 0;
 }
