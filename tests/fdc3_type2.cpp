@@ -57,6 +57,29 @@ static bool coreMarks() {
     CHECK(f.sectorReadStatus(0,0,0,3)==0x08);
     CHECK(f.sectorReadStatus(0,0,0,7)==0x28);
     CHECK(f.sectorReadStatus(0,0,0,8)==0);
+    // READ ADDRESS transfers the ID even if its CRC is bad; it
+    // does not report data CRC/deleted marks or the missing data AM.
+    FloppyDevice a;
+    a.loadD88(d88(0,marks));
+    a.enableHardwareControl(true);a.writeRegister(0x1d,0x80);
+    for(unsigned r:{3u,4u,6u}) {
+        CHECK(a.beginReadAddress(0,0,0,0,r));
+        const BYTE field[]={0xfe,0,0,BYTE(r),1};
+        const auto crc=FloppyDevice::trackCrc(field,5,true)^(r==4?1:0);
+        CHECK(a.transferRead(0)==0 && a.transferRead(0)==0);
+        CHECK(a.transferRead(0)==r && a.transferRead(0)==1);
+        CHECK(a.transferRead(0)==BYTE(crc>>8) && a.transferRead(0)==BYTE(crc));
+        CHECK(a.transferStatus(0)==(r==4?8:0));
+        CHECK(a.registerValue(0x1a)==0);
+    }
+    CHECK(!a.beginReadAddress(0,0,0,0,5) && a.transferStatus(0)==0x10);
+    // Successive fast READ ADDRESS requests advance to the next ID.
+    for(unsigned r:{1u,2u,3u,4u,6u}) {
+        CHECK(a.beginReadAddress(0,0,0,0));
+        a.transferRead(0);a.transferRead(0);
+        CHECK(a.transferRead(0)==r);
+        for(unsigned n=0;n<3;++n)a.transferRead(0);
+    }
     // ID CRC / missing ID mark cannot match; data CRC transfers.
     std::size_t off=0;
     CHECK(!f.sectorOffset(0,0,0,4,0,off) && !f.sectorOffset(0,0,0,5,0,off));

@@ -9,7 +9,8 @@ int main()
                              (value&0xf0)==0x90)?C::ReadSector:
                             ((value&0xf0)==0xa0 ||
                              (value&0xf0)==0xb0)?C::WriteSector:
-                            (value&0xf0)==0xc0?C::ReadAddress:C::Other;
+                            (value&0xf0)==0xc0?C::ReadAddress:
+                            (value&0xf0)==0xe0?C::ReadTrack:C::Other;
         if(FloppyDevice::decodeCommand(static_cast<BYTE>(value))!=expected)
             return 1;
     }

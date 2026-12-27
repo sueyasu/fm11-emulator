@@ -159,7 +159,7 @@ static int addressEdges() {
         return 7;
     if(!f.beginReadAddress(1,0,0,0))return 8;
     const BYTE c=f.transferRead(1),h=f.transferRead(1),r=f.transferRead(1);
-    if(c!=0 || h!=0 || r!=10 || f.registerValue(0x32)!=r)return 9;
+    if(c!=0 || h!=0 || r!=10 || f.registerValue(0x32)!=c)return 9;
     return 0;
 }
 static int cpuAddressLatch() {
@@ -172,7 +172,7 @@ static int cpuAddressLatch() {
     b.writeCpu(0xfd34,0);b.writeCpu(0xfd32,25);
     b.writeCpu(0xfd51,0); // PIO
     b.writeCpu(0xfd30,0xc0);
-    if(b.readCpu(0xfd32)!=1 || b.readCpu(0xfd33)!=0)return 1;
+    if(b.readCpu(0xfd32)!=0 || b.readCpu(0xfd33)!=0)return 1;
     return 0;
 }
 // HD6844 short READ: DMA ends at its count, the FDC finishes the
