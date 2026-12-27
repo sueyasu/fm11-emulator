@@ -465,3 +465,64 @@ selection and media exchange. Internal microinstruction timing after
 FORCE INTERRUPT and the exact electrical READY/INDEX waveform are not
 modeled; the sector-image format cannot represent a partially written
 physical sector.
+
+## FDC-6 — integrated specification regression
+
+The final regression complements, rather than replaces, the per-command
+tests from FDC-1 through FDC-5. It uses the actual guest I/O ports for
+both CPU adapters. The FDC command set comprises 11 commands; all 256
+command bytes (including flag combinations) are exercised in
+`fdc6_integration` on both controllers, in Fast/Timed and strict/legacy
+modes (4096 cases). Type I checks stepping, the track update and verify
+flags and the four step rates. Type II/III checks dispatch, side compare,
+the first DRQ/BUSY phase, command/track/sector register writes during
+BUSY, FORCE INTERRUPT cancellation and recovery. Full transfers,
+individual error conditions and timing are checked by the earlier
+tests. Type IV checks all condition combinations including READY
+edges, INDEX, immediate IRQ, acknowledgement and D0 cleanup.
+
+Fast-mode conditional INDEX interrupts now expose the corresponding
+live INDEX pulse in Type I status, using the same modeled rotational
+phase as Timed mode. Ordinary legacy Fast Type I polling is unchanged.
+
+| Area | Regression tests (representative) |
+| --- | --- |
+| Registers, command decode, boundaries | fdc1_controller_state, fdc_command_decode, fdc_b3_boundaries, device_guest_bounds, fdc6_integration |
+| Type I positioning and timing | fdc2_type1, timed_floppy_seek |
+| Type II read/write, multi-record, errors and marks | fdc3_type2, floppy_multi_sector, fdd2_fault_injection, timed_floppy_byte_drq |
+| Type III address/track read/write, CRC, density, format | fdc_read_address, floppy_write_track, timed_floppy_write_track |
+| Type IV IRQ conditions and abort | fast_floppy_force_interrupt, timed_floppy_force_interrupt, fdc6_integration |
+| MC6844 / 8237, DMA count, IRQ, PIO and independent FDCs | main6809_dma_*, main8088_dma_*, main8088_fdd_dma, machine_floppy_shared, fdc6_integration |
+| Drive selection, readiness, motor and density | fdd1_hardware_control, fdd1_interface, floppy_four_drives, timed_floppy_rotation |
+| RAW / D88 / D77 file persistence, exchange and write protection | live_floppy_mounts, main6809_floppy_d88, cold_reset_media |
+| Boot and timeout recovery | compatible_boot6809, compatible_boot8088, compatible_rom_boot6809/8088 |
+
+The concurrent tests run 16 cases: abort an incomplete PIO write on
+one FDC while the other completes a PIO or DMA read, in both directions,
+on both CPU adapters, in Fast/Timed mode. Check payload, DMA count/TC,
+IRQ acknowledgement, unchanged aborted media and successful reuse of
+the cancelled controller. The live mount tests exercise D88 and D77
+through the actual host-file loader and writers on both types of FDC:
+sector error/deleted-mark metadata, deleted-mark writes, formatting a
+different track, remount, header write protection and unchanged protected
+media. RAW round trips and media replacement are also covered.
+
+### Final acceptance
+
+- Run the full CTest suite in the ordinary and ASan/UBSan builds.
+- In strict Fast and strict Timed, boot the supported 2D/2HD media
+  for Fujitsu OS-9, F-BASIC, F-BASIC86, Japanese CP/M-86 and CP/M-80,
+  NitrOS-9 L1/L2, ported CP/M-80, CP/M 3, CP/M-86 and MS-DOS 2.11
+  (both applicable CPU configurations). Exercise read, write, copy
+  and the OS's supported format operation on disposable images.
+- Check strict Timed boot at unthrottled speed and at normal emulation
+  speed; test media exchange and representative CRC, RNF and
+  write-protect recovery without changing guest workarounds.
+
+This completes the controller command coverage within the supported
+sector-image model. It is not proof of electrical or flux-level
+equivalence: restrictions listed in FDC-2 through FDC-5 remain, including
+canonical CHRN geometry (40/77 cylinders), generated track gaps/CRC,
+and no partial physical write-gate representation. The provisional
+standard FDC clock, READY/INDEX details and FM-11 interface input
+polarities (including DSNS/D2SNS) still require hardware evidence.

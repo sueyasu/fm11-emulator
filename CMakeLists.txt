@@ -749,6 +749,9 @@ if(FM11_BUILD_TESTS)
     add_executable(fast_floppy_force_interrupt tests/fast_floppy_force_interrupt.cpp)
     target_link_libraries(fast_floppy_force_interrupt PRIVATE fm11_core)
     add_test(NAME fast_floppy_force_interrupt COMMAND fast_floppy_force_interrupt)
+    add_executable(fdc6_integration tests/fdc6_integration.cpp)
+    target_link_libraries(fdc6_integration PRIVATE fm11_core)
+    add_test(NAME fdc6_integration COMMAND fdc6_integration)
 
 
     add_executable(main8088_cycles tests/main8088_cycles.cpp)
