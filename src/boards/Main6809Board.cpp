@@ -1044,6 +1044,8 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
             if(!floppy_->typeIStatusLatch(0))floppy_->registerLatch(0x18)=0x80;
             setMainIrqSource(0x08,floppy_->irqLevel(0));
         }
+        if(floppy_->takeForceInterrupt(0))setMainIrqSource(0x08,true);
+        if(floppy_->takeForceInterrupt(1))setExtendedIrqSource(0x40,true);
         if(reg==0x34 && floppy_->standardReset()) {
             fastMultiPio_[1]=false;
             setExtendedIrqSource(0x40,false);
@@ -1056,16 +1058,15 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
         break; // reserved/read-only
     case 0x30: {
         if(!timedTypeIIDispatch_ && !floppy_->acceptCommand(1,value))break;
+        if((value&0xf0)==0xd0) {
+            const bool immediate=floppy_->forceInterrupt(1,floppy_->registerValue(0x35)&3,value);
+            fastMultiPio_[1]=false;
+            setExtendedIrqSource(0x40,immediate);
+            break;
+        }
         if(!timedTypeIIDispatch_) {
             floppy_->cancelTypeII(1);
             fastMultiPio_[1]=false;
-        }
-        if((value&0xf0)==0xd0) {
-            const bool immediate=floppy_->forceInterrupt(1,floppy_->registerLatch(0x35)&3,value);
-            floppy_->registerLatch(0x30)=floppy_->transferStatus(1);
-            floppy_->registerLatch(0x37)=immediate?0x40:0;
-            setExtendedIrqSource(0x40,immediate);
-            break;
         }
         floppy_->cancelForceInterrupt(1);
         if((value&0x80)==0) {
@@ -1351,21 +1352,17 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
         break;
     case 0x18:
         if(!timedTypeIIDispatch_ && !floppy_->acceptCommand(0,value))break;
+        if((value&0xf0)==0xd0) {
+            const bool immediate=floppy_->forceInterrupt(0,floppy_->registerValue(0x1d)&3,value);
+            fastMultiPio_[0]=false;
+            floppyOffset_=256;
+            floppyWritePio_=false;
+            setMainIrqSource(0x08,immediate);
+            break;
+        }
         if(!timedTypeIIDispatch_) {
             floppy_->cancelTypeII(0);
             fastMultiPio_[0]=false;
-        }
-        if((value&0xf0)==0xd0) {
-            const bool immediate=floppy_->forceInterrupt(0,
-                floppy_->registerValue(0x1d)&3,value);
-            floppy_->registerLatch(0x18)=floppy_->transferStatus(0);
-            floppy_->typeIStatusLatch(0)=false;
-            floppyOffset_=256;
-            floppyWritePio_=false;
-            floppy_->writeRegister(0x1c,floppy_->registerValue(0x1c)&1);
-            floppy_->writeRegister(0x1f,immediate?0x40:0);
-            setMainIrqSource(0x08,immediate);
-            break;
         }
         floppy_->cancelForceInterrupt(0);
         if((value&0x80)==0) {
