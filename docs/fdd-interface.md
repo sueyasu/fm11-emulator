@@ -357,22 +357,23 @@ does not grow or shrink with the CPU speed setting. On timeout
 the ROM issues FORCE INTERRUPT (D0h) and the read path disables
 or masks the DMA channel. The boot ROM restores its temporary
 PTM configuration before handing control to the IPL or entering
-the no-boot wait. The 6809/6309 public boot floppy services at
-5006h–500Fh also use the same five-interval deadline. After IPL
+the no-boot wait. The public floppy boot services at 5006h–500Fh
+(6809/6309) and FF00:0006h–000Fh (8088/V20) use the same
+five-interval deadline, including SEEK before a READ. After IPL
 handoff they borrow the default T3 latch (continuous external
 clock, IRQ disabled) and reload FFFFh on success or failure. They
 never write the PTM control registers or the other timer latches.
 These are early boot services: T3 must still be available to the
-ROM, not configured for OS use. The 8088/V20 public disk entries,
-HDD and bubble boot paths are unchanged.
+ROM, not configured for OS use. HDD and bubble services are unchanged.
 
 The compatible boot tests exercise strict timed floppy boot with
 artificially high CPU clocks, controller stalls during RESTORE
-and READ, and DMA/FDC cleanup. The 6809 public floppy tests
-also run at a 50 MHz CPU clock, force a stalled controller to time
-out after five PTM expiries, and verify that T1/T2 settings are
-unchanged and the borrowed T3 latch is released. The 8088/V20
-public ROM tests retain their OS-owned PTM preservation checks.
+and READ, and DMA/FDC cleanup. The public floppy tests also run
+at 50 MHz (6809) and 100 MHz (8088/V20), force a stalled
+controller to time out after five PTM expiries, and verify that
+T1/T2 settings are unchanged and the borrowed T3 latch is
+released. The 8088/V20 tests include SEEK stalls and retain the
+OS-owned T3 preservation check for the unchanged HDD API.
 
 ## FDC-4 — Type III commands (MB8877A)
 

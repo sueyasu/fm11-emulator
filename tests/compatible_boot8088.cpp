@@ -67,7 +67,8 @@ Bytes makeHdd(unsigned drive) {
 }
 bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
           unsigned media,unsigned caseNumber,unsigned installed=0,
-          bool strict=false,bool timed=false,bool mfmRead=false,unsigned clockHz=5000000) {
+          bool strict=false,bool timed=false,bool mfmRead=false,unsigned clockHz=5000000,
+          unsigned stall=0) {
     Machine machine;
     auto board=std::make_unique<Main8088Board>(cpuType);
     auto* card=board.get();
@@ -196,12 +197,35 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
                         return false;
                     }
                 }
-                // The fast-CPU test covers the boot path, not the
-                // intentionally independent public API's loop budget.
-                if(clockHz>5000000)return true;
-                // Install an OS-owned timer before invoking the public API.
-                card->bus().writeIo(0xfd39,0);card->bus().writeIo(0xfd38,0x20);
-                card->bus().writeIo(0xfd3e,0x7a);card->bus().writeIo(0xfd3f,0x55);
+                auto ptm=machine.systemBoard().ptmDevice();
+                auto f=machine.systemBoard().floppyDevice();
+                if(media<2) {
+                    // Give T1/T2 non-default settings and select CR1.
+                    // A public floppy API may borrow only the T3 latch.
+                    card->bus().writeIo(0xfd39,3);
+                    card->bus().writeIo(0xfd38,0x80);
+                    card->bus().writeIo(0xfd3a,1);card->bus().writeIo(0xfd3b,0x23);
+                    card->bus().writeIo(0xfd3c,0x23);card->bus().writeIo(0xfd3d,0x45);
+                } else {
+                    // The unchanged HDD API must not borrow the OS timer.
+                    card->bus().writeIo(0xfd39,0);card->bus().writeIo(0xfd38,0x20);
+                    card->bus().writeIo(0xfd3e,0x7a);card->bus().writeIo(0xfd3f,0x55);
+                }
+                unsigned controlWrites=0,armWrites=0,lastArm=0,expiries=0;
+                bool stalled=false;
+                card->bus().setIoAccessObserver([&](WORD port,bool write,BYTE) {
+                    if(!write)return;
+                    if(port==0xfd38 || port==0xfd39)++controlWrites;
+                    if(port==0xfd3f)++armWrites;
+                });
+                const auto timerOkay=[&] {
+                    const auto& t3=ptm->channels[2];
+                    if(media==2)return t3.control==0x20 && t3.latch==0x7a55;
+                    return t3.control==0 && t3.latch==0xffff && !(ptm->status&4) &&
+                           ptm->channels[0].control==0x80 && ptm->channels[0].latch==0x0123 &&
+                           ptm->channels[1].control==3 && ptm->channels[1].latch==0x2345 &&
+                           controlWrites==0;
+                };
                 // Exercise the fixed ROM entry points as actual guest
                 // far calls, after verifying the original IPL transfer.
                 // Read sector 1 (HDD record 0) into bank 1, offset 0800.
@@ -226,17 +250,47 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
                 card->bus().writeMemory(0x1107,media==2?0:1);
                 card->bus().writeMemory(0x1109,BYTE(bootUnit));
                 if(mfmRead) {
-                    card->bus().writeMemory(0x1108,1); // C0/H1
+                    card->bus().writeMemory(0x1108,1); // head 1
                     card->bus().writeMemory(0x110b,1); // MFM
                 }
-                for(unsigned j=0;j<500000;++j) {
+                // Exercise seeks in addition to read/restore at high speed.
+                const bool seekRead=stall==3 ||
+                    (clockHz>5000000 && (media==0 || mfmRead));
+                if(seekRead)card->bus().writeMemory(0x1106,1);
+                if(stall==3 && media==1)card->bus().writeMemory(0x110b,1);
+                for(unsigned j=0;j<(clockHz>5000000?8000000u:1000000u);++j) {
                     machine.executeOne();
-                    if(core.pc()==0x7c15)break;
+                    if(stall && !stalled &&
+                       (stall==2?f->typeIIBusy(media):
+                        f->seekBusy(media,drive) &&
+                        (stall==1 || f->commandLatch(media)==0x1a))) {
+                        machine.startRealtimeDisks(1.0,1.0,true);
+                        stalled=true;
+                    }
+                    const auto& t3=ptm->channels[2];
+                    if(stalled && t3.latch==57599 && t3.loaded==57599 &&
+                       armWrites!=lastArm) {
+                        lastArm=armWrites;
+                        if(!f->controllerBusy(media) || ++expiries>5)return false;
+                        machine.systemBoard().advanceTimeNanoseconds(3000000000ULL);
+                    }
+                    if(core.pc()==0x7c15) {
+                        const bool ok=stall && stalled && expiries==5 &&
+                            (core.flags()&1) && timerOkay() &&
+                            !f->controllerBusy(media) &&
+                            (f->interfaceStatus(media)&0x80)==0 &&
+                            (card->bus().dmaMask()&(1u<<media)) &&
+                            (stall==1 || card->bus().readRam(0x1101)!=0);
+                        if(stalled)machine.stopRealtimeDisks();
+                        if(ok)return true;
+                        break;
+                    }
                     if(core.pc()!=0x7c13)continue;
+                    if(stall)break;
                     const unsigned len=media==1&&!mfmRead?128:256;
                     bool readOkay=card->bus().readRam(0x1101)==0;
                     for(unsigned k=0;k<len;++k) {
-                        const BYTE expected=mfmRead?BYTE(k^0xa7):k==0?0xeb:k==1?0xfe:
+                        const BYTE expected=seekRead?0:mfmRead?BYTE(k^0xa7):k==0?0xeb:k==1?0xfe:
                             media==0?BYTE(k^0x5a):
                             media==1?BYTE(k^0x3c):BYTE(k^0xa5^drive);
                         if(card->bus().readRam(0x10800+k)!=expected)readOkay=false;
@@ -249,8 +303,7 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
                     }
                     if(media==1)
                         readOkay=readOkay && bool(card->bus().readIo(0xfd34)&0x40)==mfmRead;
-                    const auto& t3=machine.systemBoard().ptmDevice()->channels[2];
-                    if(readOkay && t3.control==0x20 && t3.latch==0x7a55)return true;
+                    if(readOkay && timerOkay() && (media==2 || armWrites>=4))return true;
                     break;
                 }
                 std::cerr<<"Legacy far-call read/restore failed, media="
@@ -337,6 +390,15 @@ int main(int argc,char** argv) {
         // Much faster than physical CPU, to expose CPU-loop timeouts.
         if(!boot(rom,cpu,0xdf,0,++count,1,true,true,false,100000000))return 10+count;
         if(!boot(rom,cpu,0xbe,1,++count,2,true,true,false,100000000))return 10+count;
+        if(!boot(rom,cpu,0xbf,1,++count,2,true,true,true,100000000))return 10+count;
+        for(unsigned media:{0u,1u})for(unsigned stall:{1u,2u,3u}) {
+            if(!boot(rom,cpu,media?0xbf:0xdf,media,++count,1u<<media,
+                     true,true,false,5000000,stall)) {
+                std::cerr<<"Public API timeout failed, media="<<media
+                         <<" stall="<<stall<<"\n";
+                return 9;
+            }
+        }
         for(unsigned drive=1;drive<4;++drive) {
             if(!boot(rom,cpu,0xdf-drive,0,++count))return 10+count;
             if(!boot(rom,cpu,0xbf-drive,1,++count))return 10+count;
