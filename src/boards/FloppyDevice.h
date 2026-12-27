@@ -158,6 +158,7 @@ public:
             (command&0xf0)!=0xc0))return false;
         if(beforeCommand_)beforeCommand_();
         typeIStatus_[ch]=false;
+        finishTransfer(ch); // no stale result from the previous command
         auto& t=typeII_[ch];
         t=TypeIIState{};
         typeIIResult_[ch]=0;
@@ -176,17 +177,39 @@ public:
         const unsigned chosen=address && n?
             unsigned((shifted*n+rev-1)/rev)%n+1:sector;
         t.addressSector=chosen;
+        const bool writing=(command&0xe0)==0xa0;
+        // E bit: 15 ms head-load delay at 2 MHz, 30 ms at the mini
+        // card's 1 MHz. It overlaps spindle startup; the ID search
+        // starts after whichever finishes later.
+        const std::uint64_t settle=(command&0x04)?(ch?15000000ULL:30000000ULL):0;
+        const auto spinup=!ch && hardwareControl_?miniSpinupNs_:0;
+        const auto wait0=std::max(spinup,settle);
         std::size_t offset=0;
-        if(!driveEnabled(ch) || !sectorOffset(ch,track,side,chosen,drive,offset)) {
-            t.remainingNs=5*rev; // Record Not Found after five revolutions
+        const bool matchable=address || sideCompareOk(command,side);
+        const bool dataMarkMissing=!address && !writing &&
+            sectorMark(ch,track,side,chosen,drive)==0xf0;
+        if(!matchable || dataMarkMissing ||
+           !sectorOffset(ch,track,side,chosen,drive,offset)) {
+            t.found=false;
+            const BYTE failure=typeIIFailureStatus(ch,drive,track,side,chosen);
+            t.result=address?(failure==0x80?BYTE(0x80):BYTE(0x10)):failure;
+            // NOT READY terminates without a search; a failed search
+            // times out after five revolutions past READY/settling.
+            t.remainingNs=t.result==0x80?0:wait0+5*rev;
             traceTiming("begin ch="+std::to_string(ch)+" d="+std::to_string(drive)+
                 " C="+std::to_string(track)+" H="+std::to_string(side)+
-                " R="+std::to_string(sector)+" no sector/head match; RNF pending");
+                " R="+std::to_string(sector)+" no sector/head match; result="+
+                std::to_string(t.result));
         } else {
+            t.found=true;
+            t.result=address||writing?0:sectorReadStatus(ch,track,side,chosen,drive);
             const auto count=std::uint64_t(disk.sectorsPerTrack);
             const auto idPhase=((std::uint64_t(chosen-1)*rev)/count+rev/64)%rev;
-            const auto spinup=!ch && hardwareControl_?miniSpinupNs_:0;
-            const auto search=spinup+(idPhase+rev-rotationNs_[ch][drive])%rev;
+            // Rotation is frozen during mini spinup, then advances.
+            const auto rotated=ch||!hardwareControl_?wait0:
+                (wait0>spinup?wait0-spinup:0);
+            const auto phase=(rotationNs_[ch][drive]+rotated)%rev;
+            const auto search=wait0+(idPhase+rev-phase)%rev;
             const auto bytes=address?6:sectorLength(ch,track,side,chosen,drive);
             // Legacy mode retains geometry-derived timing. Hardware
             // mode uses DDEN (fixed MFM on the mini card) / FD34 bit 6.
@@ -329,8 +352,12 @@ public:
     // terminal count before deciding whether a multi-sector command
     // should search for the next sector ID.
     bool continueMultiTypeII(unsigned ch,bool dmaOrPioReady) {
+        // Bit 5 is record type on reads (not an error) but Write
+        // Fault on writes (an error); only mask it for reads.
+        const BYTE benign=(lastCompleted_[ch].command&0x20)?0:0x20;
         if(ch>1 || !dmaOrPioReady || !lastCompleted_[ch].multi ||
-           typeIIResult_[ch]!=0 || transferStatus(ch)!=0)return false;
+           (typeIIResult_[ch]&~benign)!=0 ||
+           (transferStatus(ch)&~benign)!=0)return false;
         const auto prior=lastCompleted_[ch];
         lastCompleted_[ch]=TypeIIState{};
         const auto& disk=medium(ch,prior.drive);
@@ -342,6 +369,23 @@ public:
     bool typeIIBusy(unsigned ch,unsigned drive) const {
         return ch<2 && drive<4 && typeII_[ch].pending &&
                typeII_[ch].drive==drive;
+    }
+    bool typeIIBusy(unsigned ch) const {
+        return ch<2 && typeII_[ch].pending;
+    }
+    unsigned typeIIDrive(unsigned ch) const {
+        return ch<2?typeII_[ch].drive:0;
+    }
+    // Parameters captured at command issue. Adapters must use these
+    // at sector arrival, not re-read guest registers that may have
+    // been changed during the rotational search.
+    bool typeIIParams(unsigned ch,unsigned& drive,unsigned& track,
+                      unsigned& side,unsigned& sector,BYTE& command) const {
+        if(ch>1 || !typeII_[ch].pending)return false;
+        const auto& t=typeII_[ch];
+        drive=t.drive;track=t.track;side=t.side;
+        sector=t.sector;command=t.command;
+        return true;
     }
     // Stage 2-B2: byte-level DRQ clock. The adapter opts in after
     // locating a sector and arming its DMA/PIO transfer. The existing
@@ -446,14 +490,14 @@ public:
     }
     // Returns one event: at sector arrival, start DMA/PIO; at the
     // end of the data interval, release BUSY and publish completion.
-    // An invalid ID has transferNs=0 and finishes with RNF after 5 turns.
+    // An unmatched ID finishes with its classified status after 5 turns.
     bool takeTypeIIEvent(unsigned ch,BYTE& command,bool& completed) {
         if(ch>1 || !typeII_[ch].pending || typeII_[ch].remainingNs)return false;
         auto& t=typeII_[ch];
         command=t.command;
-        // A missing ID has no data phase: it completes with RNF
-        // immediately after the five-revolution search timeout.
-        completed=t.transferring || !t.transferNs;
+        // A missing ID has no data phase: it completes with the
+        // classified failure status after the search timeout.
+        completed=t.transferring || !t.found;
         traceTiming("event ch="+std::to_string(ch)+
             (completed?" complete":" sector-arrival")+
             " overrun_ns="+std::to_string(t.overrunNs)+
@@ -461,8 +505,9 @@ public:
             " expected="+std::to_string(t.byteCount)+
             " lost="+std::to_string(t.lostData));
         if(completed) {
-            typeIIResult_[ch]=!t.transferNs?0x10:
-                (t.bytePaced && (t.lostData || t.byteServed!=t.byteCount))?0x04:0;
+            typeIIResult_[ch]=BYTE(t.result |
+                ((t.found && t.bytePaced &&
+                  (t.lostData || t.byteServed!=t.byteCount))?0x04:0));
             lastCompleted_[ch]=t;
             t=TypeIIState{};
         } else {
@@ -661,6 +706,8 @@ public:
         disk.offsets.assign(40u*2*16,0);
         disk.lengths.assign(disk.offsets.size(),256);
         disk.mfm.assign(disk.offsets.size(),true);
+        disk.deleted.assign(disk.offsets.size(),false);
+        disk.sectorStatus.assign(disk.offsets.size(),0);
         disk.dirty=false;
         if(commandWake_)commandWake_();
     }
@@ -694,6 +741,8 @@ public:
         if(compact)std::fill_n(disk.lengths.begin(),26,128);
         disk.mfm.assign(disk.offsets.size(),true);
         if(compact)std::fill_n(disk.mfm.begin(),26,false);
+        disk.deleted.assign(disk.offsets.size(),false);
+        disk.sectorStatus.assign(disk.offsets.size(),0);
         disk.dirty=false;
         if(commandWake_)commandWake_();
     }
@@ -746,6 +795,8 @@ public:
         std::vector<std::size_t> offsets(seen.size());
         std::vector<unsigned> lengths(seen.size(),sectorSize);
         std::vector<bool> mfm(seen.size(),true);
+        std::vector<bool> deleted(seen.size(),false);
+        std::vector<BYTE> sectorStatus(seen.size(),0);
         for(unsigned trackIndex=0;trackIndex<tracks*2;++trackIndex) {
             const auto trackStart=le32(0x20+trackIndex*4);
             if(!trackStart)continue;
@@ -766,7 +817,8 @@ public:
                 if(count!=sectors || sectors!=sectorsPerTrack ||
                    c!=trackIndex/2 || side!=trackIndex%2 ||
                    sector<1 || sector>sectorsPerTrack ||
-                   n!=expectedN || length!=expectedSize || (d88[cursor+8]!=0 && d88[cursor+8]!=0xa0))
+                   n!=expectedN || length!=expectedSize || !(d88[cursor+8]==0 || d88[cursor+8]==0x10 || d88[cursor+8]==0xa0 ||
+                     d88[cursor+8]==0xb0 || d88[cursor+8]==0xe0 || d88[cursor+8]==0xf0))
                     throw std::invalid_argument(is2hd?
                         "D88 sector layout is not FM-11 2HD":
                         "D88 sector layout is not FM-11 2D");
@@ -780,6 +832,10 @@ public:
                 offsets[idx]=cursor;
                 lengths[idx]=length;
                 mfm[idx]=sectorIsMfm;
+                // +7 bit4 is the deleted-mark flag; some writers use
+                // status +8=10h for the same thing instead.
+                deleted[idx]=(d88[cursor-9]&0x10)!=0 || d88[cursor-8]==0x10;
+                sectorStatus[idx]=d88[cursor-8]==0x10?0:d88[cursor-8];
                 std::copy_n(d88.begin()+cursor,length,raw.begin()+idx*sectorSize);
                 cursor+=length;
             }
@@ -796,6 +852,8 @@ public:
         disk.offsets=std::move(offsets);
         disk.lengths=std::move(lengths);
         disk.mfm=std::move(mfm);
+        disk.deleted=std::move(deleted);
+        disk.sectorStatus=std::move(sectorStatus);
     }
 
     // Decode WD17xx WRITE TRACK fields: zero sync, FE C/H/R/N F7
@@ -820,7 +878,7 @@ public:
             (channel && standardMfm()!=formatMfm)))return false;
         const BYTE n=size==128?0:size==256?1:3;
         std::vector<std::vector<BYTE>> payloads(sectors);
-        std::vector<bool> seen(sectors,false);
+        std::vector<bool> seen(sectors,false),marks(sectors,false);
         unsigned found=0;
         for(std::size_t i=0;i+5<stream.size();) {
             // The controller's address-mark sequence uses FE as a
@@ -841,6 +899,7 @@ public:
                mark+1+size>=stream.size() || stream[mark+1+size]!=0xf7)
                 {++i;continue;}
             payloads[id].assign(stream.begin()+mark+1,stream.begin()+mark+1+size);
+            marks[id]=stream[mark]!=0xfb; // F8 deleted data mark
             seen[id]=true;
             ++found;
             i=mark+2+size;
@@ -856,8 +915,16 @@ public:
 
         auto newLengths=disk.lengths;
         auto newMfm=disk.mfm;
+        auto newDeleted=disk.deleted;
+        auto newStatus=disk.sectorStatus;
+        if(newDeleted.size()!=disk.lengths.size())
+            newDeleted.assign(disk.lengths.size(),false);
+        if(newStatus.size()!=disk.lengths.size())
+            newStatus.assign(disk.lengths.size(),0);
         for(unsigned id=0;id<sectors;++id) {
             newLengths[trackBase+id]=size;newMfm[trackBase+id]=formatMfm;
+            newDeleted[trackBase+id]=marks[id];
+            newStatus[trackBase+id]=0; // fresh ID/data CRCs
         }
         std::vector<BYTE> newD88;
         std::vector<std::size_t> newOffsets=disk.offsets;
@@ -884,7 +951,8 @@ public:
                     newD88[header+2]=BYTE(id+1);
                     newD88[header+3]=BYTE(len==128?0:len==256?1:3);
                     newD88[header+6]=BYTE(newMfm[idx]?0:0x40);
-                    if(t!=track*2+side)newD88[header+8]=idStatus(channel,drive,idx);
+                    newD88[header+7]=newDeleted[idx]?0x10:0;
+                    newD88[header+8]=newStatus[idx];
                     put16(header+4,sectors);
                     put16(header+14,len);
                     newOffsets[idx]=newD88.size();
@@ -904,6 +972,8 @@ public:
         disk.d88=std::move(newD88);
         disk.lengths=std::move(newLengths);
         disk.mfm=std::move(newMfm);
+        disk.deleted=std::move(newDeleted);
+        disk.sectorStatus=std::move(newStatus);
         disk.offsets=std::move(newOffsets);
         disk.dirty=true;
         return true;
@@ -923,9 +993,77 @@ public:
             sectorMfm(channel,track,side,sector,drive)!=(channel?standardMfm():true)))
             return false;
         const auto idx=(std::size_t(track)*2+(side&1))*disk.sectorsPerTrack+(sector-1);
-        if(idStatus(channel,drive,idx)==0xa0)return false;
+        // An ID with a bad CRC (A0) or no ID address mark (E0) can
+        // never match the search, for reads or writes alike.
+        const BYTE mark=idStatus(channel,drive,idx);
+        if(mark==0xa0 || mark==0xe0)return false;
         offset=idx*disk.slotSize;
         return true;
+    }
+    // FDC-3 Type II status classification, shared by both adapters
+    // and both timing modes. The physical side comes from the
+    // FD1C/FD34 latch; command bits S/C only compare the ID H field
+    // against it (the FM-11 side wiring is the latch, not SSO).
+    static bool sideCompareOk(BYTE command,unsigned side) {
+        return !(command&0x02) || ((command>>3)&1)==(side&1);
+    }
+    bool sectorDeleted(unsigned channel,unsigned track,unsigned side,
+                       unsigned sector,unsigned drive=0) const {
+        const auto& disk=medium(channel,drive);
+        if(!sector)return false;
+        const auto idx=(std::size_t(track)*2+(side&1))*disk.sectorsPerTrack+sector-1;
+        return idx<disk.deleted.size() && disk.deleted[idx];
+    }
+    BYTE sectorMark(unsigned channel,unsigned track,unsigned side,
+                    unsigned sector,unsigned drive=0) const {
+        const auto& disk=medium(channel,drive);
+        if(!sector)return 0;
+        const auto idx=(std::size_t(track)*2+(side&1))*disk.sectorsPerTrack+sector-1;
+        return idStatus(channel,drive,idx);
+    }
+    // Completion status of a successful READ SECTOR data phase:
+    // record type (deleted mark) and data-field CRC.
+    BYTE sectorReadStatus(unsigned channel,unsigned track,unsigned side,
+                          unsigned sector,unsigned drive=0) const {
+        return BYTE((sectorDeleted(channel,track,side,sector,drive)?0x20:0) |
+                    (sectorMark(channel,track,side,sector,drive)==0xb0?0x08:0));
+    }
+    // Completion status when the ID search cannot match: NOT READY
+    // when there is no usable drive/media, otherwise Record Not
+    // Found, with CRC when a bad ID field was encountered on the
+    // physical track under the head (data sheet: S3 with S4 set
+    // means an error in one or more ID fields).
+    BYTE typeIIFailureStatus(unsigned channel,unsigned drive,unsigned track,
+                             unsigned side,unsigned sector) const {
+        const auto& disk=medium(channel,drive);
+        if(disk.raw.empty() || !driveEnabled(channel) ||
+           !motorAvailable(channel))return 0x80;
+        BYTE status=0x10;
+        const unsigned head=seek_[channel][drive].head;
+        const unsigned tracks=channel==0?40:77;
+        if(head<tracks && disk.sectorsPerTrack &&
+           (!hardwareControl_ ||
+            sectorMfm(channel,head,side,1,drive)==(channel?standardMfm():true))) {
+            const auto base=(std::size_t(head)*2+(side&1))*disk.sectorsPerTrack;
+            for(unsigned i=0;i<disk.sectorsPerTrack;++i)
+                if(idStatus(channel,drive,base+i)==0xa0)status|=0x08;
+        }
+        (void)track;(void)sector;
+        return status;
+    }
+    // Live Type II status bits while BUSY: NOT READY and (for
+    // writes) write protect are drive inputs, not latches.
+    BYTE typeIIBusyStatus(unsigned channel,unsigned drive) const {
+        BYTE status=0x01;
+        if(!mediaReady(channel,drive))status|=0x80;
+        if(typeIIWriting(channel) && writeProtected(channel,drive))
+            status|=0x40;
+        if(typeIIBytePaced(channel)) {
+            if(typeIIByteReady(channel))status|=0x02;
+            if(typeIILostData(channel))status|=0x04;
+        } else if(typeIITransferring(channel,drive) &&
+                  (transferStatus(channel)&0x02))status|=0x03;
+        return status;
     }
     bool sectorMfm(unsigned channel,unsigned track,unsigned side,unsigned sector,unsigned drive=0) const {
         const auto& disk=medium(channel,drive);
@@ -958,29 +1096,56 @@ public:
     // Both CPU boards, including their PIO and DMA paths, use it.
     using SectorWriter=std::function<bool(unsigned,unsigned,std::size_t,const BYTE*,std::size_t)>;
     void setSectorWriter(SectorWriter writer) {sectorWriter_=std::move(writer);}
-    bool writeSector(unsigned channel,std::size_t offset,const BYTE* bytes,unsigned drive=0) {
+    // A completed WRITE SECTOR records the command's data address
+    // mark (a0) and clears any recorded CRC/mark-missing status:
+    // the data field, its mark and its CRC are rewritten whole.
+    // Host persistence failure is a Write Fault, not RNF.
+    bool writeSector(unsigned channel,std::size_t offset,const BYTE* bytes,
+                     unsigned drive=0,bool deletedMark=false) {
         if(channel>1)return false;
         auto& status=transfer_[channel].status;
-        if(drive>3 || !bytes) {status=0x10;return false;}
+        if(drive>3 || !bytes) {status=0x20;return false;}
         if(writeProtected(channel,drive)) {status=0x40;return false;}
-        const auto& disk=medium(channel,drive);
+        auto& disk=medium(channel,drive);
         if(!disk.slotSize || offset%disk.slotSize || offset>=disk.raw.size()) {
-            status=0x10;return false;
+            status=0x20;return false;
         }
         const auto index=offset/disk.slotSize;
-        if(index>=disk.lengths.size()) {status=0x10;return false;}
+        if(index>=disk.lengths.size()) {status=0x20;return false;}
         const auto length=disk.lengths[index];
         if(!length || length>disk.slotSize || length>disk.raw.size()-offset ||
            (!disk.d88.empty() && (index>=disk.offsets.size() ||
              disk.offsets[index]>disk.d88.size() ||
              length>disk.d88.size()-disk.offsets[index]))) {
-            status=0x10;return false;
+            status=0x20;return false;
         }
-        if(sectorWriter_ && !sectorWriter_(channel,drive,offset,bytes,length)) {
-            status=0x10;
-            return false;
+        const bool headerChange=index<disk.deleted.size() &&
+            (disk.deleted[index]!=deletedMark ||
+             (index<disk.sectorStatus.size() && disk.sectorStatus[index]!=0));
+        if(headerChange && !disk.d88.empty() && imageWriter_) {
+            // The D88 sector header bytes change with the data, so
+            // persist the whole container like WRITE TRACK does.
+            auto newD88=disk.d88;
+            newD88[disk.offsets[index]-9]=deletedMark?0x10:0;
+            newD88[disk.offsets[index]-8]=0;
+            std::copy_n(bytes,length,newD88.begin()+disk.offsets[index]);
+            if(!imageWriter_(channel,drive,newD88)) {status=0x20;return false;}
+            disk.d88=std::move(newD88);
+            std::copy_n(bytes,length,disk.raw.begin()+offset);
+        } else {
+            if(sectorWriter_ && !sectorWriter_(channel,drive,offset,bytes,length)) {
+                status=0x20;
+                return false;
+            }
+            for(std::size_t i=0;i<length;++i)write(channel,offset+i,bytes[i],drive);
+            if(headerChange && !disk.d88.empty()) {
+                disk.d88[disk.offsets[index]-9]=deletedMark?0x10:0;
+                disk.d88[disk.offsets[index]-8]=0;
+            }
         }
-        for(std::size_t i=0;i<length;++i)write(channel,offset+i,bytes[i],drive);
+        if(index<disk.deleted.size())disk.deleted[index]=deletedMark;
+        if(index<disk.sectorStatus.size())disk.sectorStatus[index]=0;
+        disk.dirty=true;
         return true;
     }
     std::size_t hostImageOffset(unsigned channel,std::size_t rawOffset,unsigned drive=0) const {
@@ -1127,8 +1292,10 @@ public:
         t=TransferState{};t.drive=drive;
         t.writing=false;t.length=0;t.position=0;
         std::size_t off=0;
-        if(!driveEnabled(channel) || !sectorOffset(channel,track,side,sector,drive,off)) {
-            t.status=0x10;return false;
+        if(!sectorOffset(channel,track,side,sector,drive,off)) {
+            const BYTE failure=typeIIFailureStatus(channel,drive,track,side,sector);
+            t.status=failure==0x80?BYTE(0x80):BYTE(0x10);
+            return false;
         }
         const auto len=sectorLength(channel,track,side,sector,drive);
         BYTE n=0;
@@ -1152,8 +1319,10 @@ public:
         writeRegister(channel?0x32:0x1a,BYTE(sector));
         return true;
     }
+    // command carries the Type II flag bits (S/C compare, a0 mark);
+    // 0 means an internal caller with no compare and a normal mark.
     bool beginSector(unsigned channel,unsigned track,unsigned side,unsigned sector,
-                     unsigned drive,bool writing) {
+                     unsigned drive,bool writing,BYTE command=0) {
         if(channel>1 || drive>3)return false;
         auto& t=transfer_[channel];
         t=TransferState{};t.drive=drive;
@@ -1162,9 +1331,18 @@ public:
         t.writing=false;
         t.status=0;
         if(writing && writeProtected(channel,drive)) {t.status=0x40;return false;}
-        if(!driveEnabled(channel) || !sectorOffset(channel,track,side,sector,drive,t.offset)) {
-            t.status=0x10;
+        if(command && !sideCompareOk(command,side)) {
+            t.status=typeIIFailureStatus(channel,drive,track,side,sector);
             return false;
+        }
+        if(!sectorOffset(channel,track,side,sector,drive,t.offset)) {
+            t.status=typeIIFailureStatus(channel,drive,track,side,sector);
+            return false;
+        }
+        // ID found but no data address mark: a read has no data
+        // field to transfer. A write rewrites the mark, so it works.
+        if(!writing && sectorMark(channel,track,side,sector,drive)==0xf0) {
+            t.status=0x10;return false;
         }
         const auto length=sectorLength(channel,track,side,sector,drive);
         const auto& disk=medium(channel,drive);
@@ -1176,6 +1354,8 @@ public:
         t.length=length;
         t.position=0;
         t.writing=writing;
+        t.deletedMark=writing && (command&0x01);
+        t.resultStatus=writing?0:sectorReadStatus(channel,track,side,sector,drive);
         if(!writing)
             for(std::size_t i=0;i<t.length;++i)
                 t.buffer[i]=read(channel,t.offset+i,drive);
@@ -1187,7 +1367,7 @@ public:
         if(t.writing || t.position>=t.length)return registerValue(channel?0x33:0x1b);
         const BYTE result=t.buffer[t.position++];
         registers_[channel?0x33:0x1b]=result;
-        if(t.position==t.length)t.status=0;
+        if(t.position==t.length)t.status=t.resultStatus;
         return result;
     }
     void transferWrite(unsigned channel,BYTE value) {
@@ -1202,9 +1382,10 @@ public:
                 t.offset/disk.slotSize<disk.lengths.size() &&
                 disk.lengths[t.offset/disk.slotSize]==t.length;
             const bool written=sameLength &&
-                writeSector(channel,t.offset,t.buffer.data(),t.drive);
+                writeSector(channel,t.offset,t.buffer.data(),t.drive,t.deletedMark);
             t.writing=false;
-            t.status=written?0:0x10;
+            if(written)t.status=0;
+            else if(!sameLength)t.status=0x20;
         }
     }
     void finishTransfer(unsigned channel) {
@@ -1265,7 +1446,7 @@ private:
     // All currently supported geometries have canonical C/H/R IDs.
     BYTE idStatus(unsigned ch,unsigned drive,std::size_t idx) const {
         const auto& disk=medium(ch,drive);
-        return disk.d88.empty()?0:disk.d88.at(disk.offsets.at(idx)-8);
+        return idx<disk.sectorStatus.size()?disk.sectorStatus[idx]:0;
     }
     void finishTypeI(unsigned ch,unsigned drive) {
         auto& s=seek_[ch][drive];
@@ -1315,7 +1496,9 @@ private:
                     for(unsigned i=0;i<disk.sectorsPerTrack;++i) {
                         const auto idx=(std::size_t(s.head)*2+s.side)*disk.sectorsPerTrack+i;
                         if(hardwareControl_ && disk.mfm[idx]!=(ch?standardMfm():true))continue;
-                        if(idStatus(ch,drive,idx)==0xa0) {crc=true;continue;}
+                        const BYTE mark=idStatus(ch,drive,idx);
+                        if(mark==0xa0) {crc=true;continue;}
+                        if(mark==0xe0)continue; // no ID mark to encounter
                         valid=true;
                         const auto phase=(std::uint64_t(i)*rev/disk.sectorsPerTrack+rev/64)%rev;
                         wait=std::min(wait,(phase+rev-rotationNs_[ch][drive])%rev);
@@ -1359,6 +1542,11 @@ private:
         unsigned drive=0,addressSector=0,track=0,side=0,sector=0;
         bool multi=false;
         BYTE command=0;
+        // FDC-3: completion status classification decided at ID search
+        // time (record type / data CRC on success, RNF+ID CRC or
+        // NOT READY on failure), plus whether a data phase exists.
+        BYTE result=0;
+        bool found=false;
         std::uint64_t remainingNs=0,transferNs=0,overrunNs=0;
         bool transferring=false;
         bool bytePaced=false,byteReady=false,lostData=false;
@@ -1406,6 +1594,11 @@ private:
         std::vector<std::size_t> offsets;
         std::vector<unsigned> lengths;
         std::vector<bool> mfm;
+        // Per-sector data address mark and D88 status byte (+7/+8):
+        // deleted mark, and 00 normal / A0 ID CRC / B0 data CRC /
+        // E0 ID mark missing / F0 data mark missing.
+        std::vector<bool> deleted;
+        std::vector<BYTE> sectorStatus;
         unsigned sectorsPerTrack=16,slotSize=256;
         bool dirty=false;
     };
@@ -1427,6 +1620,10 @@ private:
         unsigned drive=0;
         bool writing=false;
         BYTE status=0;
+        // Status to publish when the data phase ends (record type /
+        // data CRC for reads), and the mark a write must record.
+        BYTE resultStatus=0;
+        bool deletedMark=false;
     };
     std::array<TransferState,2> transfer_{};
     std::array<BYTE,2> command_{};

@@ -263,7 +263,8 @@ search reports seek error after the model's five revolutions. D88 A0 ID CRC
 markers are retained, including when another track is formatted; if no
 valid matching ID is found and a bad ID is encountered, CRC error is also
 reported. RAW assumes valid ID fields. D88 is still restricted to supported
-canonical CHRN geometries. Type II/III error classification is a later stage.
+canonical CHRN geometries. Type II error classification followed in FDC-3;
+Type III is a later stage.
 
 Type I reads expose BUSY, INDEX, TRACK00, CRC/seek error, head-loaded,
 write protect and NOT READY. A data-less seek can complete without an
@@ -277,3 +278,50 @@ wiring is not confirmed: head-loaded reflects the modeled HLD/assumed HLT,
 with idle unload after 15 index edges (synthetic polled edges in Fast).
 Mechanical end stops, rotational ID placement and spin-up remain models,
 not measurements on the physical standard FDC.
+
+## FDC-3 — Type II transfer and error classification
+
+READ/WRITE SECTOR now honor every command flag bit on both adapters,
+both controllers and both timing modes. `m` continues multi-record
+transfers; `S`/`C` compare the ID H field against the command (the
+physical side still comes from the FD1C/FD34 latch, as wired on the
+FM-11; the SSO output connection is not confirmed); `E` delays the ID
+search by the head-load settling time (15 ms at the provisional
+standard 2 MHz, 30 ms at the mini 1 MHz, overlapping spindle
+startup, timed mode only); `a0` writes a deleted data address mark.
+
+The medium model retains each sector's data address mark and D88
+status byte. D88 images with deleted marks (+7 bit 4, or the +8=10h
+variant), data CRC errors (B0), missing ID marks (E0) and missing
+data marks (F0) now mount instead of being rejected. Completion
+status follows the data sheet: record type (bit 5) for a deleted
+mark read, data CRC (bit 3) after transferring a B0 sector, Record
+Not Found plus CRC (18h) when the search encounters a bad ID field,
+Record Not Found for a side-compare mismatch, head/density mismatch
+or missing data mark, NOT READY (80h) without a search when no
+usable drive/media is selected, write protect (40h) before the
+search, and Write Fault (20h) when the host image cannot be
+persisted. A completed WRITE SECTOR records the command's mark and
+clears recorded CRC/mark-missing status, persisting the D88 header
+bytes with the data; WRITE TRACK records F8 marks and preserves
+other tracks' mark/status bytes. A deleted mark does not stop a
+multi-record command; a data CRC does. Parameters captured at
+command issue drive the timed transfer, so guest register writes
+during the rotational search cannot retarget it, and TR/SCR writes
+during BUSY are ignored on the 8088 card as well as the 6809 card.
+
+On the 8088 card, fast mode now has the same programmed-I/O path as
+the 6809 card when the 8237 channel is masked, a short DMA read
+completes successfully at terminal count, and a short or
+wrong-direction DMA transfer reports Lost Data without touching
+memory or media. The existing multi-record track-end model (normal
+completion with SCR at the final sector, rather than a search for a
+nonexistent ID) is unchanged, as is the buffer-level Lost Data data
+model: status is reported, but bytes are not dropped or zero-filled
+in the stream. Type III error classification remains FDC-4 and
+Type IV conditional interrupts remain FDC-5.
+
+`fdc3_type2` covers the mark/CRC medium model, timed classification,
+side compare, deleted-mark round trips, E delay and absent-media
+NOT READY across both adapters, both controllers and both timing
+modes, plus 8088 fast PIO and short/wrong-direction DMA.

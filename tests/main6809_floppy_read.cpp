@@ -15,8 +15,8 @@ int main() {
  // A 2D disk does not make the separate 2HD controller ready.
  // The reference controller's D2SNS is a separate C0 | RDY mask.
  if(b.readCpu(0xfd36)!=0xc0)return 12;
- b.writeCpu(0xfd30,0xd0); // Force interrupt clears FDC status.
- if(b.readCpu(0xfd30)!=0)return 13;
+ b.writeCpu(0xfd30,0xd0); // Force interrupt; NOT READY is a live input.
+ if(b.readCpu(0xfd30)!=0x80)return 13;
  b.writeCpu(0xfd30,0x08); // RESTORE without verify is valid without 2HD.
  if((b.readCpu(0xfd30)&0xfd)!=0xa4 || b.readCpu(0xfd31)!=0)return 16;
  b.writeCpu(0xfd30,0x0c); // 2D is not visible to 2HD FDC.
