@@ -271,7 +271,7 @@ int main() {
             m.systemBoard().catchUpDiskAccess(0xfd18);
             if(fdc->indexPulse(0,0))return fail("idle spindle phase not caught up");
             if(!fdc->beginTypeI(0,0,0x00) ||
-               fdc->nextDiskEventNanoseconds()!=21000000ULL)
+               fdc->nextDiskEventNanoseconds()!=6000000ULL)
                 return fail("lazy idle command origin");
         }
         m.stopRealtimeDisks();

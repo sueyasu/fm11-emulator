@@ -88,7 +88,9 @@ public:
                (ch?has2hd(drive):has2d(drive));
     }
     void resetSeekTiming() {
-        for(auto& bank:seek_)for(auto& s:bank)s=SeekState{};
+        for(auto& bank:seek_)for(auto& s:bank){auto head=s.head;s=SeekState{};s.head=head;}
+        directionIn_.fill(true);headLoaded_.fill(false);headIdleIndexes_.fill(0);
+        typeIError_.fill(0);fastIndexPolls_.fill(0);
         for(unsigned ch=0;ch<2;++ch)
             for(unsigned d=0;d<4;++d)
                 rotationNs_[ch][d]=(revolutionNanoseconds(ch)/4)*d;
@@ -100,30 +102,43 @@ public:
         immediateIrq_.fill(false);
         miniSpinupNs_=hardwareControl_ && seekTimed_ && miniMotorEnabled()?miniSpinupDelayNs:0;
     }
-    bool beginTypeI(unsigned channel,unsigned drive,BYTE command) {
-        if(!seekTimed_ || channel>1 || drive>3 || (command&0x80))return false;
-        const unsigned kind=command&0xe0;
-        if(kind!=0 && kind!=0x20 && kind!=0x40 && kind!=0x60)return false;
+    static constexpr std::uint64_t stepPeriodNs(unsigned ch,BYTE command) {
+        constexpr unsigned rates[]={6,12,20,30};
+        return std::uint64_t(rates[command&3])*(ch?500000ULL:1000000ULL);
+    }
+    bool beginTypeI(unsigned ch,unsigned drive,BYTE command) {
+        if(ch>1 || drive>3 || (command&0x80))return false;
+        if(controllerBusy(ch) || (ch && standardReset()))return false;
         if(beforeCommand_)beforeCommand_();
-        auto& s=seek_[channel][drive];
-        const unsigned maxTrack=channel?76u:39u;
-        unsigned target=s.head;
-        if(kind==0)target=(command&0x10)?registerValue(channel?0x33:0x1b):0;
-        else if(kind==0x20)target=s.inward?std::min(maxTrack,s.head+1):(s.head?s.head-1:0);
-        else if(kind==0x40){s.inward=true;target=std::min(maxTrack,s.head+1);}
-        else {s.inward=false;target=s.head?s.head-1:0;}
-        target=std::min(maxTrack,target);
-        const unsigned distance=s.head>target?s.head-target:target-s.head;
-        constexpr std::array<unsigned,4> stepMs{{6,12,20,30}};
-        s.target=target;
-        s.updateTrack=(kind==0 || (command&0x10)!=0);
+        // The direction output is on the controller, not in each drive.
+        for(auto& old:seek_[ch])old.complete=false;
+        auto& s=seek_[ch][drive];
+        const unsigned kind=command&0xe0;
+        auto& tr=registers_[ch?0x31:0x19];
+        s.command=command;s.side=registerValue(ch?0x34:0x1c)&1;
+        s.restore=kind==0 && !(command&0x10);
+        s.updateTrack=kind==0 || (command&0x10);
+        s.error=0;s.verifying=false;s.searching=false;
+        if(s.restore) {
+            directionIn_[ch]=false;
+            // With no selected drive TR00 cannot acknowledge RESTORE.
+            s.steps=driveEnabled(ch)?s.head:255;
+        } else if(kind==0) {
+            const unsigned target=registerValue(ch?0x33:0x1b);
+            if(target!=tr)directionIn_[ch]=target>tr;
+            s.steps=target>tr?target-tr:tr-target;
+        } else {
+            if(kind==0x40)directionIn_[ch]=true;
+            if(kind==0x60)directionIn_[ch]=false;
+            s.steps=1;
+        }
+        command_[ch]=command;typeIStatus_[ch]=true;typeIError_[ch]=0;
+        headLoaded_[ch]=(command&8)!=0;headIdleIndexes_[ch]=0;
         s.pending=true;s.complete=false;
-        s.remainingNs=(std::uint64_t(std::max(1u,distance))*stepMs[command&3]/(channel?2:1)+15)*1000000ULL;
-        // Type-I stepping may overlap the provisional spindle startup.
-        if(!channel && hardwareControl_ && miniMotorEnabled())
-            s.remainingNs=std::max(s.remainingNs,miniSpinupNs_);
-        if(channel==0){registers_[0x1c]&=0x01;registers_[0x1f]=0;}
-        else {registers_[0x30]=0x01;registers_[0x37]=0;}
+        s.remainingNs=stepPeriodNs(ch,command); // minimum command latency for zero steps
+        registers_[ch?0x30:0x18]=1;
+        setIrqLevel(ch,false);
+        if(!seekTimed_)advanceTypeI(ch,drive,UINT64_MAX);
         if(commandWake_)commandWake_();
         return true;
     }
@@ -142,6 +157,7 @@ public:
            ((command&0xe0)!=0x80 && (command&0xe0)!=0xa0 &&
             (command&0xf0)!=0xc0))return false;
         if(beforeCommand_)beforeCommand_();
+        typeIStatus_[ch]=false;
         auto& t=typeII_[ch];
         t=TypeIIState{};
         typeIIResult_[ch]=0;
@@ -379,6 +395,8 @@ public:
     // instruction spans multiple disk byte times.
     std::uint64_t nextTypeIIEventNanoseconds() const {
         std::uint64_t next=miniSpinupNs_?miniSpinupNs_:UINT64_MAX;
+        for(const auto& bank:seek_)for(const auto& s:bank)
+            if(s.pending)next=std::min(next,s.remainingNs);
         for(const auto& t:typeII_) {
             if(!t.pending)continue;
             next=std::min(next,t.remainingNs);
@@ -482,6 +500,12 @@ public:
                 }
                 q.lastReady=ready;
             }
+            const unsigned selected=registerValue(ch?0x35:0x1d)&3;
+            if(headLoaded_[ch] && !controllerBusy(ch) && mediaReady(ch,selected)) {
+                const auto count=rotationElapsed/rev+((rotationElapsed%rev+rotationNs_[ch][selected])>=rev?1:0);
+                headIdleIndexes_[ch]+=unsigned(std::min<std::uint64_t>(15,count));
+                if(headIdleIndexes_[ch]>=15)headLoaded_[ch]=false;
+            }
             for(unsigned d=0;d<4;++d)
                 rotationNs_[ch][d]=(rotationNs_[ch][d]+rotationElapsed%rev)%rev;
             auto& t=typeII_[ch];
@@ -521,31 +545,36 @@ public:
                 t.slots=slots;
             }
         }
-        for(unsigned ch=0;ch<2;++ch)for(unsigned d=0;d<4;++d){
-            auto& s=seek_[ch][d];
-            if(!s.pending)continue;
-            if(ns<s.remainingNs){s.remainingNs-=ns;continue;}
-            s.pending=false;s.remainingNs=0;s.head=s.target;s.complete=true;
-            if(s.updateTrack)registers_[ch?0x31:0x19]=BYTE(s.head);
-            if(ch==0){registers_[0x1c]|=0x40;registers_[0x1f]=registers_[0x1c];}
-            else {registers_[0x30]=0x00;registers_[0x37]=0x40;}
-        }
+        for(unsigned ch=0;ch<2;++ch)for(unsigned d=0;d<4;++d)
+            advanceTypeI(ch,d,ns);
     }
     void cancelSeek(unsigned ch,unsigned drive) {
-        if(!seekTimed_ || ch>1 || drive>3)return;
+        if(ch>1 || drive>3)return;
         auto& s=seek_[ch][drive];s.pending=false;s.complete=false;
     }
     bool seekBusy(unsigned ch,unsigned drive) const {return seek_.at(ch).at(drive).pending;}
     bool seekComplete(unsigned ch,unsigned drive) const {return seek_.at(ch).at(drive).complete;}
     void ackSeek(unsigned ch,unsigned drive) {seek_.at(ch).at(drive).complete=false;}
     unsigned headTrack(unsigned ch,unsigned drive) const {return seek_.at(ch).at(drive).head;}
+    bool typeIStatusMode(unsigned ch) const {return typeIStatus_.at(ch);}
+    // READY and TRACK00 are live drive inputs, not copies of the TR.
     BYTE typeIStatus(unsigned ch,unsigned drive) const {
-        const auto& s=seek_.at(ch).at(drive);
-        if(s.pending)return 0x01;
-        return BYTE((s.head==0?0x04:0) |
-              (indexPulse(ch,drive)?0x02:0) |
-              (mediaReady(ch,drive)?0:0x80) |
-              (writeProtected(ch,drive)?0x40:0));
+        bool busy=false;
+        for(const auto& s:seek_[ch])busy|=s.pending;
+        const bool ready=driveEnabled(ch) && mediaReady(ch,drive);
+        const bool index=ready && (seekTimed_?indexPulse(ch,drive):
+            (++fastIndexPolls_[ch]%256u)<16u);
+        // Fast mode has no rotational clock. Count the synthetic index
+        // edges supplied to polling firmware for the idle head unload.
+        if(!seekTimed_ && ready && !busy && headLoaded_[ch] &&
+           (fastIndexPolls_[ch]%256u)==0 && ++headIdleIndexes_[ch]>=15)
+            headLoaded_[ch]=false;
+        return BYTE((busy?1:0) | typeIError_[ch] |
+              (driveEnabled(ch) && seek_[ch][drive].head==0?0x04:0) |
+              (index?0x02:0) |
+              (ready?0:0x80) |
+              (writeProtected(ch,drive) && driveEnabled(ch)?0x40:0) |
+              (headLoaded_[ch] && driveEnabled(ch)?0x20:0));
     }
     // The controller drive-select bits address independent inserted media.
     void setMountedDrive(unsigned drive) {
@@ -612,9 +641,8 @@ public:
         swap(medium(channel,drive),replacement.medium(channel,drive));
         if(commandFault_.channel==channel && commandFault_.drive==drive)
             clearCommandFault();
-        // Reset per-drive head/rotation on media insertion, and discard
-        // deferred force-interrupt state only when this drive was targeted.
-        seek_[channel][drive]=SeekState{};
+        // Inserting a disk does not move the physical head.
+        cancelSeek(channel,drive);
         rotationNs_[channel][drive]=0;
         if(force_[channel].drive==drive)force_[channel]=ForceInterruptState{};
         return aborted;
@@ -738,7 +766,7 @@ public:
                 if(count!=sectors || sectors!=sectorsPerTrack ||
                    c!=trackIndex/2 || side!=trackIndex%2 ||
                    sector<1 || sector>sectorsPerTrack ||
-                   n!=expectedN || length!=expectedSize || d88[cursor+8]!=0)
+                   n!=expectedN || length!=expectedSize || (d88[cursor+8]!=0 && d88[cursor+8]!=0xa0))
                     throw std::invalid_argument(is2hd?
                         "D88 sector layout is not FM-11 2HD":
                         "D88 sector layout is not FM-11 2D");
@@ -856,6 +884,7 @@ public:
                     newD88[header+2]=BYTE(id+1);
                     newD88[header+3]=BYTE(len==128?0:len==256?1:3);
                     newD88[header+6]=BYTE(newMfm[idx]?0:0x40);
+                    if(t!=track*2+side)newD88[header+8]=idStatus(channel,drive,idx);
                     put16(header+4,sectors);
                     put16(header+14,len);
                     newOffsets[idx]=newD88.size();
@@ -883,7 +912,7 @@ public:
     bool sectorOffset(unsigned channel,unsigned track,unsigned side,unsigned sector,
                       unsigned drive,std::size_t& offset) const {
         if(drive>=4 || channel>1)return false;
-        if(seekTimed_ && (seek_[channel][drive].pending ||
+        if((seekTimed_ || hardwareControl_) && (seek_[channel][drive].pending ||
                           seek_[channel][drive].head!=track))return false;
         const auto& disk=medium(channel,drive);
         const unsigned tracks=channel==0?40:77;
@@ -893,7 +922,9 @@ public:
             !driveEnabled(channel) ||
             sectorMfm(channel,track,side,sector,drive)!=(channel?standardMfm():true)))
             return false;
-        offset=((track*2+(side&1))*disk.sectorsPerTrack+(sector-1))*disk.slotSize;
+        const auto idx=(std::size_t(track)*2+(side&1))*disk.sectorsPerTrack+(sector-1);
+        if(idStatus(channel,drive,idx)==0xa0)return false;
+        offset=idx*disk.slotSize;
         return true;
     }
     bool sectorMfm(unsigned channel,unsigned track,unsigned side,unsigned sector,unsigned drive=0) const {
@@ -980,6 +1011,7 @@ public:
         if((ch && standardReset()) || (controllerBusy(ch) && (command&0xf0)!=0xd0))return false;
         command_[ch]=command;
         typeIStatus_[ch]=(command&0x80)==0;
+        if((command&0x80) && (command&0xf0)!=0xd0) {headLoaded_[ch]=true;headIdleIndexes_[ch]=0;}
         setIrqLevel(ch,false);
         return true;
     }
@@ -1048,7 +1080,8 @@ public:
             for(unsigned d=0;d<4;++d)cancelSeek(1,d);
             transfer_[1]=TransferState{};
             command_[1]=0;
-            typeIStatus_[1]=false;
+            typeIStatus_[1]=false;typeIError_[1]=0;
+            headLoaded_[1]=false;directionIn_[1]=true;headIdleIndexes_[1]=0;
             lastCompleted_[1]=TypeIIState{};
             typeIIResult_[1]=0;
             for(unsigned r=0x30;r<=0x33;++r)registers_[r]=0;
@@ -1061,6 +1094,7 @@ public:
     void resetRegisters() {
         clearCommandFault();
         registers_.fill(0);
+        for(auto& bank:seek_)for(auto& s:bank)s=SeekState{};
         resetSeekTiming();
         transfer_.fill(TransferState{});
         command_.fill(0);
@@ -1217,10 +1251,79 @@ private:
         cancelSeek(channel,drive);
     }
     struct SeekState {
-        unsigned head=0,target=0;
+        unsigned head=0,steps=0,side=0;
         std::uint64_t remainingNs=0;
-        bool inward=true,updateTrack=false,pending=false,complete=false;
+        BYTE command=0,error=0;
+        bool restore=false,updateTrack=false,pending=false,complete=false;
+        bool verifying=false,searching=false;
     };
+    // D88 stores the ID's CRC outcome rather than the physical CRC bytes.
+    // All currently supported geometries have canonical C/H/R IDs.
+    BYTE idStatus(unsigned ch,unsigned drive,std::size_t idx) const {
+        const auto& disk=medium(ch,drive);
+        return disk.d88.empty()?0:disk.d88.at(disk.offsets.at(idx)-8);
+    }
+    void finishTypeI(unsigned ch,unsigned drive) {
+        auto& s=seek_[ch][drive];
+        s.pending=false;s.remainingNs=0;s.complete=true;
+        typeIError_[ch]=s.error;
+        registers_[ch?0x30:0x18]=typeIStatus(ch,drive)&~2;
+        setIrqLevel(ch,true);
+    }
+    void advanceTypeI(unsigned ch,unsigned drive,std::uint64_t ns) {
+        auto& s=seek_[ch][drive];
+        auto& tr=registers_[ch?0x31:0x19];
+        while(s.pending && ns>=s.remainingNs) {
+            ns-=s.remainingNs;
+            if(s.searching) {finishTypeI(ch,drive);break;}
+            if(s.verifying) {
+                // Evaluate ID fields after settling, not at command issue.
+                const auto& disk=medium(ch,drive);
+                const auto rev=revolutionNanoseconds(ch);
+                bool crc=false,valid=false;
+                std::uint64_t wait=5*rev;
+                if(driveEnabled(ch) && mediaReady(ch,drive) && s.head==tr && !disk.raw.empty() &&
+                   s.head<(ch?77u:40u)) {
+                    for(unsigned i=0;i<disk.sectorsPerTrack;++i) {
+                        const auto idx=(std::size_t(s.head)*2+s.side)*disk.sectorsPerTrack+i;
+                        if(hardwareControl_ && disk.mfm[idx]!=(ch?standardMfm():true))continue;
+                        if(idStatus(ch,drive,idx)==0xa0) {crc=true;continue;}
+                        valid=true;
+                        const auto phase=(std::uint64_t(i)*rev/disk.sectorsPerTrack+rev/64)%rev;
+                        wait=std::min(wait,(phase+rev-rotationNs_[ch][drive])%rev);
+                    }
+                }
+                s.error=valid?0:BYTE(0x10|(crc?8:0));
+                s.searching=true;s.remainingNs=std::max<std::uint64_t>(1,wait);
+                continue;
+            }
+            if(s.steps) {
+                --s.steps;
+                if(driveEnabled(ch)) {
+                    if(directionIn_[ch])s.head=std::min(ch?76u:39u,s.head+1);
+                    else if(s.head)s.head--;
+                }
+                if(s.updateTrack && !s.restore) {
+                    // Logical register updates follow pulses, including
+                    // steps at the mechanical end stop. TR00 inhibits
+                    // outward stepping at home and resets the counter.
+                    if(!directionIn_[ch] && driveEnabled(ch) && !s.head) {tr=0;s.steps=0;}
+                    else tr=BYTE(tr+(directionIn_[ch]?1:-1));
+                }
+                if(s.steps) {s.remainingNs=stepPeriodNs(ch,s.command);continue;}
+            }
+            if(s.restore) {
+                if(driveEnabled(ch) && s.head==0)tr=0;
+                else s.error=0x10;
+            }
+            if((s.command&4) && !s.error) {
+                headLoaded_[ch]=true;s.verifying=true;
+                s.remainingNs=ch?15000000ULL:30000000ULL;
+                if(!ch && hardwareControl_)s.remainingNs=std::max(s.remainingNs,miniSpinupNs_);
+            } else {finishTypeI(ch,drive);break;}
+        }
+        if(s.pending)s.remainingNs-=ns;
+    }
     struct TypeIIState {
         bool pending=false;
         unsigned drive=0,addressSector=0,track=0,side=0,sector=0;
@@ -1250,6 +1353,11 @@ private:
     bool seekTimed_=false,hardwareControl_=false;
     std::uint64_t miniSpinupNs_=0;
     std::array<std::array<SeekState,4>,2> seek_{};
+    std::array<bool,2> directionIn_{{true,true}};
+    mutable std::array<bool,2> headLoaded_{};
+    mutable std::array<unsigned,2> headIdleIndexes_{};
+    mutable std::array<unsigned,2> fastIndexPolls_{};
+    std::array<BYTE,2> typeIError_{};
     std::array<std::array<std::uint64_t,4>,2> rotationNs_{};
     std::array<TypeIIState,2> typeII_{};
     std::array<TypeIIState,2> lastCompleted_{};

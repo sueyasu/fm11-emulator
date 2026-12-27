@@ -63,6 +63,11 @@ void Main8088Bus::floppyCommand(BYTE command,unsigned channel)
     }
     floppy_->cancelForceInterrupt(channel);
     floppy_->setIrqLevel(channel,false);
+    if((command&0x80)==0) {
+        floppy_->finishTransfer(channel);
+        floppy_->beginTypeI(channel,selectedDrive,command);
+        return;
+    }
     if(!floppy_->driveEnabled(channel) || ((command&0x80) && !floppy_->motorAvailable(channel))) {
         floppy_->transferError(channel,0x80);
         complete();
@@ -90,7 +95,6 @@ void Main8088Bus::floppyCommand(BYTE command,unsigned channel)
     if(decoded==FloppyDevice::Command::Other) {
         floppy_->finishTransfer(channel);
         const unsigned selected=floppy_->registerValue(channel==0?0x1d:0x35)&3;
-        if(floppy_->beginTypeI(channel,selected,command))return;
         if((command&0xf0)==0xf0) {
             const unsigned drive=floppy_->registerValue(channel==0?0x1d:0x35)&3;
             const unsigned track=floppy_->registerValue(base+1);
@@ -146,27 +150,6 @@ void Main8088Bus::floppyCommand(BYTE command,unsigned channel)
             return;
         }
         floppy_->cancelSeek(channel,selected);
-        // Mini-FDC type I commands update the track register. The
-        // standard 8088 ROM uses RESTORE (0Ah) and SEEK (1Ah) before
-        // reading its two-sector disk IPL.
-        if((command&0x80)==0) {
-            const unsigned kind=command&0xe0;
-            if(kind==0x00) {
-                if(command&0x10)
-                    floppy_->writeRegister(base+1,floppy_->registerValue(base+3));
-                else
-                    floppy_->writeRegister(base+1,0);
-            } else if(kind==0x40) {
-                floppy_->writeRegister(base+1,BYTE(floppy_->registerValue(base+1)+1));
-            } else if(kind==0x60) {
-                floppy_->writeRegister(base+1,BYTE(floppy_->registerValue(base+1)-1));
-            }
-        }
-        if((command&0x80)==0 && floppy_->writeProtected(channel,selectedDrive))
-            floppy_->transferError(channel,0x40);
-        // The 2HD boot ROM polls FD37 bit 6 after RESTORE/SEEK,
-        // including in fast mode. Keep the controller completion
-        // latches symmetric for both FDC channels.
         complete();
         return;
     }
@@ -412,10 +395,7 @@ BYTE Main8088Bus::readIoUnobserved(WORD port) const
                 return floppy_->typeIITransferring(channel,selected) &&
                        (floppy_->transferStatus(channel)&0x02) ? 0x03 : 0x01;
             }
-            if(floppy_->seekTimingEnabled() &&
-               (floppy_->seekBusy(channel,selected) ||
-                floppy_->seekComplete(channel,selected)))
-                return floppy_->typeIStatus(channel,selected);
+            if(floppy_->typeIStatusMode(channel))return floppy_->typeIStatus(channel,selected);
             const bool ready=floppy_->driveEnabled(channel) && floppy_->mediaReady(channel,selected);
             const BYTE status=floppy_->transferActive(channel)?
                 BYTE(1|(floppy_->transferStatus(channel)&2)):

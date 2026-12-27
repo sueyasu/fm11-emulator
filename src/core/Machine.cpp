@@ -790,10 +790,8 @@ void Machine::advanceFloppyCpuCycles(std::uint64_t cycles,std::uint64_t hz)
     advanceTimedFloppyNanoseconds((cycles/hz)*billion+n/hz);
     floppyFraction_=n%hz;
     for(auto* cpu:main6809Boards_) {
-        if(fdc.seekComplete(0,fdc.registerValue(0x1d)&3))
-                cpu->setMainIrqSource(0x08,true);
-        if(fdc.seekComplete(1,fdc.registerValue(0x35)&3))
-                cpu->setExtendedIrqSource(0x40,true);
+        cpu->setMainIrqSource(0x08,fdc.irqLevel(0));
+        cpu->setExtendedIrqSource(0x40,fdc.irqLevel(1));
     }
 }
 

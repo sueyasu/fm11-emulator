@@ -18,7 +18,7 @@ int main() {
  b.writeCpu(0xfd30,0xd0); // Force interrupt clears FDC status.
  if(b.readCpu(0xfd30)!=0)return 13;
  b.writeCpu(0xfd30,0x08); // RESTORE without verify is valid without 2HD.
- if(b.readCpu(0xfd30)!=0 || b.readCpu(0xfd31)!=0)return 16;
+ if((b.readCpu(0xfd30)&0xfd)!=0xa4 || b.readCpu(0xfd31)!=0)return 16;
  b.writeCpu(0xfd30,0x0c); // 2D is not visible to 2HD FDC.
  if((b.readCpu(0xfd30)&0x80)==0)return 17;
  b.writeCpu(0xfd35,0x01); // Changing drive does not reset the FDC.

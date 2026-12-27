@@ -21,7 +21,7 @@ int main() {
     cpu->writeCpu(0xfd32,1);
     cpu->writeCpu(0xfd30,0x08); // Restore at the 2HD controller
     if((cpu->readCpu(0xfd30)&1)==0)return 1;
-    machine.advanceTimeNanoseconds(17000000);
+    machine.advanceTimeNanoseconds(2000000);
     if((cpu->readCpu(0xfd30)&1)==0)return 2;
     machine.advanceTimeNanoseconds(1000000);
     // Completion must clear BUSY (bit 0); IRQ appears on FD37 instead.
