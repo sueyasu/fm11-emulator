@@ -84,6 +84,7 @@ void Main8088Bus::completePioIfDone(unsigned channel)
 
 void Main8088Bus::floppyCommand(BYTE command,unsigned channel)
 {
+    if(channel>=pioPending_.size())return;
     if(!timedTypeIIDispatch_ && !floppy_->acceptCommand(channel,command))return;
     const unsigned base=channel==0?0x18:0x30;
     const unsigned selectedDrive=floppy_->registerValue(channel==0?0x1d:0x35)&3;

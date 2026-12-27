@@ -83,7 +83,7 @@ public:
         return ch || !hardwareControl_ || miniMotorEnabled();
     }
     bool mediaReady(unsigned ch,unsigned drive) const {
-        return motorAvailable(ch) && driveEnabled(ch) &&
+        return ch<2 && drive<4 && motorAvailable(ch) && driveEnabled(ch) &&
                (ch || !hardwareControl_ || !miniSpinupNs_) &&
                (ch?has2hd(drive):has2d(drive));
     }
@@ -382,9 +382,10 @@ public:
         return true;
     }
     bool forceReady(unsigned ch) const {
-        return driveEnabled(ch) && mediaReady(ch,registers_[ch?0x35:0x1d]&3);
+        return ch<force_.size() && driveEnabled(ch) && mediaReady(ch,registers_[ch?0x35:0x1d]&3);
     }
     void sampleForceReady(unsigned ch) {
+        if(ch>=force_.size())return;
         auto& q=force_[ch];
         if(!q.mask)return;
         const bool ready=forceReady(ch);
@@ -456,6 +457,7 @@ public:
         return ch<2 && tracks_[ch].active && tracks_[ch].drive==drive;
     }
     BYTE trackBusyStatus(unsigned ch) const {
+        if(ch>=tracks_.size())return 0x80;
         const auto& t=tracks_[ch];
         return BYTE(1|(trackByteReady(ch)?2:0)|(t.lost?4:0)|
             (mediaReady(ch,t.drive)?0:0x80)|(writeProtected(ch,t.drive)?0x40:0));
@@ -1271,6 +1273,7 @@ public:
     // Live Type II status bits while BUSY: NOT READY and (for
     // writes) write protect are drive inputs, not latches.
     BYTE typeIIBusyStatus(unsigned channel,unsigned drive) const {
+        if(channel>=typeII_.size() || drive>=4)return 0x80;
         BYTE status=0x01;
         if(!mediaReady(channel,drive))status|=0x80;
         if(typeIIWriting(channel) && writeProtected(channel,drive))
@@ -1382,6 +1385,7 @@ public:
     void writeRegister(unsigned reg,BYTE value) {registers_.at(reg)=value;}
     BYTE& registerLatch(unsigned reg) {return registers_.at(reg);}
     bool controllerBusy(unsigned ch) const {
+        if(ch>=typeII_.size())return false;
         if(transferActive(ch) || typeII_[ch].pending || tracks_[ch].active)return true;
         for(const auto& seek:seek_[ch])if(seek.pending)return true;
         return false;
@@ -1390,6 +1394,7 @@ public:
     // status latch at the same I/O address. Ignore unsupported guest
     // writes during BUSY; FORCE INTERRUPT is the documented exception.
     bool acceptCommand(unsigned ch,BYTE command) {
+        if(ch>=command_.size())return false;
         if((ch && standardReset()) || (controllerBusy(ch) && (command&0xf0)!=0xd0))return false;
         if((command&0xf0)==0xd0)return true;
         command_[ch]=command;
@@ -1409,18 +1414,24 @@ public:
     bool miniMotorEnabled() const {return registers_[0x1d]&0x80;}
     bool standardMfm() const {return registers_[0x34]&0x40;}
     bool standardReset() const {return registers_[0x34]&0x80;}
-    bool irqLevel(unsigned ch) const {return immediateIrq_[ch] || (registers_[ch?0x37:0x1f]&0x40);}
+    bool irqLevel(unsigned ch) const {
+        return ch<immediateIrq_.size() &&
+               (immediateIrq_[ch] || (registers_[ch?0x37:0x1f]&0x40));
+    }
     void setIrqLevel(unsigned ch,bool level) {
+        if(ch>=immediateIrq_.size())return;
         level=level || immediateIrq_[ch];
         auto& latch=registers_[ch?0x37:0x1f];
         latch=BYTE((latch&~0x40)|(level?0x40:0));
         if(!ch)registers_[0x1c]=BYTE((registers_[0x1c]&1)|(level?0x40:0));
     }
     void acknowledgeStatus(unsigned ch) {
+        if(ch>=force_.size())return;
         force_[ch].irq=false;
         if(!immediateIrq_[ch])setIrqLevel(ch,false);
     }
     BYTE interfaceStatus(unsigned ch) const {
+        if(ch>=force_.size())return 0;
         const bool drq=typeIIBytePaced(ch)?typeIIByteReady(ch):
             (trackByteReady(ch) || (transferStatus(ch)&2));
         return BYTE((ch?0:registers_[0x1c]&1)|(irqLevel(ch)?0x40:0)|(drq?0x80:0));
