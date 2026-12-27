@@ -15,9 +15,9 @@ int main()
     }
     FloppyDevice fdc;
     if(fdc.beginSector(0,0,0,1,0,false))return 2;
-    if(fdc.transferStatus()!=0x10)return 3;
-    fdc.finishTransfer();
-    if(fdc.transferStatus()!=0)return 4;
+    if(fdc.transferStatus(0)!=0x10)return 3;
+    fdc.finishTransfer(0);
+    if(fdc.transferStatus(0)!=0)return 4;
     fdc.enableSeekTiming(true);
     fdc.writeRegister(0x1b,12);
     if(!fdc.beginTypeI(0,0,0x10) || !fdc.seekBusy(0,0) || fdc.registerValue(0x19)!=0)return 10;
@@ -47,9 +47,9 @@ int main()
     fdc.enableSeekTiming(false);
     if(fdc.beginTypeI(0,0,0x10))return 18;
     if(!fdc.beginReadAddress(0,0,0,0))return 22;
-    if(fdc.transferRead()!=0 || fdc.transferRead()!=0 ||
-       fdc.transferRead()!=1 || fdc.transferRead()!=1)return 23;
-    (void)fdc.transferRead();(void)fdc.transferRead();
-    if(fdc.transferStatus()!=0)return 24;
+    if(fdc.transferRead(0)!=0 || fdc.transferRead(0)!=0 ||
+       fdc.transferRead(0)!=1 || fdc.transferRead(0)!=1)return 23;
+    (void)fdc.transferRead(0);(void)fdc.transferRead(0);
+    if(fdc.transferStatus(0)!=0)return 24;
     return 0;
 }

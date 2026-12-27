@@ -17,7 +17,7 @@ int main() {
     if(!f.takeTypeIIEvent(0,cmd,done) || done)return 2;
     if(!f.beginSector(0,0,0,1,0,false))return 3;
     f.startTypeIIBytePacing(0);
-    if(!f.typeIIByteReady(0) || f.transferRead()!=0x5a ||
+    if(!f.typeIIByteReady(0) || f.transferRead(0)!=0x5a ||
        !f.acceptTypeIIByte(0))return 4;
     f.advanceSeekNanoseconds(31999);
     if(f.typeIIByteReady(0))return 5;
@@ -135,17 +135,17 @@ int main() {
        !bootHd.beginSector(1,0,0,1,0,false))return 14;
     bootHd.startTypeIIBytePacing(1);
     if(!bootHd.typeIIByteReady(1))return 15;
-    if(bootHd.transferRead()!=1 || !bootHd.acceptTypeIIByte(1))return 16;
+    if(bootHd.transferRead(1)!=1 || !bootHd.acceptTypeIIByte(1))return 16;
     bootHd.advanceSeekNanoseconds(16000);
     // DRQ cannot be asserted after 16 us on the FM boot track.
     if(bootHd.typeIIByteReady(1) || bootHd.typeIILostData(1))return 17;
     bootHd.advanceSeekNanoseconds(16000);
     if(!bootHd.typeIIByteReady(1) || bootHd.typeIILostData(1))return 18;
-    if(bootHd.transferRead()!=2 || !bootHd.acceptTypeIIByte(1))return 19;
+    if(bootHd.transferRead(1)!=2 || !bootHd.acceptTypeIIByte(1))return 19;
     // All 128 FM-sector bytes, at one-byte/32us, must complete cleanly.
     for(unsigned i=2;i<128;++i) {
         bootHd.advanceSeekNanoseconds(32000);
-        if(!bootHd.typeIIByteReady(1) || bootHd.transferRead()!=BYTE(1+i) ||
+        if(!bootHd.typeIIByteReady(1) || bootHd.transferRead(1)!=BYTE(1+i) ||
            !bootHd.acceptTypeIIByte(1))return 20;
     }
     bootHd.advanceSeekNanoseconds(32000);

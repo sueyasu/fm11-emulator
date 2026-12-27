@@ -64,7 +64,7 @@ public:
         cancelTypeII(channel);
         cancelTrackWrite(channel);
         cancelSeek(channel,drive);
-        finishTransfer();
+        finishTransfer(channel);
         return f.status;
     }
     // Opt-in virtual mechanical time for both FDCs and CPU adapters.
@@ -200,11 +200,11 @@ public:
         if(beforeCommand_)beforeCommand_();
         cancelTypeII(ch);
         cancelTrackWrite(ch);
-        cancelSeek(ch,drive);
-        finishTransfer();
+        for(unsigned d=0;d<4;++d)cancelSeek(ch,d);
+        finishTransfer(ch);
         // D0 on an idle FDC exposes the Type-I write-protect input.
         // Preserve the pre-existing force-interrupt latch/IRQ behavior.
-        if(command==0xd0 && writeProtected(ch,drive))status_=0x40;
+        if(command==0xd0 && writeProtected(ch,drive))transfer_[ch].status=0x40;
         auto& q=force_[ch];
         q=ForceInterruptState{};
         q.drive=drive;
@@ -314,7 +314,7 @@ public:
     // should search for the next sector ID.
     bool continueMultiTypeII(unsigned ch,bool dmaOrPioReady) {
         if(ch>1 || !dmaOrPioReady || !lastCompleted_[ch].multi ||
-           typeIIResult_[ch]!=0 || status_!=0)return false;
+           typeIIResult_[ch]!=0 || transferStatus(ch)!=0)return false;
         const auto prior=lastCompleted_[ch];
         lastCompleted_[ch]=TypeIIState{};
         const auto& disk=medium(ch,prior.drive);
@@ -581,8 +581,7 @@ public:
         if(channel>1 || drive>3)return false;
         if(seek_[channel][drive].pending || trackBusy(channel,drive) ||
            typeIIBusy(channel,drive))return false;
-        if(transferChannel_==channel && transferDrive_==drive &&
-           transferPosition_<transferLength_)return false;
+        if(transfer_[channel].drive==drive && transferActive(channel))return false;
         return true;
     }
     // Fully prepare a replacement in a temporary FloppyDevice, then swap
@@ -600,10 +599,8 @@ public:
         if(lastCompleted_[channel].drive==drive)
             lastCompleted_[channel]=TypeIIState{};
         if(trackBusy(channel,drive))cancelTrackWrite(channel);
-        if(transferChannel_==channel && transferDrive_==drive &&
-           transferPosition_<transferLength_) {
-            finishTransfer();
-            status_=0x04; // lost data, no DRQ
+        if(transfer_[channel].drive==drive && transferActive(channel)) {
+            transferError(channel,0x04); // lost data, no DRQ
         }
         if(aborted) {
             const unsigned statusReg=channel?0x30:0x18;
@@ -931,23 +928,25 @@ public:
     using SectorWriter=std::function<bool(unsigned,unsigned,std::size_t,const BYTE*,std::size_t)>;
     void setSectorWriter(SectorWriter writer) {sectorWriter_=std::move(writer);}
     bool writeSector(unsigned channel,std::size_t offset,const BYTE* bytes,unsigned drive=0) {
-        if(channel>1 || drive>3 || !bytes) {status_=0x10;return false;}
-        if(writeProtected(channel,drive)) {status_=0x40;return false;}
+        if(channel>1)return false;
+        auto& status=transfer_[channel].status;
+        if(drive>3 || !bytes) {status=0x10;return false;}
+        if(writeProtected(channel,drive)) {status=0x40;return false;}
         const auto& disk=medium(channel,drive);
         if(!disk.slotSize || offset%disk.slotSize || offset>=disk.raw.size()) {
-            status_=0x10;return false;
+            status=0x10;return false;
         }
         const auto index=offset/disk.slotSize;
-        if(index>=disk.lengths.size()) {status_=0x10;return false;}
+        if(index>=disk.lengths.size()) {status=0x10;return false;}
         const auto length=disk.lengths[index];
         if(!length || length>disk.slotSize || length>disk.raw.size()-offset ||
            (!disk.d88.empty() && (index>=disk.offsets.size() ||
              disk.offsets[index]>disk.d88.size() ||
              length>disk.d88.size()-disk.offsets[index]))) {
-            status_=0x10;return false;
+            status=0x10;return false;
         }
         if(sectorWriter_ && !sectorWriter_(channel,drive,offset,bytes,length)) {
-            status_=0x10;
+            status=0x10;
             return false;
         }
         for(std::size_t i=0;i<length;++i)write(channel,offset+i,bytes[i],drive);
@@ -969,6 +968,27 @@ public:
     BYTE registerValue(unsigned reg) const {return registers_.at(reg);}
     void writeRegister(unsigned reg,BYTE value) {registers_.at(reg)=value;}
     BYTE& registerLatch(unsigned reg) {return registers_.at(reg);}
+    bool controllerBusy(unsigned ch) const {
+        if(transferActive(ch) || typeII_[ch].pending || tracks_[ch].active)return true;
+        for(const auto& seek:seek_[ch])if(seek.pending)return true;
+        return false;
+    }
+    // The write-only command latch is distinct from the read-only
+    // status latch at the same I/O address. Ignore unsupported guest
+    // writes during BUSY; FORCE INTERRUPT is the documented exception.
+    bool acceptCommand(unsigned ch,BYTE command) {
+        if((ch && standardReset()) || (controllerBusy(ch) && (command&0xf0)!=0xd0))return false;
+        command_[ch]=command;
+        typeIStatus_[ch]=(command&0x80)==0;
+        setIrqLevel(ch,false);
+        return true;
+    }
+    BYTE commandLatch(unsigned ch) const {return command_.at(ch);}
+    bool& typeIStatusLatch(unsigned ch) {return typeIStatus_.at(ch);}
+    void writeGuestRegister(unsigned reg,BYTE value) {
+        const unsigned ch=reg>=0x30?1:0;
+        if(!(ch && standardReset()) && !controllerBusy(ch))writeRegister(reg,value);
+    }
     bool driveEnabled(unsigned ch) const {return !(registers_[ch?0x35:0x1d]&0x40);}
     bool miniMotorEnabled() const {return registers_[0x1d]&0x80;}
     bool standardMfm() const {return registers_[0x34]&0x40;}
@@ -984,7 +1004,7 @@ public:
     }
     BYTE interfaceStatus(unsigned ch) const {
         const bool drq=typeIIBytePaced(ch)?typeIIByteReady(ch):
-            (trackByteReady(ch) || (transferChannel_==ch && (status_&2)));
+            (trackByteReady(ch) || (transferStatus(ch)&2));
         return BYTE((ch?0:registers_[0x1c]&1)|(irqLevel(ch)?0x40:0)|(drq?0x80:0));
     }
     BYTE standardSense() const {
@@ -1010,9 +1030,9 @@ public:
                 miniSpinupNs_=seekTimed_ && miniMotorEnabled()?miniSpinupDelayNs:0;
                 if(miniMotorEnabled())rotationNs_[0].fill(0);
                 else if(typeII_[0].pending || tracks_[0].active ||
-                        (transferChannel_==0 && transferPosition_<transferLength_)) {
+                        transferActive(0)) {
                     cancelTypeII(0);cancelTrackWrite(0);
-                    if(transferChannel_==0) {finishTransfer();status_=0x80;}
+                    transferError(0,0x80);
                     setIrqLevel(0,true);
                 }
                 if(commandWake_)commandWake_();
@@ -1026,10 +1046,11 @@ public:
         if(resetEdge) {
             cancelTypeII(1);cancelTrackWrite(1);cancelForceInterrupt(1);
             for(unsigned d=0;d<4;++d)cancelSeek(1,d);
-            if(transferChannel_==1) {
-                finishTransfer();transferLength_=transferPosition_=0;
-                transferWriting_=false;status_=0;
-            }
+            transfer_[1]=TransferState{};
+            command_[1]=0;
+            typeIStatus_[1]=false;
+            lastCompleted_[1]=TypeIIState{};
+            typeIIResult_[1]=0;
             for(unsigned r=0x30;r<=0x33;++r)registers_[r]=0;
             setIrqLevel(1,false);
         }
@@ -1041,11 +1062,9 @@ public:
         clearCommandFault();
         registers_.fill(0);
         resetSeekTiming();
-        transferBuffer_.fill(0);
-        transferOffset_=transferPosition_=transferLength_=0;
-        transferChannel_=transferDrive_=0;
-        transferWriting_=false;
-        status_=0;
+        transfer_.fill(TransferState{});
+        command_.fill(0);
+        typeIStatus_.fill(false);
     }
     enum class Command : BYTE { Other, ReadSector, WriteSector, ReadAddress };
     static Command decodeCommand(BYTE value) {
@@ -1066,19 +1085,20 @@ public:
                           unsigned drive,unsigned sector=0) {
         if(channel>1 || drive>3)return false;
         if(!sector)sector=seekTimed_?typeII_[channel].addressSector:1;
-        transferChannel_=channel;transferDrive_=drive;
-        transferWriting_=false;transferLength_=0;transferPosition_=0;
+        auto& t=transfer_.at(channel);
+        t=TransferState{};t.drive=drive;
+        t.writing=false;t.length=0;t.position=0;
         std::size_t off=0;
         if(!driveEnabled(channel) || !sectorOffset(channel,track,side,sector,drive,off)) {
-            status_=0x10;return false;
+            t.status=0x10;return false;
         }
         const auto len=sectorLength(channel,track,side,sector,drive);
         BYTE n=0;
         while(n<3 && (128u<<n)<len)++n;
-        transferBuffer_[0]=BYTE(track);
-        transferBuffer_[1]=BYTE(side);
-        transferBuffer_[2]=BYTE(sector);
-        transferBuffer_[3]=n;
+        t.buffer[0]=BYTE(track);
+        t.buffer[1]=BYTE(side);
+        t.buffer[2]=BYTE(sector);
+        t.buffer[3]=n;
         std::uint16_t crc=0xffff;
         const auto add=[&](BYTE c){
             crc^=std::uint16_t(c)<<8;
@@ -1088,72 +1108,85 @@ public:
         if(hardwareControl_ && sectorMfm(channel,track,side,sector,drive))
             for(unsigned i=0;i<3;++i)add(0xa1);
         add(0xfe);
-        for(unsigned j=0;j<4;++j)add(transferBuffer_[j]);
-        transferBuffer_[4]=BYTE(crc>>8);transferBuffer_[5]=BYTE(crc);
-        transferLength_=6;status_=0x02;
+        for(unsigned j=0;j<4;++j)add(t.buffer[j]);
+        t.buffer[4]=BYTE(crc>>8);t.buffer[5]=BYTE(crc);
+        t.length=6;t.status=0x02;
         writeRegister(channel?0x32:0x1a,BYTE(sector));
         return true;
     }
     bool beginSector(unsigned channel,unsigned track,unsigned side,unsigned sector,
                      unsigned drive,bool writing) {
-        transferChannel_=channel;
-        transferDrive_=drive;
-        transferLength_=0;
-        transferPosition_=transferLength_;
-        transferWriting_=false;
-        status_=0;
-        if(writing && writeProtected(channel,drive)) {status_=0x40;return false;}
-        if(!driveEnabled(channel) || !sectorOffset(channel,track,side,sector,drive,transferOffset_)) {
-            status_=0x10;
+        if(channel>1 || drive>3)return false;
+        auto& t=transfer_[channel];
+        t=TransferState{};t.drive=drive;
+        t.length=0;
+        t.position=t.length;
+        t.writing=false;
+        t.status=0;
+        if(writing && writeProtected(channel,drive)) {t.status=0x40;return false;}
+        if(!driveEnabled(channel) || !sectorOffset(channel,track,side,sector,drive,t.offset)) {
+            t.status=0x10;
             return false;
         }
         const auto length=sectorLength(channel,track,side,sector,drive);
         const auto& disk=medium(channel,drive);
-        if(!length || length>transferBuffer_.size() ||
-           transferOffset_>=disk.raw.size() ||
-           length>disk.raw.size()-transferOffset_) {
-            status_=0x10;return false;
+        if(!length || length>t.buffer.size() ||
+           t.offset>=disk.raw.size() ||
+           length>disk.raw.size()-t.offset) {
+            t.status=0x10;return false;
         }
-        transferLength_=length;
-        transferPosition_=0;
-        transferWriting_=writing;
+        t.length=length;
+        t.position=0;
+        t.writing=writing;
         if(!writing)
-            for(std::size_t i=0;i<transferLength_;++i)
-                transferBuffer_[i]=read(channel,transferOffset_+i,drive);
-        status_=0x02;
+            for(std::size_t i=0;i<t.length;++i)
+                t.buffer[i]=read(channel,t.offset+i,drive);
+        t.status=0x02;
         return true;
     }
-    BYTE transferRead() {
-        if(transferWriting_ || transferPosition_>=transferLength_)return 0xff;
-        const BYTE result=transferBuffer_[transferPosition_++];
-        if(transferPosition_==transferLength_)status_=0;
+    BYTE transferRead(unsigned channel) {
+        auto& t=transfer_.at(channel);
+        if(t.writing || t.position>=t.length)return registerValue(channel?0x33:0x1b);
+        const BYTE result=t.buffer[t.position++];
+        registers_[channel?0x33:0x1b]=result;
+        if(t.position==t.length)t.status=0;
         return result;
     }
-    void transferWrite(BYTE value) {
-        if(!transferWriting_ || transferPosition_>=transferLength_)return;
-        transferBuffer_[transferPosition_++]=value;
-        if(transferPosition_==transferLength_) {
-            const auto& disk=medium(transferChannel_,transferDrive_);
+    void transferWrite(unsigned channel,BYTE value) {
+        auto& t=transfer_.at(channel);
+        registers_[channel?0x33:0x1b]=value;
+        if(!t.writing || t.position>=t.length)return;
+        t.buffer[t.position++]=value;
+        if(t.position==t.length) {
+            const auto& disk=medium(channel,t.drive);
             // A stale transfer must not commit a differently sized sector.
-            const bool sameLength=disk.slotSize && transferOffset_%disk.slotSize==0 &&
-                transferOffset_/disk.slotSize<disk.lengths.size() &&
-                disk.lengths[transferOffset_/disk.slotSize]==transferLength_;
+            const bool sameLength=disk.slotSize && t.offset%disk.slotSize==0 &&
+                t.offset/disk.slotSize<disk.lengths.size() &&
+                disk.lengths[t.offset/disk.slotSize]==t.length;
             const bool written=sameLength &&
-                writeSector(transferChannel_,transferOffset_,transferBuffer_.data(),transferDrive_);
-            transferWriting_=false;
-            status_=written?0:0x10;
+                writeSector(channel,t.offset,t.buffer.data(),t.drive);
+            t.writing=false;
+            t.status=written?0:0x10;
         }
     }
-    void finishTransfer() {
-        transferPosition_=transferLength_;
-        transferWriting_=false;
-        status_=0;
+    void finishTransfer(unsigned channel) {
+        auto& t=transfer_.at(channel);
+        t.position=t.length;
+        t.writing=false;
+        t.status=0;
     }
-    void transferError(BYTE status=0x10) {status_=status;}
-    BYTE transferStatus() const {return status_;}
-    std::size_t transferPosition() const {return transferPosition_;}
-    std::size_t transferLength() const {return transferLength_;}
-    unsigned transferChannel() const {return transferChannel_;}
+    void transferError(unsigned channel,BYTE status=0x10) {
+        finishTransfer(channel);
+        transfer_.at(channel).status=status;
+    }
+    BYTE transferStatus(unsigned channel) const {return transfer_.at(channel).status;}
+    std::size_t transferPosition(unsigned channel) const {return transfer_.at(channel).position;}
+    std::size_t transferLength(unsigned channel) const {return transfer_.at(channel).length;}
+    bool transferActive(unsigned channel) const {
+        const auto& t=transfer_.at(channel);
+        return t.position<t.length;
+    }
+    bool transferWriting(unsigned channel) const {return transfer_.at(channel).writing;}
     const std::vector<BYTE>& raw2d(unsigned drive=0) const {return media2d_.at(drive).raw;}
     const std::vector<BYTE>& raw2hd(unsigned drive=0) const {return media2hd_.at(drive).raw;}
     std::vector<BYTE> image2d(unsigned drive=0) const {
@@ -1178,10 +1211,8 @@ private:
         if(typeIIBusy(channel,drive))cancelTypeII(channel);
         if(lastCompleted_[channel].drive==drive)lastCompleted_[channel]=TypeIIState{};
         if(trackBusy(channel,drive))cancelTrackWrite(channel);
-        if(transferChannel_==channel && transferDrive_==drive &&
-           transferPosition_<transferLength_) {
-            finishTransfer();
-            status_=0x04;
+        if(transfer_[channel].drive==drive && transferActive(channel)) {
+            transferError(channel,0x04);
         }
         cancelSeek(channel,drive);
     }
@@ -1252,10 +1283,15 @@ private:
     std::array<Disk,4> media2d_{},media2hd_{};
     std::array<BYTE,256> registers_{};
     std::array<bool,2> immediateIrq_{};
-    std::array<BYTE,1024> transferBuffer_{};
-    std::size_t transferOffset_=0,transferPosition_=256,transferLength_=256;
-    unsigned transferChannel_=0,transferDrive_=0;
-    bool transferWriting_=false;
+    struct TransferState {
+        std::array<BYTE,1024> buffer{};
+        std::size_t offset=0,position=0,length=0;
+        unsigned drive=0;
+        bool writing=false;
+        BYTE status=0;
+    };
+    std::array<TransferState,2> transfer_{};
+    std::array<BYTE,2> command_{};
+    std::array<bool,2> typeIStatus_{};
     CommandFault commandFault_{};
-    BYTE status_=0;
 };

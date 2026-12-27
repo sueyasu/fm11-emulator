@@ -24,7 +24,7 @@ static int multiEdges(unsigned ch) {
     if(!f.takeTypeIIEvent(ch,cmd,done) || done || cmd!=0x90)return 2;
     if(!f.beginSector(ch,0,0,last,0,false))return 3;
     for(unsigned j=0;j<256;++j)
-        if(f.transferRead()!=0x45)return 4;
+        if(f.transferRead(ch)!=0x45)return 4;
     f.advanceSeekNanoseconds(f.nextTypeIIEventNanoseconds());
     if(!f.takeTypeIIEvent(ch,cmd,done) || !done ||
        f.typeIIResult(ch)!=0 || f.continueMultiTypeII(ch,true))return 5;
@@ -49,11 +49,11 @@ static int multiEdges(unsigned ch) {
     for(unsigned j=0;j<8;++j) {
         if(j)f.advanceSeekNanoseconds(ch?16000:32000);
         if(!f.typeIIByteReady(ch))return 13;
-        f.transferWrite(0xa5);
+        f.transferWrite(ch,0xa5);
         if(!f.acceptTypeIIByte(ch))return 14;
     }
     if(f.forceInterrupt(ch,0,0xd0) ||
-       f.typeIIBusy(ch,0) || f.transferStatus()!=0)return 15;
+       f.typeIIBusy(ch,0) || f.transferStatus(ch)!=0)return 15;
     f.advanceSeekNanoseconds(2*rev);
     if(f.forceInterruptPending(ch) || f.typeIIReady())return 16;
     for(unsigned j=0;j<8;++j)
@@ -89,8 +89,8 @@ static int midWriteError(unsigned ch) {
         if(!f.takeTypeIIEvent(ch,cmd,done) || done || cmd!=0xb0)
             return 2;
         if(!f.beginSector(ch,0,0,sector,0,true))return 3;
-        for(unsigned j=0;j<256;++j)f.transferWrite(0x73);
-        if(f.transferStatus()!=(sector==1?0:0x10))return 4;
+        for(unsigned j=0;j<256;++j)f.transferWrite(ch,0x73);
+        if(f.transferStatus(ch)!=(sector==1?0:0x10))return 4;
         f.advanceSeekNanoseconds(f.nextTypeIIEventNanoseconds());
         if(!f.takeTypeIIEvent(ch,cmd,done) || !done)return 5;
         if(f.continueMultiTypeII(ch,true)!=(sector==1))return 6;
@@ -132,11 +132,11 @@ static int addressEdges() {
     f.loadD882hd(native2hdD88());
     if(!f.beginReadAddress(1,0,0,0))return 1;
     const BYTE id0[]={0,0,1,0,0xd2,0xc3};
-    for(const auto v:id0)if(f.transferRead()!=v)return 2;
-    if(f.transferStatus()!=0)return 3;
+    for(const auto v:id0)if(f.transferRead(1)!=v)return 2;
+    if(f.transferStatus(1)!=0)return 3;
     if(!f.beginReadAddress(1,0,1,0))return 4;
     const BYTE id1[]={0,1,1,1,0xf5,0xd2};
-    for(const auto v:id1)if(f.transferRead()!=v)return 5;
+    for(const auto v:id1)if(f.transferRead(1)!=v)return 5;
 
     // Rotation changes the next ID, independent of the stale R latch.
     f.enableSeekTiming(true);
@@ -148,7 +148,7 @@ static int addressEdges() {
     if(!f.takeTypeIIEvent(1,command,done) || done || command!=0xc0)
         return 7;
     if(!f.beginReadAddress(1,0,0,0))return 8;
-    const BYTE c=f.transferRead(),h=f.transferRead(),r=f.transferRead();
+    const BYTE c=f.transferRead(1),h=f.transferRead(1),r=f.transferRead(1);
     if(c!=0 || h!=0 || r!=10 || f.registerValue(0x32)!=r)return 9;
     return 0;
 }

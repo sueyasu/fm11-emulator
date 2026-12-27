@@ -45,14 +45,14 @@ int main() {
     if(!fdc->beginSector(0,0,0,1,0,true))return 3;
     // Commit one complete sector, then interrupt a different partial
     // write. Neither that sector nor the replacement may be modified.
-    for(unsigned n=0;n<256;++n)fdc->transferWrite(0x99);
+    for(unsigned n=0;n<256;++n)fdc->transferWrite(0,0x99);
     if(firstByte(imageA)!=0x99)return 6;
     if(!fdc->beginSector(0,0,0,2,0,true))return 3;
-    fdc->transferWrite(0x88);
+    fdc->transferWrite(0,0x88);
     if(!mounts->exchange(0,0,imageB))return 4;
-    if(fdc->transferPosition()!=fdc->transferLength() ||
-       (fdc->transferStatus()&2))return 5;
-    for(unsigned n=1;n<256;++n)fdc->transferWrite(0x88);
+    if(fdc->transferPosition(0)!=fdc->transferLength(0) ||
+       (fdc->transferStatus(0)&2))return 5;
+    for(unsigned n=1;n<256;++n)fdc->transferWrite(0,0x88);
     {
         std::ifstream old(imageA,std::ios::binary);
         old.seekg(256);
@@ -60,7 +60,7 @@ int main() {
     }
     if(mounts->path(0,0)!=imageB || fdc->raw2d(0)[0]!=0x22)return 7;
     if(!fdc->beginSector(0,0,0,1,0,true))return 8;
-    for(unsigned n=0;n<256;++n)fdc->transferWrite(0x66);
+    for(unsigned n=0;n<256;++n)fdc->transferWrite(0,0x66);
     if(firstByte(imageB)!=0x66 || firstByte(imageA)!=0x99)return 9;
 
     // A second virtual drive cannot mount the same physical file even
@@ -100,9 +100,9 @@ int main() {
             {{0,0,26},{0,1,1},{76,1,26}}}) {
         const auto [track,side,sector]=address;
         if(!fdc->beginSector(1,track,side,sector,0,true))return 22;
-        const auto length=fdc->transferLength();
-        for(std::size_t n=0;n<length;++n)fdc->transferWrite(0x77);
-        if(fdc->transferStatus()!=0)return 23;
+        const auto length=fdc->transferLength(1);
+        for(std::size_t n=0;n<length;++n)fdc->transferWrite(1,0x77);
+        if(fdc->transferStatus(1)!=0)return 23;
     }
     std::ifstream packedIn(compact,std::ios::binary);
     std::vector<BYTE> packed(std::istreambuf_iterator<char>{packedIn},

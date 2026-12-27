@@ -70,9 +70,9 @@ int main() {
     old.mounts->exchange(0,1,{});
     old.mounts->exchange(0,0,b);
     if(!fdc.beginSector(0,0,0,1,0,true))return 2;
-    for(unsigned i=0;i<256;++i)fdc.transferWrite(0x77);
+    for(unsigned i=0;i<256;++i)fdc.transferWrite(0,0x77);
     if(!fdc.beginSector(0,0,0,2,0,true))return 3;
-    fdc.transferWrite(0x88);
+    fdc.transferWrite(0,0x88);
     // Failed final synchronization must not discard the old guest.
     failSync=true;
     if(sync.syncPending())return 4;
@@ -103,7 +103,7 @@ int main() {
     sync.pruneUnreferencedImages();
     auto& current=old.machine->systemBoard().floppyRef();
     if(!current.beginSector(1,0,0,1,2,true))return 12;
-    for(unsigned i=0;i<128;++i)current.transferWrite(0x66);
+    for(unsigned i=0;i<128;++i)current.transferWrite(1,0x66);
     if(!sync.syncPending())return 13;
     old.mounts->copyMountedPaths(ddPaths,hdPaths);
     auto changed=createGuest(sync,CpuType::I8088,128,ddPaths,hdPaths);

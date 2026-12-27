@@ -200,3 +200,44 @@ adapters, both timing modes and strict/compatibility modes, including
 failures, DMA residuals, IRQ acknowledgement, no host writes on failure,
 normal read/write recovery and monitor lifecycle. Guest-level retry
 policy and full OS error-reporting still require the guest tests above.
+
+## FDC-1: independent MB8877A controller state
+
+Reference: Fujitsu MB8876A/MB8877A data sheet, October 1986, edition 2.0,
+pp. 4-28, 4-30–4-33
+(https://map.grauw.nl/resources/disk/fujitsu_mb8876a.pdf).
+The chip specification takes precedence over reference emulator behavior.
+
+- Both FDCs use the same transfer implementation, but each owns its own
+  buffer, selected transfer drive, length, cursor, direction and result.
+  Every DMA/PIO data access specifies the FDC channel (0=mini, 1=standard).
+  Neither an error, media exchange, D0 abort, nor FD34 software reset on
+  one FDC may discard or consume bytes from the other FDC.
+- The data register retains transferred/read or written bytes. Command
+  and status latches at the same bus address are distinct. The mini
+  visible status is no longer stored on the 6809 CPU card.
+- The data sheet forbids loading CR/TR/SCR during BUSY, except for
+  FORCE INTERRUPT in CR. For prohibited writes we choose deterministic
+  ignore behavior, not a synthetic command failure or cancellation of the
+  current command. Internal register updates and the DMA/PIO data port
+  are separate from guest TR/SCR writes.
+- The controller IRQ is channel-local, and an accepted command clears
+  the previous IRQ. Status-read acknowledgement and the FM-11 IRQ enable
+  bits remain separate. The detailed Type IV acknowledgement behavior
+  is reserved for FDC-5.
+- FD34 reset discards the standard controller's buffer, command, pending
+  seek/transfer/format/force events and completion result only. Whole
+  machine reset discards both buffers but preserves media and dirty data.
+  Electrical reset polarity/register defaults not established by the
+  supplied FM-11 circuit remain the existing provisional values.
+
+`fdc1_controller_state` exercises concurrent controller transfers,
+6809 PIO, simultaneous timed 8088 DMA, BUSY register access, D0, data
+latches, independent INTRQ acknowledgement and standard soft reset.
+`timed_floppy_write_track` now distinguishes an illegal command issued
+while SEEK is BUSY (ignored) from an idle WRITE TRACK with head mismatch
+(rejected). No changes to disk formats or guest drivers in this stage.
+
+Detailed Type I flags/physical head movement, Type II transfer timing,
+Type III track representation/INDEX, and Type IV conditional interrupt
+semantics are the following stages, not completed by FDC-1.

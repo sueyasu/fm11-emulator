@@ -17,9 +17,9 @@ static int shared(unsigned ch) {
     if(!f.beginReadAddress(ch,0,0,0))return 1;
     const BYTE id[]={0,0,1,1};
     for(unsigned i=0;i<4;++i)
-        if(f.transferRead()!=id[i])return 2;
-    f.transferRead();f.transferRead();
-    if(f.transferStatus()!=0 || f.transferLength()!=6 ||
+        if(f.transferRead(ch)!=id[i])return 2;
+    f.transferRead(ch);f.transferRead(ch);
+    if(f.transferStatus(ch)!=0 || f.transferLength(ch)!=6 ||
        f.registerValue(ch?0x32:0x1a)!=1)return 3;
     f.enableSeekTiming(true);
     if(!f.beginTypeII(ch,0,0,0,0,0xc0))return 4;
@@ -27,7 +27,7 @@ static int shared(unsigned ch) {
     BYTE cmd=0;bool done=true;
     if(!f.takeTypeIIEvent(ch,cmd,done) || done || cmd!=0xc0)return 5;
     if(!f.beginReadAddress(ch,0,0,0))return 6;
-    if(f.transferLength()!=6 || f.transferRead()!=0)return 7;
+    if(f.transferLength(ch)!=6 || f.transferRead(ch)!=0)return 7;
     return 0;
 }
 static int cpu6809(unsigned ch,bool timed) {
