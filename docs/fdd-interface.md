@@ -345,3 +345,24 @@ adapters, both controllers and both timing modes, plus 8088 fast
 PIO, short/wrong-direction DMA, first WRITE DRQ timeout, missed
 byte positions and preservation of the next sector at a DMA boundary. `floppy_multi_sector` covers
 DMA/PIO multi-record transfers and DMA edge cases on both cards.
+
+### BOOT-FDC: compatible boot ROM deadlines
+
+The compatible 6809/6309 and 8088/V20 ROM IPL paths use PTM
+channel 3 (external 19.2 kHz, interrupts disabled) for floppy
+RESTORE and single-sector READ completion, rather than a CPU-loop
+count. Five one-shot intervals of 57,600 ticks give a nominal
+15-second deadline per command. This accommodates motor spin-up
+and rotational search even at reduced FDD speed; the deadline
+does not grow or shrink with the CPU speed setting. On timeout
+the ROM issues FORCE INTERRUPT (D0h) and the read path disables
+or masks the DMA channel. The boot ROM restores its temporary
+PTM configuration before handing control to the IPL or entering
+the no-boot wait. The public ROM disk entry points retain their
+existing bounded polling and do not reconfigure the OS-owned PTM.
+HDD and bubble boot paths are unchanged.
+
+The compatible boot tests exercise strict timed floppy boot with
+artificially high CPU clocks, controller stalls during RESTORE
+and READ, DMA/FDC cleanup, and preservation of an OS-configured
+PTM channel during public ROM calls.

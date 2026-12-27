@@ -227,6 +227,19 @@ disp_ok andcc   #$FE
 * 9600 ticks = approximately 500 ms at any emulated CPU multiplier.
 * Re-arm for each mailbox phase. A status read does not clear T3.
 boot_timer_start
+        pshs    d
+        ldd     #9599
+        bra     boot_timer_arm
+* Boot-only FDC deadline: five 3-second T3 intervals (15s total).
+* Covers cold motor start, full-stroke positioning and ID search even
+* at the slowest supported emulator FDD speed (0.1x). U is private
+* to the boot wait; no changes to the post-IPL public ROM API.
+boot_fdc_timer_start
+        ldu     #5
+boot_fdc_timer_arm
+        pshs    d
+        ldd     #57599
+boot_timer_arm
         pshs    a
         lda     #1
         sta     >$FD39          * select CR1
@@ -234,11 +247,26 @@ boot_timer_start
         clr     >$FD39          * CR2 bit 0 selects CR3 at FD38
         lda     #$20            * single shot, external clock, no IRQ
         sta     >$FD38
-        lda     #$25
-        sta     >$FD3E
-        lda     #$7F            * 9599 + 1
-        sta     >$FD3F
-        puls    a,pc
+        puls    a
+        std     >$FD3E          * load T3 and clear old timeout
+        puls    d,pc
+
+* Carry set only after the final interval. Poll successful FDC status
+* first, so a completion at the deadline wins over a timeout.
+boot_fdc_timer_poll
+        lda     >$FD39
+        bita    #4
+        beq     boot_fdc_pending
+        leau    -1,u
+        cmpu    #0
+        beq     boot_fdc_timeout
+        bsr     boot_fdc_timer_arm
+boot_fdc_pending
+        andcc   #$FE
+        rts
+boot_fdc_timeout
+        orcc    #1
+        rts
 
 * The 6809 boot ROM starts with an unconfigured PTM. Restore that
 * quiescent state before disk IPL entry or architectural failure wait.
@@ -349,14 +377,15 @@ rom_bad orcc    #1
 restore
         lda     #$0B
         sta     ,y
-        ldu     #$FFFF
+        lbsr    boot_fdc_timer_start
 restore_wait
         lda     ,y
         bita    #1
         beq     restore_done
-        leau    -1,u
-        cmpu    #0
-        bne     restore_wait
+        lbsr    boot_fdc_timer_poll
+        bcc     restore_wait
+        lda     #$D0
+        sta     ,y
         bra     restore_fail
 restore_done
         bita    #$90
@@ -390,7 +419,7 @@ read_2d
         sta     >$FD50
         lda     #$80
         sta     ,y
-        ldu     #$FFFF
+        lbsr    boot_fdc_timer_start
 wait_2d
         lda     >$FD50
         bita    #$40
@@ -400,22 +429,19 @@ wait_2d
         lda     ,y
         bita    #$9C
         bne     fail_2d
-        leau    -1,u
-        cmpu    #0
-        bne     wait_2d
+        lbsr    boot_fdc_timer_poll
+        bcc     wait_2d
         bra     fail_2d
 done_2d
 * DMA TC precedes FDC command completion in rotational timing mode.
-        ldu     #$FFFF
 finish_2d
         lda     ,y
         bita    #$9C
         bne     fail_2d
         bita    #1
         beq     complete_2d
-        leau    -1,u
-        cmpu    #0
-        bne     finish_2d
+        lbsr    boot_fdc_timer_poll
+        bcc     finish_2d
         bra     fail_2d
 complete_2d
         clr     >$FD50
@@ -471,7 +497,7 @@ read_2hd
         sta     >$FD51
         lda     #$80
         sta     ,y
-        ldu     #$FFFF
+        lbsr    boot_fdc_timer_start
 wait_2hd
         lda     >$FD51
         bita    #$40
@@ -481,22 +507,19 @@ wait_2hd
         lda     ,y
         bita    #$9C
         bne     fail_2hd
-        leau    -1,u
-        cmpu    #0
-        bne     wait_2hd
+        lbsr    boot_fdc_timer_poll
+        bcc     wait_2hd
         bra     fail_2hd
 done_2hd
 * DMA TC precedes FDC command completion in rotational timing mode.
-        ldu     #$FFFF
 finish_2hd
         lda     ,y
         bita    #$9C
         bne     fail_2hd
         bita    #1
         beq     complete_2hd
-        leau    -1,u
-        cmpu    #0
-        bne     finish_2hd
+        lbsr    boot_fdc_timer_poll
+        bcc     finish_2hd
         bra     fail_2hd
 complete_2hd
         clr     >$FD51
