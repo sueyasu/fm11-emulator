@@ -230,15 +230,19 @@ boot_timer_start
         pshs    d
         ldd     #9599
         bra     boot_timer_arm
-* Boot-only FDC deadline: five 3-second T3 intervals (15s total).
+* FDC deadline: five 3-second T3 intervals (15s total).
 * Covers cold motor start, full-stroke positioning and ID search even
-* at the slowest supported emulator FDD speed (0.1x). U is private
-* to the boot wait; no changes to the post-IPL public ROM API.
+* at 0.1x FDD speed. Boot display setup has already configured T3.
+* After IPL handoff T3 is in its default continuous external-clock
+* mode. The public boot services borrow T3's latch only; never write
+* CR1/CR2/CR3, since the other timers may already be configured.
+* U counts PTM expiries, not CPU instructions.
 boot_fdc_timer_start
         ldu     #5
 boot_fdc_timer_arm
         pshs    d
         ldd     #57599
+        bra     timer3_load
 boot_timer_arm
         pshs    a
         lda     #1
@@ -248,8 +252,16 @@ boot_timer_arm
         lda     #$20            * single shot, external clock, no IRQ
         sta     >$FD38
         puls    a
+timer3_load
         std     >$FD3E          * load T3 and clear old timeout
         puls    d,pc
+
+* Return the borrowed T3 latch to the IPL handoff value. A latch write
+* also clears T3's pending timeout without resetting the whole PTM.
+api_timer_release
+        pshs    d
+        ldd     #$FFFF
+        bra     timer3_load
 
 * Carry set only after the final interval. Poll successful FDC status
 * first, so a completion at the deadline wins over a timeout.
@@ -682,18 +694,18 @@ api_positioned
 api_issue
         lda     #$80
         sta     ,y
-        ldu     #$FFFF
+        lbsr    boot_fdc_timer_start
 api_read_wait
         lda     ,y
         bita    #$9C
         lbne    api_read_fail
         bita    #1
         beq     api_read_count
-        leau    -1,u
-        cmpu    #0
-        bne     api_read_wait
+        lbsr    boot_fdc_timer_poll
+        bcc     api_read_wait
         lbra    api_read_fail
 api_read_count
+        lbsr    api_timer_release
         cmpy    #$FD30
         beq     api_count_hd
         ldd     #1024
@@ -713,6 +725,7 @@ api_count_done
         clra
         puls    b,x,y,dp,pc
 api_read_fail
+        lbsr    api_timer_release
         lda     #$D0
         sta     ,y
         cmpy    #$FD30
@@ -765,24 +778,11 @@ api_select_drive
         sta     4,y
         rts
 api_type1_wait
-        ldu     #$FFFF
-api_type1_poll
-        lda     ,y
-        bita    #1
-        beq     api_type1_done
-        leau    -1,u
-        cmpu    #0
-        bne     api_type1_poll
-        orcc    #1
-        rts
-api_type1_done
-        bita    #$90
-        bne     api_type1_bad
-        andcc   #$FE
-        rts
-api_type1_bad
-        orcc    #1
-        rts
+        lbsr    boot_fdc_timer_start
+        lbsr    restore_wait    * same status/timeout/abort as boot RESTORE
+        pshs    cc
+        lbsr    api_timer_release
+        puls    cc,pc
 * Leave DMA enabled at floppy boot handoff as well as after a
 * successful ROM read. Zero counts prevent an unsolicited RAM transfer.
 * Keep error exits and HDD handoff independent of this contract.

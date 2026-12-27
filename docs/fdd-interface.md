@@ -350,21 +350,29 @@ DMA/PIO multi-record transfers and DMA edge cases on both cards.
 The compatible 6809/6309 and 8088/V20 ROM IPL paths use PTM
 channel 3 (external 19.2 kHz, interrupts disabled) for floppy
 RESTORE and single-sector READ completion, rather than a CPU-loop
-count. Five one-shot intervals of 57,600 ticks give a nominal
+count. Five intervals of 57,600 ticks give a nominal
 15-second deadline per command. This accommodates motor spin-up
 and rotational search even at reduced FDD speed; the deadline
 does not grow or shrink with the CPU speed setting. On timeout
 the ROM issues FORCE INTERRUPT (D0h) and the read path disables
 or masks the DMA channel. The boot ROM restores its temporary
 PTM configuration before handing control to the IPL or entering
-the no-boot wait. The public ROM disk entry points retain their
-existing bounded polling and do not reconfigure the OS-owned PTM.
+the no-boot wait. The 6809/6309 public boot floppy services at
+5006h–500Fh also use the same five-interval deadline. After IPL
+handoff they borrow the default T3 latch (continuous external
+clock, IRQ disabled) and reload FFFFh on success or failure. They
+never write the PTM control registers or the other timer latches.
+These are early boot services: T3 must still be available to the
+ROM, not configured for OS use. The 8088/V20 public disk entries,
 HDD and bubble boot paths are unchanged.
 
 The compatible boot tests exercise strict timed floppy boot with
 artificially high CPU clocks, controller stalls during RESTORE
-and READ, DMA/FDC cleanup, and preservation of an OS-configured
-PTM channel during public ROM calls.
+and READ, and DMA/FDC cleanup. The 6809 public floppy tests
+also run at a 50 MHz CPU clock, force a stalled controller to time
+out after five PTM expiries, and verify that T1/T2 settings are
+unchanged and the borrowed T3 latch is released. The 8088/V20
+public ROM tests retain their OS-owned PTM preservation checks.
 
 ## FDC-4 — Type III commands (MB8877A)
 
