@@ -427,19 +427,29 @@ display_char:
 ; Preserve AH (character), DX (mailbox port), and other caller registers.
 boot_timer_start:
     push ax
+    mov ax,9599
+    jmp short boot_timer_arm
+; FDC boot uses five 3-second intervals, including at 0.1x disk speed.
+; Only the boot path owns PTM T3; the legacy far-call API does not.
+boot_fdc_timer_arm:
+    push ax
+    mov ax,57599
+boot_timer_arm:
     push dx
+    push ax
     mov dx,0xfd39
     xor al,al
     out dx,al                   ; select CR3 at FD38
     dec dx
     mov al,0x20                 ; single shot, no IRQ, external clock
     out dx,al
+    pop ax
     mov dx,0xfd3e
-    mov al,0x25
+    xchg al,ah
     out dx,al
     inc dx
-    mov al,0x7f
-    out dx,al
+    mov al,ah
+    out dx,al                   ; reload T3 and clear prior timeout
     pop dx
     pop ax
     ret
@@ -606,6 +616,7 @@ fdc_restore:
     mov al,0x0B
     out dx,al
     call fdc_wait_intrq
+.status:
     jc .error
     in al,dx
     test al,0x90                 ; not ready / seek error
@@ -643,6 +654,7 @@ fdc_wait_intrq:
 
 fdc_read_wait:
     call fdc_wait_intrq
+.status:
     jc .bad
     in al,dx
     or al,al
@@ -652,6 +664,43 @@ fdc_read_wait:
 .bad:
     stc
     ret
+
+; Boot-only wait, independent of CPU execution speed. DX returns the
+; command port; AH counts T3 intervals, not CPU instructions.
+boot_fdc_wait_intrq:
+    push dx
+    add dx,7
+    mov ah,5
+    call boot_fdc_timer_arm
+.wait:
+    in al,dx
+    test al,0x40
+    jnz .done
+    call boot_timer_expired
+    jz .wait
+    dec ah
+    jz .timeout
+    call boot_fdc_timer_arm
+    jmp short .wait
+.timeout:
+    pop dx
+    mov al,0xd0
+    out dx,al
+    stc
+    ret
+.done:
+    pop dx
+    clc
+    ret
+
+boot_fdc_restore:
+    mov al,0x0b
+    out dx,al
+    call boot_fdc_wait_intrq
+    jmp fdc_restore.status
+boot_fdc_read_wait:
+    call boot_fdc_wait_intrq
+    jmp fdc_read_wait.status
 
 ; Selected 2D drive. The ROM does not need a full disk geometry: the IPL
 ; handles all remaining sectors itself.
@@ -664,7 +713,7 @@ boot2d:
     mov dx,0xFD1C
     out dx,al                    ; head 0
     mov dx,0xFD18
-    call fdc_restore
+    call boot_fdc_restore
     jc .error
     mov bp,1                     ; physical sector 1 and 2
     mov bx,BOOT_ADDR
@@ -679,7 +728,7 @@ boot2d:
     mov dx,0xFD18
     mov al,0x80                  ; READ SECTOR
     out dx,al
-    call fdc_read_wait
+    call boot_fdc_read_wait
     mov al,4                     ; mask the selected channel on return
     out DMA_MASK,al
     jc .error
@@ -710,7 +759,7 @@ boot2hd:
     mov dx,0xFD34
     out dx,al
     mov dx,0xFD30
-    call fdc_restore
+    call boot_fdc_restore
     jc .error
     mov bp,1
     mov bx,BOOT_ADDR
@@ -725,7 +774,7 @@ boot2hd:
     mov dx,0xFD30
     mov al,0x80
     out dx,al
-    call fdc_read_wait
+    call boot_fdc_read_wait
     mov al,5                     ; mask the selected channel on return
     out DMA_MASK,al
     jc .error

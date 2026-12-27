@@ -121,13 +121,21 @@ bool legacyFloppy(const Main6809Board::BootRomImage& rom,bool hd,bool timed,bool
     machine.systemBoard().floppyDevice()->enableHardwareControl(strict);
     machine.systemBoard().floppyDevice()->enableSeekTiming(timed);
     machine.writeDisplayMemory(0xafe0,1);
-    bool wasHalted=false;
+    bool wasHalted=false,apiTimerInstalled=false;
     for(unsigned i=0;i<1500000;++i) {
         machine.executeOne();
         const bool halted=machine.displayHalted();
         if(wasHalted && !halted)machine.writeDisplayMemory(0xafe0,1);
         wasHalted=halted;
+        if(card->cpu().pc()==0x0400 && !apiTimerInstalled) {
+            card->writeCpu(0xfd39,0);card->writeCpu(0xfd38,0x20);
+            card->writeCpu(0xfd3e,0x7a);card->writeCpu(0xfd3f,0x55);
+            apiTimerInstalled=true;
+        }
         if(card->cpu().pc()==0x0420) {
+            const auto& t3=machine.systemBoard().ptmDevice()->channels[2];
+            if(!apiTimerInstalled || t3.control!=0x20 || t3.latch!=0x7a55)
+                return false; // public API must not borrow the OS timer
             for(unsigned j=0;j<length;++j)
                 if(card->readCpu(0x0800+j)!=BYTE(j^0xa7))return false;
             if(hd && bool(card->readCpu(0xfd34)&0x40)!=!fm) {
@@ -146,7 +154,7 @@ bool legacyFloppy(const Main6809Board::BootRomImage& rom,bool hd,bool timed,bool
     return false;
 }
 bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
-          unsigned media,unsigned caseNumber,unsigned installed=0,bool timed=false,bool strict=false) {
+          unsigned media,unsigned caseNumber,unsigned installed=0,bool timed=false,bool strict=false,unsigned clockHz=2000000) {
     Machine machine;
     auto board=std::make_unique<Main6809Board>(cpuType);
     auto* card=board.get();
@@ -163,7 +171,7 @@ bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
     if(installed&8)for(unsigned u=0;u<4;++u)
         if(u!=drive)machine.systemBoard().hddDevice()->load(makeHdd(u),u);
     machine.reset();
-    card->setCpuClockHz(2000000);
+    card->setCpuClockHz(clockHz);
     machine.systemBoard().floppyDevice()->enableHardwareControl(strict);
     machine.systemBoard().floppyDevice()->enableSeekTiming(timed);
     // Simulate the display ROM mailbox endpoint without proprietary ROM bytes.
@@ -192,7 +200,7 @@ bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
     auto& core=card->cpu();
     // A valid IPL starts with BRA $-2 (20 FE). It must only be reached
     // after all IPL sectors have been DMA-transferred.
-    for(unsigned i=0;i<1500000;++i) {
+    for(unsigned i=0;i<(clockHz>2000000?5000000u:1500000u);++i) {
         machine.executeOne();
         const auto& timer=machine.systemBoard().ptmDevice()->channels[2];
         if(!initialReady && timer.running && timer.control==0x20 && timer.latch==9599) {
@@ -320,6 +328,45 @@ bool failedBootWait(const Main6809Board::BootRomImage& rom,CpuType cpuType,BYTE 
              <<" DIP="<<std::hex<<unsigned(dip)<<std::dec<<"\n";
     return false;
 }
+// Stall the controller during either RESTORE or READ SECTOR; advance
+// only PTM time at each armed interval to exercise the real ROM loop.
+bool floppyTimeout(const Main6809Board::BootRomImage& rom,bool stallRead,bool hd) {
+    Machine m;
+    auto board=std::make_unique<Main6809Board>();
+    auto* card=board.get();card->loadBootRom(rom);
+    m.addBoard(std::move(board));m.systemBoard().setBootDip(hd?0xbf:0xdf);
+    card->setBootDip(hd?0xbf:0xdf);
+    auto f=m.systemBoard().floppyDevice();if(hd)f->loadD882hd(make2hdD88());else f->load2d(make2d());
+    const unsigned ch=hd?1:0;
+    m.reset();card->setCpuClockHz(2000000);
+    f->enableHardwareControl(true);f->enableSeekTiming(true);
+    m.writeDisplayMemory(0xafe0,1);
+    bool wasHalted=false,stalled=false;unsigned expiries=0;
+    for(unsigned i=0;i<1500000;++i) {
+        m.executeOne();
+        const bool h=m.displayHalted();
+        if(wasHalted && !h)m.writeDisplayMemory(0xafe0,1);
+        wasHalted=h;
+        if(!stalled && (stallRead?f->typeIIBusy(ch):f->seekBusy(ch,0))) {
+            m.startRealtimeDisks(1.0,1.0,true);stalled=true;
+        }
+        const auto& t3=m.systemBoard().ptmDevice()->channels[2];
+        if(stalled && t3.control==0x20 && t3.latch==57599 &&
+           t3.loaded==57599 && t3.running && !t3.shotDone && t3.counter>57590) {
+            if(!f->controllerBusy(ch) || ++expiries>5)return false;
+            m.systemBoard().advanceTimeNanoseconds(3000000000ULL);
+        }
+        if(card->cpuWaitState()==Cpu6x09::WaitState::Cwai) {
+            const bool ok=stalled && expiries==5 && !f->controllerBusy(ch) &&
+                !(card->readCpu(0xfd50+ch)&4) && (f->interfaceStatus(ch)&0x80)==0 &&
+                t3.control==0 && t3.latch==0xffff && !m.systemBoard().ptmDevice()->heldReset();
+            m.stopRealtimeDisks();
+            return ok;
+        }
+    }
+    return false;
+}
+
 }
 int main(int argc,char** argv) {
     if(argc!=2)return 2;
@@ -341,8 +388,16 @@ int main(int argc,char** argv) {
            !legacyFloppy(rom,true,timed,strict) ||
            !legacyFloppy(rom,true,timed,strict,true))return 6;
     }
+    for(bool hd:{false,true})for(bool read:{false,true})
+        if(!floppyTimeout(rom,read,hd)) {
+            std::cerr<<"PTM FDC timeout failed, READ="<<read<<" HD="<<hd<<"\n";return 8;
+        }
     unsigned count=0;
     for(auto cpu:{CpuType::MC6809,CpuType::HD6309}) {
+        // CPU clock is deliberately much faster than real hardware;
+        // the old FFFF-loop timed out before the 300ms motor spin-up.
+        if(!boot(rom,cpu,0xdf,0,++count,1,true,true,16000000))return 10+count;
+        if(!boot(rom,cpu,0xbe,1,++count,2,true,true,16000000))return 10+count;
         for(BYTE dip:{BYTE(0xdf),BYTE(0xbf),BYTE(0x7f),BYTE(0x1c),BYTE(0xff)})
             if(!failedBootWait(rom,cpu,dip))return 7;
         if(!boot(rom,cpu,0xdf,0,++count))return 10+count; // 2D only
