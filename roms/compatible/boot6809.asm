@@ -380,6 +380,10 @@ restore
         lbsr    boot_fdc_timer_start
 restore_wait
         lda     ,y
+* The ROM card replaces the mini-FDC; its unused status port reads FF.
+* Treat an undriven/all-ones status as absent rather than BUSY forever.
+        cmpa    #$FF
+        beq     restore_fail
         bita    #1
         beq     restore_done
         lbsr    boot_fdc_timer_poll
