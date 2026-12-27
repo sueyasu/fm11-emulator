@@ -16,7 +16,7 @@ int main() {
  // The reference controller's D2SNS is a separate C0 | RDY mask.
  if(b.readCpu(0xfd36)!=0xc0)return 12;
  b.writeCpu(0xfd30,0xd0); // Force interrupt; NOT READY is a live input.
- if(b.readCpu(0xfd30)!=0x80)return 13;
+ if((b.readCpu(0xfd30)&0xfd)!=0x84)return 13;
  b.writeCpu(0xfd30,0x08); // RESTORE without verify is valid without 2HD.
  if((b.readCpu(0xfd30)&0xfd)!=0xa4 || b.readCpu(0xfd31)!=0)return 16;
  b.writeCpu(0xfd30,0x0c); // 2D is not visible to 2HD FDC.
@@ -44,9 +44,10 @@ int main() {
  if(!sawIndex || !sawGap)return 10;
  // D0 aborts without an interrupt; D8 explicitly raises INTRQ.
  b.writeCpu(0xfd18,0xd0);
- if(b.readCpu(0xfd18)!=0 || (b.readCpu(0xfd1f)&0x40)!=0)return 15;
+ if((b.readCpu(0xfd18)&0xfd)!=0x04 || (b.readCpu(0xfd1f)&0x40)!=0)return 15;
  b.writeCpu(0xfd18,0xd8);
- if(b.readCpu(0xfd18)!=0 || (b.readCpu(0xfd1f)&0x40)==0)return 36;
+ if((b.readCpu(0xfd18)&0xfd)!=0x04 || (b.readCpu(0xfd1f)&0x40)==0)return 36;
+ b.writeCpu(0xfd18,0xd0);
  // With DRQ inactive the original controller returns its data latch.
  // ROM uses this write/readback to probe the Mini FDC.
  b.writeCpu(0xfd1b,0xff);

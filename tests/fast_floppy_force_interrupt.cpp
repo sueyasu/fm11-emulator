@@ -19,24 +19,44 @@ static int check6809(unsigned ch) {
     cpu->writeCpu(ch?0xfd31:0xfd19,0);
     cpu->writeCpu(ch?0xfd32:0xfd1a,1);
     cpu->writeCpu(cmd,0xd0);
-    if(cpu->readCpu(cmd)!=0 || cpu->readCpu(irq)!=0)return 1;
+    if((cpu->readCpu(cmd)&0x85)!=4 || cpu->readCpu(irq)!=0)return 1;
     cpu->writeCpu(cmd,0xd8);
-    if(cpu->readCpu(irq)!=0x40 || cpu->readCpu(cmd)!=0)return 2;
-    cpu->writeCpu(cmd,0xd4);
-    if(cpu->readCpu(irq)!=0)return 3;
-    // The first latch read above counts as one poll. Both register
-    // paths advance the same conditional event.
-    for(int n=0;n<253;++n)cpu->readCpu(cmd);
-    if(cpu->readCpu(irq)!=0)return 4;
-    if(cpu->readCpu(irq)!=0x40)return 5;
-    cpu->writeCpu(cmd,0xd4);
-    for(int n=0;n<255;++n)
-        if(cpu->readCpu(irq)&0x40)return 7;
-    if((cpu->readCpu(irq)&0x40)==0)return 8;
-    cpu->writeCpu(cmd,0xd4);
+    if(cpu->readCpu(irq)!=0x40 || (cpu->readCpu(cmd)&0x85)!=4)return 2;
+    // Ordinary commands and status reads do not release immediate INTRQ.
+    cpu->writeCpu(cmd,0x08);
+    cpu->readCpu(cmd);
+    if(cpu->readCpu(irq)!=0x40)return 3;
     cpu->writeCpu(cmd,0xd0);
-    for(int n=0;n<300;++n)cpu->readCpu(cmd);
+    if(cpu->readCpu(irq)!=0)return 4;
+    cpu->writeCpu(cmd,0xd4);
+    const auto rev=f->revolutionNanoseconds(ch);
+    for(int n=0;n<1000;++n)cpu->readCpu(irq);
+    if(cpu->readCpu(irq)!=0)return 5;
+    machine.advanceTimeNanoseconds(rev-1);
     if(cpu->readCpu(irq)!=0)return 6;
+    machine.advanceTimeNanoseconds(1);
+    if(cpu->readCpu(irq)!=0x40)return 7;
+    cpu->readCpu(cmd);
+    if(cpu->readCpu(irq)!=0)return 8;
+    machine.advanceTimeNanoseconds(rev);
+    if(cpu->readCpu(irq)!=0x40)return 9;
+    cpu->writeCpu(cmd,0xd0);
+    machine.advanceTimeNanoseconds(2*rev);
+    if(cpu->readCpu(irq)!=0)return 10;
+    cpu->writeCpu(cmd,0xd4);
+    cpu->writeCpu(cmd,0x08);
+    cpu->readCpu(cmd);
+    machine.advanceTimeNanoseconds(2*rev);
+    if(cpu->readCpu(irq)!=0)return 11;
+    cpu->writeCpu(cmd,0xd8);
+    if(ch) {
+        cpu->writeCpu(0xfd34,0x80);
+        if(cpu->readCpu(irq)!=0)return 12;
+        cpu->writeCpu(0xfd34,0);
+    } else {
+        machine.reset();
+        if(cpu->readCpu(irq)!=0)return 12;
+    }
     return 0;
 }
 static int check8088(unsigned ch) {
@@ -54,22 +74,44 @@ static int check8088(unsigned ch) {
     bus.writeIo(ch?0xfd31:0xfd19,0);
     bus.writeIo(ch?0xfd32:0xfd1a,1);
     bus.writeIo(cmd,0xd0);
-    if(bus.readIo(cmd)!=0 || bus.readIo(irq)!=0)return 1;
+    if((bus.readIo(cmd)&0x85)!=4 || bus.readIo(irq)!=0)return 1;
     bus.writeIo(cmd,0xd8);
-    if(bus.readIo(irq)!=0x40 || bus.readIo(cmd)!=0)return 2;
-    bus.writeIo(cmd,0xd4);
-    if(bus.readIo(irq)!=0)return 3;
-    for(int n=0;n<253;++n)bus.readIo(cmd);
-    if(bus.readIo(irq)!=0)return 4;
-    if(bus.readIo(irq)!=0x40)return 5;
-    bus.writeIo(cmd,0xd4);
-    for(int n=0;n<255;++n)
-        if(bus.readIo(irq)&0x40)return 7;
-    if((bus.readIo(irq)&0x40)==0)return 8;
-    bus.writeIo(cmd,0xd4);
+    if(bus.readIo(irq)!=0x40 || (bus.readIo(cmd)&0x85)!=4)return 2;
+    // Ordinary commands and status reads do not release immediate INTRQ.
+    bus.writeIo(cmd,0x08);
+    bus.readIo(cmd);
+    if(bus.readIo(irq)!=0x40)return 3;
     bus.writeIo(cmd,0xd0);
-    for(int n=0;n<300;++n)bus.readIo(cmd);
+    if(bus.readIo(irq)!=0)return 4;
+    bus.writeIo(cmd,0xd4);
+    const auto rev=f->revolutionNanoseconds(ch);
+    for(int n=0;n<1000;++n)bus.readIo(irq);
+    if(bus.readIo(irq)!=0)return 5;
+    machine.advanceTimeNanoseconds(rev-1);
     if(bus.readIo(irq)!=0)return 6;
+    machine.advanceTimeNanoseconds(1);
+    if(bus.readIo(irq)!=0x40)return 7;
+    bus.readIo(cmd);
+    if(bus.readIo(irq)!=0)return 8;
+    machine.advanceTimeNanoseconds(rev);
+    if(bus.readIo(irq)!=0x40)return 9;
+    bus.writeIo(cmd,0xd0);
+    machine.advanceTimeNanoseconds(2*rev);
+    if(bus.readIo(irq)!=0)return 10;
+    bus.writeIo(cmd,0xd4);
+    bus.writeIo(cmd,0x08);
+    bus.readIo(cmd);
+    machine.advanceTimeNanoseconds(2*rev);
+    if(bus.readIo(irq)!=0)return 11;
+    bus.writeIo(cmd,0xd8);
+    if(ch) {
+        bus.writeIo(0xfd34,0x80);
+        if(bus.readIo(irq)!=0)return 12;
+        bus.writeIo(0xfd34,0);
+    } else {
+        machine.reset();
+        if(bus.readIo(irq)!=0)return 12;
+    }
     return 0;
 }
 
@@ -175,7 +217,21 @@ int main() {
     FloppyDevice device;
     device.forceInterrupt(0,0,0xd1);
     device.load2d(std::vector<BYTE>(40u*2*16*256,0xe5));
-    if(!device.pollFastForceInterrupt(0) ||
+    if(!device.forceInterruptPending(0) || !device.irqLevel(0) ||
        !device.takeForceInterrupt(0))return 80;
+    // Monitor selected drive, not the drive captured at command issue.
+    device.forceInterrupt(0,0,0xd3);
+    device.writeInterface(0x1d,1);
+    if(!device.takeForceInterrupt(0))return 81;
+    device.acknowledgeStatus(0);
+    device.writeInterface(0x1d,0);
+    if(!device.takeForceInterrupt(0))return 82;
+    device.acknowledgeStatus(0);
+    FloppyDevice empty;
+    device.exchangeMedia(0,0,empty);
+    if(!device.takeForceInterrupt(0))return 83;
+    device.acknowledgeStatus(0);
+    device.exchangeMedia(0,0,empty);
+    if(!device.takeForceInterrupt(0))return 84;
     return 0;
 }

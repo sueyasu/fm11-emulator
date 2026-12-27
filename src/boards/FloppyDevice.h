@@ -332,33 +332,46 @@ public:
         return true;
     }
 
-    // Stage 2-B3: D0 aborts without IRQ, D8 interrupts immediately;
-    // D4/D2/D1 interrupt on the next INDEX / ready-down / ready-up edge.
+    // Type IV: terminate the current command, retaining its status
+    // class if BUSY, otherwise return to Type I status. Conditional
+    // IRQs monitor the live inputs until a new command replaces them.
     bool forceInterrupt(unsigned ch,unsigned drive,BYTE command) {
-        if(ch>1 || drive>3 || (command&0xf0)!=0xd0)return false;
+        if(ch>1 || drive>3 || (command&0xf0)!=0xd0 ||
+           (ch && standardReset()))return false;
         if(beforeCommand_)beforeCommand_();
+        const bool busy=controllerBusy(ch);
+        BYTE status=0;
+        if(busy && !typeIStatus_[ch]) {
+            if(trackActive(ch))status=trackBusyStatus(ch);
+            else if(typeIIBusy(ch))status=typeIIBusyStatus(ch,typeIIDrive(ch));
+            else status=transferStatus(ch);
+        }
         cancelTypeII(ch);
         cancelTrackWrite(ch);
         for(unsigned d=0;d<4;++d)cancelSeek(ch,d);
         finishTransfer(ch);
-        // D0 on an idle FDC exposes the Type-I write-protect input.
-        // Preserve the pre-existing force-interrupt latch/IRQ behavior.
-        if(command==0xd0 && writeProtected(ch,drive))transfer_[ch].status=0x40;
+        if(!busy) {
+            typeIStatus_[ch]=true;
+            typeIError_[ch]=0;
+        }
+        // DRQ is a live output and falls on abort; preserve the other
+        // Type II/III status flags rather than inventing a new error.
+        registers_[ch?0x30:0x18]=BYTE(status&~0x03);
+        command_[ch]=command;
         auto& q=force_[ch];
         q=ForceInterruptState{};
-        q.drive=drive;
         q.mask=BYTE(command&0x07);
-        q.armed=q.mask!=0;
-        // Immediate INTRQ is published by the issuing CPU adapter.
-        // Do not leave a second deferred event that could re-assert IRQ.
-        q.irq=false;
-        immediateIrq_[ch]=(command&8)!=0;
-        q.lastReady=mediaReady(ch,drive);
+        q.lastReady=forceReady(ch);
+        if(command==0xd0)immediateIrq_[ch]=false;
+        else if(command&8)immediateIrq_[ch]=true;
+        setIrqLevel(ch,immediateIrq_[ch]);
         if(commandWake_)commandWake_();
-        return (command&0x08)!=0;
+        return immediateIrq_[ch];
     }
+    // Ordinary commands cancel conditional monitoring, but do not
+    // release the D8 latch. D0 or hardware reset releases that latch.
     void cancelForceInterrupt(unsigned ch) {
-        if(ch<2) {force_[ch]=ForceInterruptState{};immediateIrq_[ch]=false;}
+        if(ch<2)force_[ch]=ForceInterruptState{};
     }
     bool forceInterruptPending(unsigned ch) const {
         return ch<2 && force_[ch].irq;
@@ -368,23 +381,25 @@ public:
         force_[ch].irq=false;
         return true;
     }
-    // Fast mode can observe conditional interrupts on FDC status polling.
-    // No mechanical delays or DMA pacing are introduced.
-    bool pollFastForceInterrupt(unsigned ch) {
-        if(seekTimed_ || ch>1)return false;
+    bool forceReady(unsigned ch) const {
+        return driveEnabled(ch) && mediaReady(ch,registers_[ch?0x35:0x1d]&3);
+    }
+    void sampleForceReady(unsigned ch) {
         auto& q=force_[ch];
-        if(!q.armed)return false;
-        const bool ready=mediaReady(ch,q.drive);
-        const bool changed=ready!=q.lastReady;
-        const bool readyDown=changed && !ready && (q.mask&0x02);
-        const bool readyUp=changed && ready && (q.mask&0x01);
-        const bool index=(q.mask&0x04) && ready && (++q.polls%256u)==0u;
-        q.lastReady=ready;
-        if(index || readyDown || readyUp) {
-            q.armed=false;
+        if(!q.mask)return;
+        const bool ready=forceReady(ch);
+        if(ready!=q.lastReady && (q.mask&(ready?1:2))) {
             q.irq=true;
+            setIrqLevel(ch,true);
         }
-        return q.irq;
+        q.lastReady=ready;
+    }
+    // I/O paths can consume a deferred READY edge before acknowledging
+    // status. INDEX never depends on how often software reads registers.
+    bool pollFastForceInterrupt(unsigned ch) {
+        if(ch>1)return false;
+        sampleForceReady(ch);
+        return forceInterruptPending(ch);
     }
     // Stage 2-B2 timed WRITE TRACK: all DMA bytes span one revolution.
     // The medium is updated only after the complete stream arrives.
@@ -498,7 +513,9 @@ public:
         return true;
     }
     bool typeIIClockActive() const {
-        return seekTimed_ || typeII_[0].pending || typeII_[1].pending;
+        return seekTimed_ || typeII_[0].pending || typeII_[1].pending ||
+               force_[0].mask || force_[1].mask ||
+               force_[0].irq || force_[1].irq;
     }
     bool continueMultiTypeII(unsigned ch,bool dmaOrPioReady=true) {
         (void)dmaOrPioReady;
@@ -639,9 +656,10 @@ public:
         }
         for(unsigned ch=0;ch<2;++ch) {
             const auto& q=force_[ch];
-            if(q.armed && (q.mask&0x04) && (!hardwareControl_ || mediaReady(ch,q.drive))) {
+            if((q.mask&0x04) && forceReady(ch)) {
                 const auto rev=revolutionNanoseconds(ch);
-                next=std::min(next,rev-rotationNs_[ch][q.drive]);
+                const unsigned drive=registers_[ch?0x35:0x1d]&3;
+                next=std::min(next,rev-rotationNs_[ch][drive]);
             }
             const auto& t=tracks_[ch];
             if(!t.active || t.fastPio)continue;
@@ -662,10 +680,7 @@ public:
         if(miniSpinupNs_)next=std::min(next,miniSpinupNs_);
         for(unsigned ch=0;ch<2;++ch) {
             const auto& q=force_[ch];
-            if(q.armed) {
-                const bool ready=mediaReady(ch,q.drive);
-                if(ready!=q.lastReady)next=0;
-            }
+            if(q.irq || (q.mask && forceReady(ch)!=q.lastReady))next=0;
         }
         for(const auto& bank:seek_)for(const auto& s:bank)
             if(s.pending)next=std::min(next,s.remainingNs);
@@ -730,20 +745,13 @@ public:
                 (miniMotorEnabled()?ns-std::min(ns,spinup):0);
             const auto rev=revolutionNanoseconds(ch);
             auto& q=force_[ch];
-            if(q.armed) {
-                const bool ready=mediaReady(ch,q.drive);
-                const bool changed=ready!=q.lastReady;
-                const bool index=(q.mask&0x04) && (!hardwareControl_ || ready) &&
-                    rotationElapsed>=rev-rotationNs_[ch][q.drive];
-                const bool readyDown=changed && !ready && (q.mask&0x02);
-                const bool readyUp=changed && ready && (q.mask&0x01);
-                if(index || readyDown || readyUp) {
-                    q.irq=true;
-                    q.armed=false;
-                }
-                q.lastReady=ready;
+            const unsigned selected=registers_[ch?0x35:0x1d]&3;
+            sampleForceReady(ch);
+            if((q.mask&0x04) && forceReady(ch) &&
+               rotationElapsed>=rev-rotationNs_[ch][selected]) {
+                q.irq=true;
+                setIrqLevel(ch,true);
             }
-            const unsigned selected=registerValue(ch?0x35:0x1d)&3;
             if(headLoaded_[ch] && !controllerBusy(ch) && mediaReady(ch,selected)) {
                 const auto count=rotationElapsed/rev+((rotationElapsed%rev+rotationNs_[ch][selected])>=rev?1:0);
                 headIdleIndexes_[ch]+=unsigned(std::min<std::uint64_t>(15,count));
@@ -805,11 +813,12 @@ public:
         bool busy=false;
         for(const auto& s:seek_[ch])busy|=s.pending;
         const bool ready=driveEnabled(ch) && mediaReady(ch,drive);
-        const bool index=ready && (seekTimed_?indexPulse(ch,drive):
+        const bool clocked=seekTimed_ || (force_[ch].mask&4);
+        const bool index=ready && (clocked?indexPulse(ch,drive):
             (++fastIndexPolls_[ch]%256u)<16u);
         // Fast mode has no rotational clock. Count the synthetic index
         // edges supplied to polling firmware for the idle head unload.
-        if(!seekTimed_ && ready && !busy && headLoaded_[ch] &&
+        if(!clocked && ready && !busy && headLoaded_[ch] &&
            (fastIndexPolls_[ch]%256u)==0 && ++headIdleIndexes_[ch]>=15)
             headLoaded_[ch]=false;
         return BYTE((busy?1:0) | typeIError_[ch] |
@@ -887,7 +896,8 @@ public:
         // Inserting a disk does not move the physical head.
         cancelSeek(channel,drive);
         rotationNs_[channel][drive]=0;
-        if(force_[channel].drive==drive)force_[channel]=ForceInterruptState{};
+        sampleForceReady(channel);
+        if(commandWake_)commandWake_();
         return aborted;
     }
     void load2d(const std::vector<BYTE>& raw,unsigned drive=0) {
@@ -907,6 +917,7 @@ public:
         disk.deleted.assign(disk.offsets.size(),false);
         disk.sectorStatus.assign(disk.offsets.size(),0);
         disk.dirty=false;
+        sampleForceReady(0);
         if(commandWake_)commandWake_();
     }
     static constexpr std::size_t padded2hdSize=77u*2*26*256;
@@ -942,6 +953,7 @@ public:
         disk.deleted.assign(disk.offsets.size(),false);
         disk.sectorStatus.assign(disk.offsets.size(),0);
         disk.dirty=false;
+        sampleForceReady(1);
         if(commandWake_)commandWake_();
     }
     void loadD88(const std::vector<BYTE>& d88,unsigned drive=0) {
@@ -1379,7 +1391,9 @@ public:
     // writes during BUSY; FORCE INTERRUPT is the documented exception.
     bool acceptCommand(unsigned ch,BYTE command) {
         if((ch && standardReset()) || (controllerBusy(ch) && (command&0xf0)!=0xd0))return false;
+        if((command&0xf0)==0xd0)return true;
         command_[ch]=command;
+        cancelForceInterrupt(ch);
         typeIStatus_[ch]=(command&0x80)==0;
         if((command&0x80) && (command&0xf0)!=0xd0) {headLoaded_[ch]=true;headIdleIndexes_[ch]=0;}
         setIrqLevel(ch,false);
@@ -1395,13 +1409,15 @@ public:
     bool miniMotorEnabled() const {return registers_[0x1d]&0x80;}
     bool standardMfm() const {return registers_[0x34]&0x40;}
     bool standardReset() const {return registers_[0x34]&0x80;}
-    bool irqLevel(unsigned ch) const {return registers_[ch?0x37:0x1f]&0x40;}
+    bool irqLevel(unsigned ch) const {return immediateIrq_[ch] || (registers_[ch?0x37:0x1f]&0x40);}
     void setIrqLevel(unsigned ch,bool level) {
+        level=level || immediateIrq_[ch];
         auto& latch=registers_[ch?0x37:0x1f];
         latch=BYTE((latch&~0x40)|(level?0x40:0));
         if(!ch)registers_[0x1c]=BYTE((registers_[0x1c]&1)|(level?0x40:0));
     }
     void acknowledgeStatus(unsigned ch) {
+        force_[ch].irq=false;
         if(!immediateIrq_[ch])setIrqLevel(ch,false);
     }
     BYTE interfaceStatus(unsigned ch) const {
@@ -1444,14 +1460,22 @@ public:
                 }
                 if(commandWake_)commandWake_();
             }
+            sampleForceReady(0);
+            if(force_[0].mask && commandWake_)commandWake_();
             return;
         }
-        if(reg==0x35) {registers_[reg]=value;return;}
+        if(reg==0x35) {
+            registers_[reg]=value;
+            sampleForceReady(1);
+            if(force_[1].mask && commandWake_)commandWake_();
+            return;
+        }
         if(reg!=0x34)return;
         const bool resetEdge=!(registers_[reg]&0x80) && (value&0x80);
         registers_[reg]=value;
         if(resetEdge) {
             cancelTypeII(1);cancelTrackWrite(1);cancelForceInterrupt(1);
+            immediateIrq_[1]=false;
             for(unsigned d=0;d<4;++d)cancelSeek(1,d);
             transfer_[1]=TransferState{};
             command_[1]=0;
@@ -1771,10 +1795,8 @@ private:
         std::uint64_t bytePeriodNs=0,byteCount=0,byteSlots=0,byteServed=0;
     };
     struct ForceInterruptState {
-        unsigned drive=0;
         BYTE mask=0;
-        bool armed=false,irq=false,lastReady=false;
-        unsigned polls=0;
+        bool irq=false,lastReady=false;
     };
     std::array<ForceInterruptState,2> force_{};
     struct TrackWriteState {

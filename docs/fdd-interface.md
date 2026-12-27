@@ -20,7 +20,7 @@ and the MB8876A/MB8877A data sheet. No stock firmware is redistributed.
 
 Normal command completion IRQ is cleared by reading FD18/FD30, not by
 polling the IRQ/DRQ register; immediate FORCE INTERRUPT (D8) is retained
-until a new command. Masking does not clear pending INTRQ. A disabled drive
+until D0 or hardware reset, including across ordinary commands. Masking does not clear pending INTRQ. A disabled drive
 cannot execute a new transfer. Side/drive control writes do not reset the
 FDC. FD34 bit 7 provisionally resets on assertion and inhibits commands while
 held, without ejecting media or modifying the other controller.
@@ -225,9 +225,9 @@ The chip specification takes precedence over upstream emulator behavior.
   current command. Internal register updates and the DMA/PIO data port
   are separate from guest TR/SCR writes.
 - The controller IRQ is channel-local, and an accepted command clears
-  the previous IRQ. Status-read acknowledgement and the FM-11 IRQ enable
-  bits remain separate. The detailed Type IV acknowledgement behavior
-  is reserved for FDC-5.
+  the previous IRQ except for the Type IV immediate-interrupt latch.
+  Status-read acknowledgement and the FM-11 IRQ enable bits remain
+  separate (see FDC-5).
 - FD34 reset discards the standard controller's buffer, command, pending
   seek/transfer/format/force events and completion result only. Whole
   machine reset discards both buffers but preserves media and dirty data.
@@ -335,7 +335,7 @@ fast mode has the same programmed-I/O path as the 6809 card when
 the 8237 channel is masked. D77 containers share the D88 layout and
 go through the same loader, including sector ID, size, density,
 CRC-error attributes, deleted marks and write-protect flag. Type III track commands are covered by FDC-4 below; Type IV
-conditional interrupts remain FDC-5.
+conditional interrupts are covered by FDC-5 below.
 
 `fdc3_type2` covers the mark/CRC medium model, timed classification,
 side compare, deleted-mark round trips, E delay, absent-media
@@ -421,3 +421,38 @@ bytes, F7 slot accounting, short DMA and absent media. fdc3_type2
 also tests READ ADDRESS with D88 ID/data errors. Existing
 floppy_write_track and timed_floppy_write_track tests retain their
 compatibility-mode coverage.
+
+## FDC-5 — Type IV FORCE INTERRUPT
+
+The MB8876A/MB8877A data sheet (pp. 4-31–4-33) defines the four
+interrupt condition bits and the status-register acknowledgement exception.
+The detailed Type IV status transition and D8/D0 acknowledgement rules
+are additionally described in the WD179x family documentation.
+
+- D0 terminates current work without a completion interrupt. DMA/PIO
+  requests and scheduled seek/sector/track work are discarded without
+  fabricating terminal count or committing incomplete writes.
+- During BUSY, retain the previous command's status class and existing
+  error flags, clearing BUSY and the live data request. On an idle FDC,
+  select Type I status, with live READY, TRACK00, INDEX, head load and
+  write protect inputs and cleared previous command errors.
+- D8 (I3) asserts INTRQ immediately and remains asserted across
+  status reads and ordinary commands until D0 or controller reset.
+- D4 (I2), D2 (I1), D1 (I0) monitor the next INDEX, READY falling
+  edge and READY rising edge respectively, in any combination.
+  A status read acknowledges a conditional IRQ but does not disarm
+  its conditions. Each subsequent qualifying edge can assert it again.
+  A new command replaces conditional monitoring.
+- Use the current drive selection and live READY input, including
+  insertion/ejection, drive disable, motor switch and spin-up.
+  The two controllers and their interrupt masks are independent.
+- INDEX IRQ uses emulated elapsed disk time in both Fast and Timed
+  modes, not the number of guest I/O reads. Fast ordinary commands
+  still have no mechanical latency.
+
+Tests cover both CPU adapters and controllers, Fast/Timed mode, repeated
+index interrupts, immediate IRQ acknowledgement, cancellation, drive
+selection and media exchange. Internal microinstruction timing after
+FORCE INTERRUPT and the exact electrical READY/INDEX waveform are not
+modeled; the sector-image format cannot represent a partially written
+physical sector.

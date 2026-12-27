@@ -85,24 +85,24 @@ void Main8088Bus::completePioIfDone(unsigned channel)
 void Main8088Bus::floppyCommand(BYTE command,unsigned channel)
 {
     if(!timedTypeIIDispatch_ && !floppy_->acceptCommand(channel,command))return;
+    const unsigned base=channel==0?0x18:0x30;
+    const unsigned selectedDrive=floppy_->registerValue(channel==0?0x1d:0x35)&3;
+    if((command&0xf0)==0xd0) {
+        floppy_->forceInterrupt(channel,selectedDrive,command);
+        pioPending_[channel]=false;
+        setDmaRequest(channel,false);
+        return;
+    }
     if(!timedTypeIIDispatch_) {
         floppy_->cancelTypeII(channel);
         pioPending_[channel]=false;
     }
     if((command&0xf0)!=0xf0)floppy_->cancelTrackWrite(channel);
-    const unsigned base=channel==0?0x18:0x30;
     const auto complete=[&] {
         floppy_->writeRegister(base,floppy_->transferStatus(channel));
         floppy_->setIrqLevel(channel,true);
     };
     const auto decoded=FloppyDevice::decodeCommand(command);
-    const unsigned selectedDrive=floppy_->registerValue(channel==0?0x1d:0x35)&3;
-    if((command&0xf0)==0xd0) {
-        const bool immediate=floppy_->forceInterrupt(channel,selectedDrive,command);
-        floppy_->writeRegister(base,floppy_->transferStatus(channel));
-        floppy_->setIrqLevel(channel,immediate);
-        return;
-    }
     floppy_->cancelForceInterrupt(channel);
     floppy_->setIrqLevel(channel,false);
     if((command&0x80)==0) {
@@ -407,6 +407,7 @@ BYTE Main8088Bus::readIoUnobserved(WORD port) const
             floppy_->takeForceInterrupt(channel);
             floppy_->setIrqLevel(channel,true);
         }
+        const_cast<Main8088Bus*>(this)->refreshSystemIrq();
         return floppy_->interfaceStatus(channel);
     }
     if(port==0xfd36)return floppy_->standardSense();
