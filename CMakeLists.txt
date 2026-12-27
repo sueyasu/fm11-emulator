@@ -140,6 +140,22 @@ else()
     message(STATUS "lwasm not found: compatible 6809/6309 boot ROM build disabled")
 endif()
 
+# WAIT-1: hardware deadlines for the remaining compatible ROM services.
+if(FM11_BUILD_TESTS AND (FM11_NASM_EXECUTABLE OR FM11_LWASM_EXECUTABLE))
+    add_executable(compatible_wait tests/compatible_wait.cpp)
+    target_link_libraries(compatible_wait PRIVATE fm11_core)
+    if(FM11_LWASM_EXECUTABLE)
+        add_dependencies(compatible_wait fm11-compatible-boot6809)
+        add_test(NAME compatible_wait6809 COMMAND compatible_wait 6809 ${FM11_COMPAT_BOOT6809})
+        set_tests_properties(compatible_wait6809 PROPERTIES TIMEOUT 120)
+    endif()
+    if(FM11_NASM_EXECUTABLE)
+        add_dependencies(compatible_wait fm11-compatible-boot8088)
+        add_test(NAME compatible_wait8088 COMMAND compatible_wait 8088 ${FM11_COMPAT_BOOT8088})
+        set_tests_properties(compatible_wait8088 PROPERTIES TIMEOUT 120)
+    endif()
+endif()
+
 # ROM-1C integration with whichever compatible bootstrap is built.
 if(FM11_BUILD_TESTS AND (FM11_NASM_EXECUTABLE OR FM11_LWASM_EXECUTABLE))
     add_executable(compatible_rom_boot tests/compatible_rom_boot.cpp)

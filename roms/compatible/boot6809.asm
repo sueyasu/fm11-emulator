@@ -230,7 +230,7 @@ boot_timer_start
         pshs    d
         ldd     #9599
         bra     boot_timer_arm
-* FDC deadline: five 3-second T3 intervals (15s total).
+* Disk/bubble deadline: five 3-second T3 intervals (15s total).
 * Covers cold motor start, full-stroke positioning and ID search even
 * at 0.1x FDD speed. Boot display setup has already configured T3.
 * After IPL handoff T3 is in its default continuous external-clock
@@ -253,7 +253,10 @@ boot_timer_arm
         sta     >$FD38
         puls    a
 timer3_load
+        pshs    cc
+        orcc    #$50            * shared MSB latch: no interrupted write
         std     >$FD3E          * load T3 and clear old timeout
+        puls    cc
         puls    d,pc
 
 * Return the borrowed T3 latch to the IPL handoff value. A latch write
@@ -616,16 +619,23 @@ hdd_fail
         orcc    #1
         rts
 hdd_result
-        ldu     #$FFFF
-hdd_wait
+* Boot owns T3. Use the same 15-second deadline as floppy I/O.
+* Do not arm the timer if the controller has already completed.
         lda     >$FDC0
         bita    #$40
         bne     hdd_ready
-        leau    -1,u
-        cmpu    #0
-        bne     hdd_wait
+        lbsr    boot_fdc_timer_start
+hdd_wait
+        lda     >$FDC0
+        bita    #$40
+        bne     hdd_wait_done
+        lbsr    boot_fdc_timer_poll
+        bcc     hdd_wait
+        lbsr    api_timer_release
         orcc    #1
         rts
+hdd_wait_done
+        lbsr    api_timer_release
 hdd_ready
         lda     >$FDC1
         pshs    a
@@ -839,7 +849,7 @@ api_bubble_reset
         rts
 
 api_bubble_read
-        pshs    b,x,y,cc
+        pshs    b,x,y,u,cc
         orcc    #$50
         lda     >$FDD2
         bita    #1
@@ -871,16 +881,29 @@ bubble_count
         sta     >$FD56
         lda     #$41
         sta     >$FDD1
-        ldy     #$FFFF
-bubble_wait
+* Public ROM disk services reserve T3 when waiting. No CR writes;
+* the immediate-completion path does not touch the caller's timer.
         lda     >$FDD2
         bita    #$80
         bne     bubble_done
-        leay    -1,y
-        bne     bubble_wait
+        lbsr    boot_fdc_timer_start
+bubble_wait
+        lda     >$FDD2
+        bita    #$80
+        bne     bubble_wait_done
+        lbsr    boot_fdc_timer_poll
+        bcc     bubble_wait
+        lbsr    api_timer_release
+        clr     >$FD53          * stop DMA before resetting the controller
+        lda     #$0F
+        sta     >$FDD1
+        bra     bubble_error
+bubble_wait_done
+        lbsr    api_timer_release
+        bra     bubble_done
 bubble_error
         lda     #$0A
-        puls    cc,b,x,y
+        puls    cc,b,x,y,u
         orcc    #1
         rts
 bubble_done
@@ -888,7 +911,7 @@ bubble_done
         bne     bubble_error
         lda     >$FD53
         clra
-        puls    cc,b,x,y
+        puls    cc,b,x,y,u
         andcc   #$FE
         rts
 
