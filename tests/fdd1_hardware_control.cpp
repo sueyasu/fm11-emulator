@@ -110,8 +110,9 @@ static int mechanical() {
     f.advanceSeekNanoseconds(f.nextTypeIIEventNanoseconds());
     BYTE cmd=0;bool complete=false;
     if(!require(f.takeTypeIIEvent(1,cmd,complete) && complete && f.typeIIResult(1)==0x10,"density RNF"))return 13;
-    // No DMA/format work is started for an impossible track density.
-    if(!require(!f.beginTrackWrite(1,0,0,0),"wrong-density format rejected"))return 14;
+    // WRITE TRACK can change the density of a D88 track.
+    if(!require(f.beginTrackWrite(1,0,0,0),"D88 density change allowed"))return 14;
+    f.cancelTrackWrite(1);
     f.writeInterface(0x34,0);
     if(!require(f.beginTrackWrite(1,0,0,0) && f.trackWriteLength(1)==5450,"FM formatter byte budget"))return 15;
     f.cancelTrackWrite(1);f.writeInterface(0x34,0x41);
@@ -134,8 +135,9 @@ static int formatting() {
     }
     stream.resize(5450,0xff);
     f.writeInterface(0x34,0x40);
-    if(!require(!f.formatTrack(1,0,0,0,stream) && f.image2hd()==image,
-                "wrong density must not alter medium"))return 1;
+    if(!require(f.formatTrack(1,0,0,0,stream) &&
+                f.image2hd()[le32(f.image2hd(),0x20)+6]==0,
+                "D88 format changes density"))return 1;
     f.writeInterface(0x34,0);
     if(!require(f.formatTrack(1,0,0,0,stream),"FM format success"))return 2;
     const auto formatted=f.image2hd();
