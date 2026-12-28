@@ -54,7 +54,7 @@ static std::vector<BYTE> format(const std::vector<Rec>& records,bool deleted=fal
     return b;
 }
 #define CHECK_GEOM(expr) do {if(!(expr)) { \
-    std::fprintf(stderr,"GEOM-1 check failed at line %d: %s\n",__LINE__,#expr); \
+    std::fprintf(stderr,"geometry check failed at line %d: %s\n",__LINE__,#expr); \
     return false;}} while(false)
 static bool rawRoundTrips() {
     struct RawCase {unsigned ch,count,n,side;std::size_t size;bool fm;};
@@ -247,7 +247,99 @@ static bool containerBoundaries() {
     }
     return true;
 }
+// Exercise physical slots, not the first record with the same R.
+static bool controllerSearch() {
+    auto image=makeD88(0x20,{{{0,0,7,0,false,0x11},
+                              {3,0,7,1,true,0x22},
+                              {3,1,7,2,true,0x33},
+                              {3,1,7,0,true,0x44}}});
+    FloppyDevice f;
+    f.loadD882hd(image);
+    f.enableHardwareControl(true);
+    f.writeInterface(0x34,0x40);
+    // Physical head C0, Track Register C3, recorded H1.
+    CHECK_GEOM(f.beginSector(1,3,0,7,0,false,0x8a));
+    CHECK_GEOM(f.transferLength(1)==512 && f.transferRead(1)==0x33);
+    CHECK_GEOM(f.beginSector(1,3,0,7,0,false,0x82));
+    CHECK_GEOM(f.transferLength(1)==256 && f.transferRead(1)==0x22);
+    CHECK_GEOM(!f.beginSector(1,0,0,7,0,false,0x80));
+    f.writeInterface(0x34,0);
+    CHECK_GEOM(f.beginSector(1,0,0,7,0,false,0x80));
+    CHECK_GEOM(f.transferLength(1)==128 && f.transferRead(1)==0x11);
+    // READ ADDRESS walks duplicate IDs by position and reports recorded
+    // C/H/N; the sector register receives the ID's C.
+    f.writeInterface(0x34,0x40);
+    for(unsigned n:{1u,2u,0u}) {
+        CHECK_GEOM(f.beginReadAddress(1,0,0,0));
+        CHECK_GEOM(f.transferRead(1)==3);
+        CHECK_GEOM(f.transferRead(1)==(n==1?0:1));
+        CHECK_GEOM(f.transferRead(1)==7 && f.transferRead(1)==n);
+        f.transferRead(1);f.transferRead(1);
+        CHECK_GEOM(f.registerValue(0x32)==3);
+    }
+    // READ TRACK uses each physical slot's length, density, payload and CRC.
+    CHECK_GEOM(f.beginReadTrack(1,0,0,0));
+    std::vector<BYTE> bytes;
+    for(unsigned i=0;i<f.transferLength(1);++i)bytes.push_back(f.transferRead(1));
+    for(BYTE n:{1,2,0}) {
+        const BYTE id[]={0xfe,3,BYTE(n==1?0:1),7,n};
+        CHECK_GEOM(std::search(bytes.begin(),bytes.end(),std::begin(id),std::end(id))!=bytes.end());
+    }
+    CHECK_GEOM(std::count(bytes.begin(),bytes.end(),0x33)>=512);
+    // Rotational search must latch the selected physical slot for FIFO
+    // setup; the first duplicate may already have passed the head.
+    f.enableSeekTiming(true);
+    f.advanceSeekNanoseconds(FloppyDevice::revolutionNanoseconds(1)*5/8);
+    CHECK_GEOM(f.beginTypeII(1,0,3,0,7,0x8a));
+    f.advanceSeekNanoseconds(f.nextTypeIIEventNanoseconds());
+    BYTE cmd=0;bool complete=false;
+    CHECK_GEOM(f.takeTypeIIEvent(1,cmd,complete) && !complete);
+    CHECK_GEOM(f.beginSector(1,3,0,7,0,false,cmd));
+    CHECK_GEOM(f.transferLength(1)==128 && f.transferRead(1)==0x44);
+    f.cancelTypeII(1);f.finishTransfer(1);
+    // A wrong-density CRC error must not leak into a search.
+    image[0x2b0+8]=0xa0;
+    f.loadD882hd(image);
+    CHECK_GEOM(f.typeIIFailureStatus(1,0,3,0,99)==0x10);
+    f.writeInterface(0x34,0);
+    CHECK_GEOM(f.typeIIFailureStatus(1,0,3,0,99)==0x18);
+    // A bad ID CRC in an otherwise eligible duplicate is skipped.
+    image[0x2b0+16+128+16+256+8]=0xa0;
+    f.loadD882hd(image);
+    f.enableSeekTiming(false);
+    f.writeInterface(0x34,0x40);
+    CHECK_GEOM(f.beginSector(1,3,0,7,0,false,0x8a) &&
+               f.transferLength(1)==128 && f.transferRead(1)==0x44);
+    // SEEK with no step and verify: an ID C=3 on physical C0
+    // satisfies a Track Register of 3, but not a Track Register of 0.
+    f.finishTransfer(1);
+    f.writeRegister(0x31,3);f.writeRegister(0x33,3);
+    CHECK_GEOM(f.beginTypeI(1,0,0x14) && !(f.typeIStatus(1,0)&0x18));
+    f.writeRegister(0x31,0);f.writeRegister(0x33,0);
+    CHECK_GEOM(f.beginTypeI(1,0,0x14) && (f.typeIStatus(1,0)&0x10));
+    // Mixed density consumes time at two different bitrates:
+    // 8x1024 MFM and 8x128 FM exceed one 2HD revolution.
+    auto records=uniform(0,8,3,true,0);
+    auto fm=uniform(0,8,0,false,0);
+    records.insert(records.end(),fm.begin(),fm.end());
+    bool rejected=false;
+    try {f.loadD882hd(makeD88(0x20,{records}));}
+    catch(const std::invalid_argument&) {rejected=true;}
+    CHECK_GEOM(rejected);
+    // A dense valid MFM track needs shorter synthesized gap bytes;
+    // the last address and all 128 data bytes must still be present.
+    FloppyDevice dense;
+    dense.loadD88(makeD88(0,{uniform(0,32,0,true,0x5a)}));
+    CHECK_GEOM(dense.beginReadTrack(0,0,0,0));
+    bytes.clear();
+    for(unsigned i=0;i<dense.transferLength(0);++i)bytes.push_back(dense.transferRead(0));
+    const BYTE last[]={0xfe,0,0,32,0};
+    auto pos=std::search(bytes.begin(),bytes.end(),std::begin(last),std::end(last));
+    CHECK_GEOM(pos!=bytes.end() && std::count(pos,bytes.end(),0x5a)>=128);
+    return true;
+}
 int main() {
+    if(!controllerSearch())return 90;
     // Standard FM-11 2HD: FM 26x128 boot track, MFM 8x1024 elsewhere,
     // one sparse track and one 512-byte track.
     std::vector<std::vector<Rec>> tracks(154);
