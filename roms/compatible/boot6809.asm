@@ -255,12 +255,14 @@ boot_timer_arm
 timer3_load
         pshs    cc
         orcc    #$50            * shared MSB latch: no interrupted write
-        std     >$FD3E          * load T3 and clear old timeout
+        std     >$FD3E          * reload T3
+        lda     >$FD39          * acknowledge stale timeout
+        lda     >$FD3E          * status then counter MSB clears flag
         puls    cc
         puls    d,pc
 
-* Return the borrowed T3 latch to the IPL handoff value. A latch write
-* also clears T3's pending timeout without resetting the whole PTM.
+* Return the borrowed T3 latch to the IPL handoff value. Explicitly
+* acknowledge T3's pending timeout without resetting the whole PTM.
 api_timer_release
         pshs    d
         ldd     #$FFFF
