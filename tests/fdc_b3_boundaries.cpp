@@ -145,7 +145,8 @@ static int addressEdges() {
     for(const auto v:id0)if(f.transferRead(1)!=v)return 2;
     if(f.transferStatus(1)!=0)return 3;
     if(!f.beginReadAddress(1,0,1,0))return 4;
-    const BYTE id1[]={0,1,1,1,0xf5,0xd2};
+    // MFM ID CRC includes the three A1 sync bytes in either mode.
+    const BYTE id1[]={0,1,1,1,0xcd,0x3c};
     for(const auto v:id1)if(f.transferRead(1)!=v)return 5;
 
     // Rotation changes the next ID, independent of the stale R latch.
