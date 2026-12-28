@@ -1,7 +1,7 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "plan_id": "SUBOPT",
-  "title": "Compatible display ROM optimization and external sub-CPU program compatibility",
+  "title": "Compatible display ROM work-area lifetime management, stock-ROM-compatible RAM availability and external sub-CPU program coexistence",
   "created_on": "2026-12-28",
   "repository": "sueyasu/fm11-emulator",
   "baseline": {
@@ -23,27 +23,36 @@
     }
   },
   "status": "planned",
-  "next_step": "SUBOPT-1",
+  "next_step": "SUBOPT-2",
   "status_values": [
     "planned",
     "in_progress",
     "awaiting_user_validation",
     "completed",
-    "blocked"
+    "blocked",
+    "deferred",
+    "not_needed"
   ],
   "objectives": [
-    "Preserve all existing display ROM functions while reducing duplicated ROM code and private RAM requirements.",
-    "Make the compatible display ROM coexist with guest-uploaded sub-CPU programs, including the tested tenk-a NitrOS-9 Level 2 image, without changing that OS or special-casing it in the emulator.",
-    "Retain MC6809 and HD6309 builds, current mailbox ABI, interrupt behavior and drawing performance."
+    "Primary: bring the compatible display ROM's RAM usage and availability closer to the stock display ROM by distinguishing persistent state, interrupt state, continuation state and temporary work areas, and reducing fixed reservations.",
+    "Run the supplied tenk-a NitrOS-9 Level 2 image with the compatible display ROM, preserving uploaded sub-CPU code and live state without an OS-specific emulator workaround.",
+    "Preserve all existing display commands, keyboard/clock/interrupt semantics, drawing correctness and performance on MC6809 and HD6309.",
+    "Provide a verified, machine-readable work-area map and lifetime/ownership inventory, comparing baseline, reference stock behavior, and final layout.",
+    "Do not perform ROM code size optimization unless a later required RAM-management or compatibility change needs additional ROM capacity; retain the measured deduplication proposals as contingency SUBOPT-1."
   ],
   "constraints": [
     "Do not remove features or reduce accepted display geometries, graphics modes, fonts, editor capacities, or PAINT correctness to meet a size target.",
     "ROM byte savings and private RAM byte savings must be measured separately.",
-    "Do not use a guest-uploaded program's address space for persistent state, generated code, scratch buffers or the CPU stack, even when an individual test appears to leave it unused.",
     "Do not combine hot drawing loops merely because their instructions look similar; retain specialized paths unless benchmark and correctness evidence justify replacement.",
     "Do not introduce OS-specific emulator workarounds, rely on host-only acceleration, or change emulated hardware semantics to hide firmware conflicts.",
     "Preserve fixed ROM metadata/ANK-font areas and vectors, shared mailbox, interrupt-safe state, stack guard and calling conventions.",
-    "Use only redistributable source and synthetic fixtures in the repository; do not commit user-supplied disk or stock ROM images."
+    "Use only redistributable source and synthetic fixtures in the repository; do not commit user-supplied disk or stock ROM images.",
+    "Never treat a RAM address as universally free merely because no access was observed in one trace. Distinguish stock ROM persistent allocation, conditional/transient allocation, guest use, conservative protection, and unexplored usage.",
+    "Do not allocate compatible firmware state in confirmed guest program/live-data ranges while the guest owns them. In particular, preserve the uploaded code, runtime data and generated code, including across interrupts and continuation commands. Analyze stock coexistence limitations explicitly when stock ROM itself uses the same address for certain graphics commands.",
+    "Match stock ROM externally observable work-area availability and lifetimes where practical; do not require exact reproduction of proprietary internal layout or a wholesale dynamic allocator. Proven mutually exclusive overlays, bounded local stack storage and compact shared buffers are preferred over unnecessary complexity.",
+    "Do not shrink documented keyboard/PF capacities merely to fit; any change in behavior or allocation contract requires separate user approval.",
+    "Do not use the emulator-only A100..ACB7 Kanji metadata storage as available physical RAM; its real-hardware portability is a separate known issue, not solved by this plan.",
+    "Preserve stable public ABI and execute normal guest upload protocol; no guest name/signature-based allocation policy or emulated hardware changes."
   ],
   "investigation": {
     "code_refactor_trial": {
@@ -122,7 +131,130 @@
         "mailbox": [
           "$9F80",
           "$A000"
-        ]
+        ],
+        "fixed_state_reserved_bytes": 768,
+        "fixed_state_declared_end_exclusive": "$92F4",
+        "explicit_free": {
+          "start": "$92F4",
+          "end_exclusive": "$9300",
+          "bytes": 12,
+          "description": "Unused tail after private_end"
+        },
+        "drawing_workspace_unused_bytes": 475,
+        "kanji_metadata_emulator_only": {
+          "start": "$A100",
+          "end_exclusive": "$ACB8",
+          "bytes": 3000,
+          "description": "JIS code/attribute records in emulator backing RAM; not physical FM-11 work RAM"
+        },
+        "fixed_state_inventory": [
+          {
+            "start": "$9000",
+            "end_exclusive": "$9042",
+            "bytes": 66,
+            "description": "Console, keyboard state, cursor and shared graphics settings",
+            "lifetime": "mixed; classify per symbol"
+          },
+          {
+            "start": "$9042",
+            "end_exclusive": "$9062",
+            "bytes": 32,
+            "description": "Line/point/general graphics coordinates and state",
+            "lifetime": "foreground; shared by several graphics paths"
+          },
+          {
+            "start": "$9062",
+            "end_exclusive": "$9080",
+            "bytes": 30,
+            "description": "PAINT scratch",
+            "lifetime": "foreground; PAINT calls fast_rectangle and shared graphics helpers"
+          },
+          {
+            "start": "$9080",
+            "end_exclusive": "$90AD",
+            "bytes": 45,
+            "description": "GET/PUT and block transfer",
+            "lifetime": "mixed; continuation $64 may retain selected state"
+          },
+          {
+            "start": "$90AD",
+            "end_exclusive": "$90D8",
+            "bytes": 43,
+            "description": "SYMBOL variables",
+            "lifetime": "foreground; calls pixel/rectangle and font helpers"
+          },
+          {
+            "start": "$90D8",
+            "end_exclusive": "$90FF",
+            "bytes": 39,
+            "description": "External/font scratch and 32-byte buffer",
+            "lifetime": "foreground; may be live with SYMBOL or Kanji drawing"
+          },
+          {
+            "start": "$90FF",
+            "end_exclusive": "$9100",
+            "bytes": 1,
+            "description": "Unassigned direct-page byte",
+            "lifetime": "verify before reuse"
+          },
+          {
+            "start": "$9100",
+            "end_exclusive": "$9180",
+            "bytes": 128,
+            "description": "Raw keyboard FIFO: 64 two-byte slots, 63 usable",
+            "lifetime": "IRQ/FIRQ-visible; preserve capacity"
+          },
+          {
+            "start": "$9180",
+            "end_exclusive": "$91DC",
+            "bytes": 92,
+            "description": "Line, drawing kernel cache, block, PAINT and SYMBOL auxiliary state",
+            "lifetime": "mixed; cache persists, other temporaries may overlap only after proof"
+          },
+          {
+            "start": "$91DC",
+            "end_exclusive": "$9200",
+            "bytes": 36,
+            "description": "Graphics origin, timer/clock and PF stream state",
+            "lifetime": "mixed; includes NMI/foreground shared state"
+          },
+          {
+            "start": "$9200",
+            "end_exclusive": "$92A0",
+            "bytes": 160,
+            "description": "Ten 16-byte PF definition slots",
+            "lifetime": "persistent user configuration"
+          },
+          {
+            "start": "$92A0",
+            "end_exclusive": "$92C0",
+            "bytes": 32,
+            "description": "PF IRQ FIFO: 32 slots, 31 usable",
+            "lifetime": "interrupt-visible"
+          },
+          {
+            "start": "$92C0",
+            "end_exclusive": "$92C2",
+            "bytes": 2,
+            "description": "PF IRQ FIFO head/tail",
+            "lifetime": "interrupt-visible"
+          },
+          {
+            "start": "$92C2",
+            "end_exclusive": "$92F4",
+            "bytes": 50,
+            "description": "Text block, completion event, console, Kanji, editor, keyboard and light pen state",
+            "lifetime": "mixed; classify individually"
+          },
+          {
+            "start": "$92F4",
+            "end_exclusive": "$9300",
+            "bytes": 12,
+            "description": "Unused tail",
+            "lifetime": "unassigned; verify before reuse"
+          }
+        ],
+        "inventory_note": "The intervals account for all 768 reserved bytes. Ranges are grouping by symbol addresses, not proof that every byte is used continuously. The three raw keyboard/PF table/PF IRQ buffer allocations plus PF IRQ indices account for 322 bytes; preserve their capacities. PAINT (30), GET/PUT (45) and SYMBOL (43) groups total 118 bytes; a hypothetical complete overlay would use 45 bytes and save 73 bytes, but this is a theoretical upper bound for those groups only, not a measured or authorized saving."
       },
       "relocation_prototype": {
         "status": "prototype_only_not_committed",
@@ -134,13 +266,9 @@
           [
             "$9B00",
             "$9B4C"
-          ],
-          [
-            "$9F60",
-            "$9F80"
           ]
         ],
-        "note": "These are conservative working reservations from the examined guest and prototype, not a certified universal FM-11 RAM ABI. Verify exact guest transfer destination, live data, calls, interrupt/trampoline usage and stock-ROM expectations before finalizing. The first and second ranges include conservatively reserved gaps.",
+        "note": "Conservative initial design, not certified minimum or universal FM-11 user RAM ABI. See stock_display_rom and tenk_a_work_area. The prototype protects gaps to simplify relocation; keep capacity trade-offs open. Existing $9F60..$9F7F reservation is separate.",
         "drawing_workspace": [
           "$97CA",
           "$9800"
@@ -161,20 +289,198 @@
         "paint_seed_capacity": 173,
         "paint_capacity_shortfall_seeds": 403,
         "paint_storage_shortfall_bytes": 1612,
-        "observed_result": "Guest reaches startup/shell prompt on prototype on both sub-CPU variants; existing comb PAINT test fails with status $41 (return 457). This is not a release-ready layout."
+        "observed_result": "Guest reaches startup/shell prompt on prototype on both sub-CPU variants; existing comb PAINT test fails with status $41 (return 457). This is not a release-ready layout.",
+        "existing_reserved_interval": [
+          "$9F60",
+          "$9F80"
+        ]
       }
     },
-    "scope_note": "External program transfer uses the existing sub-CPU execution/transfer protocol. Confirm exact ranges by tracing command $3F, transferred program writes and calls on the supplied ni11l2mx.d77; do not infer all RAM usage from the initial upload alone."
+    "scope_note": "External program transfer uses the existing sub-CPU execution/transfer protocol. Confirm exact ranges by tracing command $3F, transferred program writes and calls on the supplied ni11l2mx.d77; do not infer all RAM usage from the initial upload alone.",
+    "stock_display_rom": {
+      "source": {
+        "type": "authorized local stock ROM binary",
+        "filename": "display6809_std(3).bin",
+        "sha256": "57d639ae7abd913337413881122c0b4ba85c8a3ee80c903a2d9f2d1f2137b23b",
+        "redistribution": false
+      },
+      "evidence_status": "measured_and_partially_reverse_engineered_not_official_abi",
+      "methods": [
+        "Trace read/write addresses and current sub-CPU instruction PC, separating reset, stock firmware activity, and guest execution/transfer.",
+        "Exercise sampled stock ROM commands $01,$02,$12,$15,$17,$18,$1B,$1D,$21,$22,$25,$27,$34, including a comb-shaped PAINT input. Command status was zero for these samples; this is an access-coverage experiment, not exhaustive output verification.",
+        "Inspect allocator and PAINT bound instructions and capture the live boundary values after representative commands."
+      ],
+      "memory_map_approximate": [
+        {
+          "start": "$9000",
+          "end_exclusive": "$90C0",
+          "bytes": 192,
+          "description": "Basic stock DP and system/console state; includes some transient variables",
+          "confidence": "region contains observed accesses; exact permanent allocation not certified"
+        },
+        {
+          "start": "$90C0",
+          "end_exclusive": "$9126",
+          "bytes": 102,
+          "description": "Stock graphics scratch used by sampled graphics operations",
+          "confidence": "observed; some addresses overlap tenk-a uploaded code"
+        },
+        {
+          "start": "$9126",
+          "end_exclusive": "$92C3",
+          "bytes": 413,
+          "description": "Not accessed in sampled standalone operations; potential transient/graphics use",
+          "confidence": "unverified for all commands; not guaranteed free"
+        },
+        {
+          "start": "$92C3",
+          "end_exclusive": "$9C4B",
+          "bytes": 2440,
+          "description": "Stock dynamic-work allocation availability at observed boundary",
+          "confidence": "allocator bounds/values observed; may be used by commands"
+        },
+        {
+          "start": "$9C4B",
+          "end_exclusive": "$9E29",
+          "bytes": 478,
+          "description": "Higher system/allocated work area; console/work/stack-like accesses",
+          "confidence": "approximate division; exact allocations and lifetimes unverified"
+        },
+        {
+          "start": "$9E29",
+          "end_exclusive": "$9F80",
+          "bytes": 343,
+          "description": "System RAM, stack and RAM execution trampolines/other work",
+          "confidence": "observed stock access and execution; not a universal ABI definition"
+        },
+        {
+          "start": "$9F80",
+          "end_exclusive": "$A000",
+          "bytes": 128,
+          "description": "Shared mailbox",
+          "confidence": "known hardware/command interface"
+        }
+      ],
+      "allocator_observations": {
+        "bounds": {
+          "lower_pointer_address": "$900F",
+          "lower_pointer_value": "$92C3",
+          "work_boundary_pointer_addresses": [
+            "$9000",
+            "$9002"
+          ],
+          "sampled_boundary_value": "$9C4B",
+          "available_bytes_at_sample": 2440
+        },
+        "allocator_routine_addresses": [
+          "$C8CB",
+          "$C8E9"
+        ],
+        "paint_low_bound": {
+          "instruction_address": "$FBC9",
+          "comparison": "CMPU #$9133",
+          "interpretation": "PAINT checks a lower bound of $9133, so its transient scratch can potentially extend below the general allocator boundary. Do not interpret the sampled dynamic range as permanently guest-reserved."
+        },
+        "sampled_unaccessed_contiguous_interval": {
+          "start": "$9126",
+          "end_exclusive": "$9C41",
+          "bytes": 2843,
+          "description": "No stock sub-CPU accesses recorded in this interval during the tested standalone command sequence including comb PAINT, excluding reset"
+        },
+        "reset_observation": "Memory check/initialization reads/writes the entire $9000..$9F7F private RAM; do not misclassify all reset-touched addresses as persistent state.",
+        "caveat": "No official manufacturer memory-map document was obtained. The approximate map is an engineering reference, not a promise of unused RAM under every stock command or ROM revision."
+      },
+      "coexistence_note": "The stock ROM can use $90C0..$9125 for graphics, overlapping the tenk-a upload. During the sampled stock-ROM tenk-a boot/run after the first $3F, no stock firmware access to $90C0..$97C9 or $9B00..$9B4B was observed other than the upload writes at $FF91. This supports compatibility for the sampled console path, not arbitrary graphics calls after the guest is loaded."
+    },
+    "tenk_a_work_area": {
+      "source": {
+        "type": "user-supplied local disk image",
+        "filename": "ni11l2mx.d77",
+        "sha256": "de9b0dd915338353a5db643967b49ce3de281274d6e6b9f5ad35535784c62ed9",
+        "redistribution": false
+      },
+      "evidence_status": "observed_guest_transfer_and_runtime_access_plus_conservative_static_references",
+      "command_protocol": "$3F TEST stream: $91 copies blocks; $93 calls the uploaded routine. Reproduce standard protocol rather than OS-specific behavior.",
+      "guest_intervals": [
+        {
+          "start": "$90C0",
+          "end_exclusive": "$9692",
+          "bytes": 1490,
+          "description": "Uploaded sub-CPU code/data; 16 contiguous copy packets (15 x 96 bytes plus 50 bytes)",
+          "evidence": "decoded command $3F trace, observed stock ROM copy writes at $FF91"
+        },
+        {
+          "start": "$96D0",
+          "end_exclusive": "$97CA",
+          "bytes": 250,
+          "description": "Guest runtime-written region",
+          "evidence": "observed writes by uploaded code"
+        },
+        {
+          "start": "$9B10",
+          "end_exclusive": "$9B2B",
+          "bytes": 27,
+          "description": "Guest state fields",
+          "evidence": "observed accesses to subset; additional addresses referenced in uploaded code; full interval provisionally protected"
+        },
+        {
+          "start": "$9B30",
+          "end_exclusive": "$9B4A",
+          "bytes": 26,
+          "description": "Guest buffer",
+          "evidence": "runtime writes and code references; guest code uses $9B4A as end boundary"
+        }
+      ],
+      "conservative_protected_intervals": [
+        {
+          "start": "$9000",
+          "end_exclusive": "$97CA",
+          "bytes": 1994,
+          "description": "Protect complete low guest area plus lower page/gaps to simplify initial relocation; exact mandatory guest upload is narrower",
+          "includes_unproven_gaps": true
+        },
+        {
+          "start": "$9B00",
+          "end_exclusive": "$9B4C",
+          "bytes": 76,
+          "description": "Protect guest variable/buffer region and guard gaps",
+          "includes_unproven_gaps": true
+        }
+      ],
+      "existing_reserved_interval": {
+        "start": "$9F60",
+        "end_exclusive": "$9F80",
+        "bytes": 32,
+        "description": "Already reserved; standard ROM uses RAM trampolines in this vicinity. Do not count as additional guest space."
+      },
+      "low_region_gaps": [
+        {
+          "start": "$9000",
+          "end_exclusive": "$90C0",
+          "bytes": 192,
+          "description": "Conservatively protected for initial approach, not a measured guest upload"
+        },
+        {
+          "start": "$9692",
+          "end_exclusive": "$96D0",
+          "bytes": 62,
+          "description": "Gap between initial transfer and runtime-written interval"
+        }
+      ],
+      "conservative_protected_bytes": 2070,
+      "private_ram_bytes": 3968,
+      "prototype_available_bytes_after_existing_reservation": 1866,
+      "note": "The two conservative intervals are layout design candidates, not a strict minimum or a universal FM-11 ABI. Preserve guest ranges confirmed by trace and static references; minimize needless reservation only after lifetime and access evidence. Guest stack use and mailbox/trampolines are separate from permanent guest state."
+    }
   },
   "workflow": {
     "order": [
-      "SUBOPT-1",
       "SUBOPT-2",
       "SUBOPT-3",
       "SUBOPT-4",
       "SUBOPT-5"
     ],
-    "progression": "Complete each stage's local validation, record measured results and affected files, then request user confirmation before starting the next stage. Mark completed only after required verification; if user validation or real hardware is unavailable record that explicitly rather than claiming pass.",
+    "progression": "Start at SUBOPT-2. Complete each mandatory stage's local validation, record actual measurements and affected files, and request user confirmation before advancing. A ROM-capacity blocker may trigger optional SUBOPT-1 under the contingency rule. Mark completed only after required verification; record unavailable tests or hardware explicitly.",
     "commit_policy": "Prefer one reviewable implementation commit or small related commits per stage. Keep the plan updated with status, commit SHAs, test evidence and unresolved issues. Do not merge implementation work into main until directed by the user.",
     "common_validation": {
       "commands": [
@@ -191,16 +497,233 @@
       "measured_ram_bytes",
       "test_results",
       "manual_validation",
-      "remaining_issues"
-    ]
+      "remaining_issues",
+      "classified_variable_inventory",
+      "work_area_map",
+      "stock_comparison",
+      "guest_protected_intervals",
+      "peak_live_ram_bytes",
+      "stack_high_water_bytes",
+      "rom_capacity_blocker"
+    ],
+    "contingency_order": [
+      "SUBOPT-1"
+    ],
+    "contingency_rule": "SUBOPT-1 is deferred, not a dependency of any mandatory stage. If assembly fails from ROM size or measured available ROM cannot accommodate a required design change, report the actual deficit and seek user approval to apply only the necessary deduplication tasks. Resume the interrupted mandatory stage afterward. If no need arises, leave SUBOPT-1 deferred or mark not_needed; do not optimize ROM merely to meet a savings target."
   },
   "stages": [
     {
-      "id": "SUBOPT-1",
-      "title": "Deduplicate ROM code",
+      "id": "SUBOPT-2",
+      "title": "Classify variable lifetimes and optimize fixed work-area ownership",
       "status": "planned",
       "depends_on": [],
-      "goal": "Reduce code without removing any functionality or changing the private RAM layout.",
+      "goal": "Bring private RAM management closer to stock ROM behavior: keep only genuine persistent/interrupt/continuation state fixed, reuse mutually exclusive temporary work areas, and design an evidence-based guest-safe layout before changing PAINT.",
+      "files": [
+        "roms/compatible/display6809.asm",
+        "tests/compatible_display.cpp"
+      ],
+      "tasks": [
+        {
+          "id": "2A",
+          "title": "Stock/guest reference and complete variable inventory",
+          "actions": [
+            "Use the recorded stock ROM and tenk-a reference ranges/observations in investigation as the starting point; reproduce targeted traces if necessary and distinguish reset accesses, ROM accesses and guest accesses.",
+            "Produce machine-readable symbol/interval inventory: name, start/end/bytes, purpose, readers/writers, owning commands and subroutines, nested calls, lifetime start/end, persistence, interrupt visibility, continuation rules, clobbers, alias permissions and evidence.",
+            "Verify both CPU variants, direct-page and absolute addresses, reset clearing, stack usage, generated code and dynamically indexed buffers. Identify all explicitly reserved or unassigned bytes."
+          ]
+        },
+        {
+          "id": "2B",
+          "title": "Classify variables and identify legal overlays",
+          "actions": [
+            "Classify each item as persistent configuration/console state, interrupt-visible state, continuation/blocking-command state, generated-code cache, mutually exclusive foreground scratch, or short-lived local state. Store classifications and justification in the inventory.",
+            "For temporary variables construct a call/lifetime interference matrix. Account for nesting: PAINT calls fast_rectangle; SYMBOL calls graphics/font helpers; block transfers call rendering/code generation and can survive $64 continuation; NMI/FIRQ may interrupt a foreground operation.",
+            "Evaluate using common direct-page temporary slots, shared workspace and register or stack-local storage; preserve direct-page speed and stack high-water bounds. Never overwrite PF definitions, raw/PF IRQ queues, or state required by interrupts and continuations.",
+            "Compare actual occupied/peak-live bytes and temporary-work ownership against stock ROM; do not assume exact stock internal addresses are required."
+          ]
+        },
+        {
+          "id": "2C",
+          "title": "Implement safe fixed-state and reservation reductions",
+          "actions": [
+            "Shrink the drawing kernel reservation from 512 bytes to its actual maximum 37-byte payload plus justified alignment/guard space, measuring recovered bytes.",
+            "Apply only proven noninterfering overlays/compactions, prioritizing PAINT, GET/PUT, SYMBOL, drawing auxiliaries, and font scratch. Preserve documented capacities and distinct live fields; use static shared slots instead of a general allocator unless dynamic allocation demonstrably helps.",
+            "Review redundant storage and constant tables; transfer only immutable data to ROM or registers where practical. Do not consume extra ROM without measuring available capacity; trigger contingency SUBOPT-1 only if required.",
+            "Add assembly-time range/lifetime-group checks and regression tests for preservation across interrupt, input waits, continuation and nested calls; keep PAINT algorithm unchanged in this stage."
+          ]
+        },
+        {
+          "id": "2D",
+          "title": "Calculate provisional guest-safe RAM layout and PAINT target",
+          "actions": [
+            "Reconcile stock ROM's conditional dynamic free capacity with the confirmed guest code/data ranges, stock scratch overlaps, existing protected mailbox and reserved trampolines. Document what is verified, conservative and unverified.",
+            "Evaluate whether every provisional guest reservation is needed, without reusing an address merely because an individual trace did not touch it.",
+            "Budget the resulting permanent allocations, peak temporary storage, generated kernel, guard and tested CPU stack, then derive the actual remaining PAINT workspace and capacity in bytes.",
+            "Record baseline vs proposed vs measured layout, bytes recovered, ROM budget and any unavoidable differences from stock. Hand the validated target to SUBOPT-3; actual external address relocation is SUBOPT-4."
+          ]
+        }
+      ],
+      "acceptance": [
+        "Complete variable inventory and lifetime/alias matrix with evidence, covering all private-state ranges and both CPU builds; distinguish measured savings from estimates.",
+        "No unsafe overlapping live values across nested calls, interrupts, blocked input or continuation; preserve queue capacities and existing functions. Address-independent and assembly-time bounds checks pass.",
+        "Report measured fixed RAM savings, generated-kernel reservation, peak shared workspace, stack usage and resulting PAINT budget with a stock/guest comparison; do not require speculative savings targets.",
+        "Both ROMs assemble within existing capacity, or report an explicit ROM deficit for optional SUBOPT-1; no unrelated ROM optimization.",
+        "All existing display tests including existing PAINT comb pass before relocation; full CTest passes. Obtain user validation before SUBOPT-3."
+      ]
+    },
+    {
+      "id": "SUBOPT-3",
+      "title": "Reduce PAINT workspace without reducing correctness",
+      "status": "planned",
+      "depends_on": [
+        "SUBOPT-2"
+      ],
+      "goal": "Fit PAINT into the recalculated workspace budget from SUBOPT-2, with correct bounded temporary-work lifetime and stock-like reuse of available RAM, while preserving solid/tile fills.",
+      "files": [
+        "roms/compatible/display6809.asm",
+        "tests/compatible_display.cpp"
+      ],
+      "tasks": [
+        {
+          "id": "3A",
+          "actions": [
+            "Use the actual compacted layout and revised guest-safe workspace budget delivered by SUBOPT-2; 692 bytes/173 seeds is the previous prototype, not a fixed design target.",
+            "Quantify max pending seeds for existing comb, serpentine, disconnected runs and adversarial shapes; baseline uses 576 four-byte seeds, provisional relocated buffer fits only 173.",
+            "Evaluate a compact pending-run/seed representation and bounded scanline traversal with a correct low-memory recovery/rescan strategy if pending work exceeds capacity.",
+            "Check coordinate encoding: 640 columns require 10 bits and 400 rows require 9 bits; merely packing into 3 bytes yields only 230 entries in 692 bytes and does not by itself satisfy the existing comb workload.",
+            "Select the simplest representation/algorithm meeting the tested memory and performance bounds; document termination/progress argument and tile-fill corner cases before committing."
+          ]
+        },
+        {
+          "id": "3B",
+          "actions": [
+            "Implement the bounded traversal or representation, preserve existing boundary predicates, active planes, page/origin, clipping, solid and tile semantics, and byte-span acceleration where correct.",
+            "Handle resource exhaustion safely; do not silently discard pending seeds, loop indefinitely, overwrite the guest program or return success after an incomplete fill.",
+            "Keep generated drawing workspace and interrupts safe; preserve cache and guard invariants.",
+            "Use the shared-work ownership/lifetime model created in SUBOPT-2. Do not silently reuse guest-owned or currently live memory to handle peak demand."
+          ]
+        },
+        {
+          "id": "3C",
+          "actions": [
+            "Retain the existing comb geometry and expected pixels; adapt only obsolete implementation-specific assertions to enforce equivalent or stronger bounds.",
+            "Add both 200/400-line tests, comb with more than 240 isolated seeds, winding regions, disconnected regions, edges, narrow channels, solid and tiled fill, inactive planes and repeated commands.",
+            "Measure peak workspace, correctness and drawing time against baseline."
+          ]
+        }
+      ],
+      "acceptance": [
+        "Existing comb and new adversarial fills complete and produce expected pixels under final workspace budget, or stage remains blocked; do not accept known $41 failure as normal.",
+        "No out-of-bounds writes or guard corruption; verify guest-reserved-range canaries and generated drawing kernel integrity.",
+        "Both CPU variants pass targeted and full regression suites; report performance and actual workspace requirement.",
+        "Report actual ROM cost and RAM peak versus SUBOPT-2 budget; invoke optional SUBOPT-1 only if code size blocks the necessary change."
+      ]
+    },
+    {
+      "id": "SUBOPT-4",
+      "title": "Relocate private RAM and verify external program coexistence",
+      "status": "planned",
+      "depends_on": [
+        "SUBOPT-3"
+      ],
+      "goal": "Finalize stock-informed private RAM placement and actual guest coexistence using the compacted state and validated PAINT workspace; run tenk-a NitrOS-9 without special-casing.",
+      "files": [
+        "roms/compatible/display6809.asm",
+        "tests/compatible_display.cpp"
+      ],
+      "tasks": [
+        {
+          "id": "4A",
+          "actions": [
+            "Use and refine the recorded stock/guest evidence and SUBOPT-2 final inventory; confirm protected ranges and conditional ownership rules before relocating. Preserve public command behavior rather than assuming stock-internal absolute addresses must be identical.",
+            "Trace the tested tenk-a image using existing command $3F implementation and sub-CPU access tracing; identify transfer destinations, executed addresses, live guest state, stack/trampoline requirements and other ROM accesses.",
+            "Compare the stock ROM behavior where an authorized local ROM is available. Distinguish verified guest usage from conservative reservation and general FM-11 ABI assumptions.",
+            "Finalize protected intervals from evidence; evaluate other guest-uploaded programs rather than hard-coding a tenk-a signature."
+          ]
+        },
+        {
+          "id": "4B",
+          "actions": [
+            "Start from the final budget/lifetime inventory from SUBOPT-2 and validated PAINT design from SUBOPT-3. The earlier $9800 DP/$9Axx state/$97CA kernel/$9B4C foreground proposal is evidence of feasibility to revise, not a mandatory target. Prefer the layout closest to stock work availability and verified guest requirements without sacrificing safe operation.",
+            "Relocate equates, SETDP, DP initialization, hard-coded absolute operands, stack-related code, cached/generated code and pointers. Ensure reset initialization follows the documented RAM ownership lifecycle.",
+            "Add compile-time bounds and overlap assertions; ensure no subsequent mailbox or interrupt operation clobbers external program regions."
+          ]
+        },
+        {
+          "id": "4C",
+          "actions": [
+            "Update implementation-address-dependent tests via shared layout constants or symbols; do not weaken functional coverage.",
+            "Add a redistributable synthetic guest-upload test that installs and executes a small sub-CPU routine, checks data sentinels across representative ROM calls/interrupts and verifies execution remains correct.",
+            "Use supplied ni11l2mx.d77 locally to confirm boot reaches interactive shell, accepts input, displays output and scrolls, and survives repeated guest sub-CPU calls; test both MC6809 and HD6309 sub-CPU configurations."
+          ]
+        }
+      ],
+      "acceptance": [
+        "No confirmed guest live interval overlaps ROM-private allocations, including interrupt/stack use and generated code.",
+        "Synthetic upload test and complete existing regression suites pass for both CPU variants.",
+        "Tested tenk-a OS reaches working shell without black-screen failure, no guest binary or OS-specific emulator patch is required.",
+        "Record unverified hardware ABI assumptions and real hardware checks separately.",
+        "Publish the final range/ownership comparison against the stock map and describe any unavoidable difference, including stock conditional scratch use overlapping guest code. Make no unsupported claim of universal free RAM or arbitrary guest compatibility."
+      ]
+    },
+    {
+      "id": "SUBOPT-5",
+      "title": "Full compatibility and performance qualification",
+      "status": "planned",
+      "depends_on": [
+        "SUBOPT-4"
+      ],
+      "goal": "Confirm that the optimization and relocation preserve existing compatibility and performance before completion.",
+      "tasks": [
+        {
+          "id": "5A",
+          "actions": [
+            "Clean build both ROMs; run full CTest and available sanitizer configuration. Report exact test counts, failures and skipped tests.",
+            "Check ROM size, fixed ABI/metadata/vectors and final private RAM map, stack high-water, protected program ranges and PAINT peak workspace.",
+            "Verify final stock/compat/guest comparative map, and check that all declared temporary aliases obey lifetime rules during normal, interrupt and continuation paths; report the final status of the deferred ROM contingency separately."
+          ]
+        },
+        {
+          "id": "5B",
+          "actions": [
+            "Run interactive OS tests: our NitrOS-9 L1/L2, tenk-a NitrOS-9 L2, Fujitsu OS-9, CP/M-80, CP/M 3 banked/nonbanked, CP/M-86 including Japanese edition, MS-DOS 2.11 including Japanese edition, F-BASIC and F-BASIC86 demos, FM-JWP, and FUZIX where available.",
+            "Exercise representative supported main CPU configurations and both sub-CPU configurations, strict/Fast and strict/Timed modes, speed=0 and normal speed, with appropriate disk media; compare stock ROM where available.",
+            "Check text/ANSI/native escape, Japanese characters, editor, keyboard IRQ/PF, timer/clock, light pen, drawing, symbol rendering, block transfer, PAINT and reset/reboot."
+          ]
+        },
+        {
+          "id": "5C",
+          "actions": [
+            "Compare baseline and optimized drawing times/cycle counts for both CPU variants at matching configuration: solid and patterned line, full/partial rectangle, point, Kanji, scaled/rotated symbols, solid/tile PAINT and F-BASIC demos.",
+            "Review reproducible slowdowns or correctness differences; preserve existing fast paths unless the user approves a documented trade-off.",
+            "Run the upstream emulator compatibility checks where practicable; label observed upstream limitations and untested physical-hardware behavior."
+          ]
+        },
+        {
+          "id": "5D",
+          "actions": [
+            "Document final changes, ROM free bytes, RAM savings and remaining risks; update plan status and request user acceptance.",
+            "Merge implementation only when directed by the user."
+          ]
+        }
+      ],
+      "acceptance": [
+        "All available automated tests pass without weakening expected behavior; manual tests and any unavailable configurations are explicitly recorded.",
+        "No unapproved regression in functionality, guest compatibility or meaningful drawing performance.",
+        "User accepts results before marking entire plan completed.",
+        "Primary success requires stock-like work-area availability/lifetime management and the tenk-a NitrOS-9 interactive console operating without uploaded-program corruption; defer any real-hardware-only verification explicitly."
+      ]
+    }
+  ],
+  "updated_on": "2026-12-28",
+  "revision_note": "RAM-first revision: use stock-ROM work-area behavior as a reference, classify private variables and reclaim reusable RAM to run tenk-a NitrOS-9. ROM code reduction is a contingency, not a required initial stage.",
+  "contingency_stages": [
+    {
+      "id": "SUBOPT-1",
+      "title": "Deduplicate ROM code",
+      "status": "deferred",
+      "depends_on": [],
+      "goal": "Reserve ROM-capacity relief options for a required later modification; do not start this stage proactively. No required RAM savings are attributed to this stage.",
       "files": [
         "roms/compatible/display6809.asm",
         "tests/compatible_display.cpp"
@@ -359,191 +882,12 @@
       ],
       "acceptance": [
         "Both ROMs assemble to 20480 bytes with valid fixed regions; report actual rom_payload_end and free bytes.",
-        "Reproduce or explain differences from the measured 218-byte reduction; no forced optimization to reach an arbitrary size.",
+        "Measure the selected subset on both variants; the 218-byte trial is reference evidence, not a target. Recover enough ROM for the specific required change while preserving behavior.",
         "Existing compatible_display and compatible_display6309 pass, including existing kernel preservation and PAINT comb tests; full CTest passes.",
         "Compare representative horizontal/vertical/general lines, rectangle, point, Kanji, and PAINT timing against baseline; investigate any reproducible regression.",
         "No fixed RAM relocation or PAINT algorithm change in this stage."
-      ]
-    },
-    {
-      "id": "SUBOPT-2",
-      "title": "Audit and compact private RAM",
-      "status": "planned",
-      "depends_on": [
-        "SUBOPT-1"
       ],
-      "goal": "Reduce fixed state and workspace allocations using proven lifetimes, without sacrificing features or capacity.",
-      "files": [
-        "roms/compatible/display6809.asm",
-        "tests/compatible_display.cpp"
-      ],
-      "tasks": [
-        {
-          "id": "2A",
-          "actions": [
-            "Build a machine-readable interval table for all private variables, buffers, generated kernel, direct page, CPU stack and mailbox; derive sizes from actual assembly symbols and accesses.",
-            "Classify lifetime: persistent, IRQ/FIRQ/NMI-visible, blocked-command, block continuation and mutually exclusive foreground scratch.",
-            "Audit hard-coded absolute addresses, pointer arithmetic, direct-page assumptions, generated code, reset clearing, and stack high-water usage for both CPUs."
-          ]
-        },
-        {
-          "id": "2B",
-          "actions": [
-            "Shrink the reserved generated drawing workspace to its actual required size (currently at most 37 bytes) plus justified alignment/guard space.",
-            "Overlay only buffers with proven non-overlapping live intervals, including interrupts and commands that can wait for input.",
-            "Review FIFO, PF queues, text/block state, Kanji/external-font scratch, graphic scratch and editor reply buffers; preserve documented capacities.",
-            "Identify ROM-constant tables or redundant scratch storage that can replace RAM, accounting for ROM cost; do not move truly writable state to ROM."
-          ]
-        },
-        {
-          "id": "2C",
-          "actions": [
-            "Document byte savings individually, calculate worst-case peak workspace and protected external reservation budget, and add assembly-time layout assertions.",
-            "Produce a provisional final map for SUBOPT-3 and SUBOPT-4; no mandatory external relocation until SUBOPT-4."
-          ]
-        }
-      ],
-      "acceptance": [
-        "No simultaneous live-state overlaps or ROM/guest/shared-mailbox conflicts in the proposed map; verify addresses and lifetimes rather than relying on typical execution.",
-        "All current display regression tests pass, especially editor/PF/keyboard, clock NMI, light pen, block continuation, Kanji and generated-kernel integrity.",
-        "Report actual bytes recovered, stack high-water measurements or bounds and remaining PAINT budget."
-      ]
-    },
-    {
-      "id": "SUBOPT-3",
-      "title": "Reduce PAINT workspace without reducing correctness",
-      "status": "planned",
-      "depends_on": [
-        "SUBOPT-2"
-      ],
-      "goal": "Fit PAINT into the validated future workspace budget while preserving solid/tile boundary fills.",
-      "files": [
-        "roms/compatible/display6809.asm",
-        "tests/compatible_display.cpp"
-      ],
-      "tasks": [
-        {
-          "id": "3A",
-          "actions": [
-            "Quantify max pending seeds for existing comb, serpentine, disconnected runs and adversarial shapes; baseline uses 576 four-byte seeds, provisional relocated buffer fits only 173.",
-            "Evaluate a compact pending-run/seed representation and bounded scanline traversal with a correct low-memory recovery/rescan strategy if pending work exceeds capacity.",
-            "Check coordinate encoding: 640 columns require 10 bits and 400 rows require 9 bits; merely packing into 3 bytes yields only 230 entries in 692 bytes and does not by itself satisfy the existing comb workload.",
-            "Select the simplest representation/algorithm meeting the tested memory and performance bounds; document termination/progress argument and tile-fill corner cases before committing."
-          ]
-        },
-        {
-          "id": "3B",
-          "actions": [
-            "Implement the bounded traversal or representation, preserve existing boundary predicates, active planes, page/origin, clipping, solid and tile semantics, and byte-span acceleration where correct.",
-            "Handle resource exhaustion safely; do not silently discard pending seeds, loop indefinitely, overwrite the guest program or return success after an incomplete fill.",
-            "Keep generated drawing workspace and interrupts safe; preserve cache and guard invariants."
-          ]
-        },
-        {
-          "id": "3C",
-          "actions": [
-            "Retain the existing comb geometry and expected pixels; adapt only obsolete implementation-specific assertions to enforce equivalent or stronger bounds.",
-            "Add both 200/400-line tests, comb with more than 240 isolated seeds, winding regions, disconnected regions, edges, narrow channels, solid and tiled fill, inactive planes and repeated commands.",
-            "Measure peak workspace, correctness and drawing time against baseline."
-          ]
-        }
-      ],
-      "acceptance": [
-        "Existing comb and new adversarial fills complete and produce expected pixels under final workspace budget, or stage remains blocked; do not accept known $41 failure as normal.",
-        "No out-of-bounds writes or guard corruption; verify guest-reserved-range canaries and generated drawing kernel integrity.",
-        "Both CPU variants pass targeted and full regression suites; report performance and actual workspace requirement."
-      ]
-    },
-    {
-      "id": "SUBOPT-4",
-      "title": "Relocate private RAM and verify external program coexistence",
-      "status": "planned",
-      "depends_on": [
-        "SUBOPT-3"
-      ],
-      "goal": "Preserve guest-uploaded code/data through startup and normal display ROM activity.",
-      "files": [
-        "roms/compatible/display6809.asm",
-        "tests/compatible_display.cpp"
-      ],
-      "tasks": [
-        {
-          "id": "4A",
-          "actions": [
-            "Trace the tested tenk-a image using existing command $3F implementation and sub-CPU access tracing; identify transfer destinations, executed addresses, live guest state, stack/trampoline requirements and other ROM accesses.",
-            "Compare the stock ROM behavior where an authorized local ROM is available. Distinguish verified guest usage from conservative reservation and general FM-11 ABI assumptions.",
-            "Finalize protected intervals from evidence; evaluate other guest-uploaded programs rather than hard-coding a tenk-a signature."
-          ]
-        },
-        {
-          "id": "4B",
-          "actions": [
-            "Start from the proven relocation concept ($9800 direct page, persistent state in $9Axx, compact kernel at $97CA, provisional work area $9B4C..$9DFF), then revise as needed based on final measured layout.",
-            "Relocate equates, SETDP, DP initialization, hard-coded absolute operands, stack-related code, cached/generated code and pointers. Ensure reset initialization follows the documented RAM ownership lifecycle.",
-            "Add compile-time bounds and overlap assertions; ensure no subsequent mailbox or interrupt operation clobbers external program regions."
-          ]
-        },
-        {
-          "id": "4C",
-          "actions": [
-            "Update implementation-address-dependent tests via shared layout constants or symbols; do not weaken functional coverage.",
-            "Add a redistributable synthetic guest-upload test that installs and executes a small sub-CPU routine, checks data sentinels across representative ROM calls/interrupts and verifies execution remains correct.",
-            "Use supplied ni11l2mx.d77 locally to confirm boot reaches interactive shell, accepts input, displays output and scrolls, and survives repeated guest sub-CPU calls; test both MC6809 and HD6309 sub-CPU configurations."
-          ]
-        }
-      ],
-      "acceptance": [
-        "No confirmed guest live interval overlaps ROM-private allocations, including interrupt/stack use and generated code.",
-        "Synthetic upload test and complete existing regression suites pass for both CPU variants.",
-        "Tested tenk-a OS reaches working shell without black-screen failure, no guest binary or OS-specific emulator patch is required.",
-        "Record unverified hardware ABI assumptions and real hardware checks separately."
-      ]
-    },
-    {
-      "id": "SUBOPT-5",
-      "title": "Full compatibility and performance qualification",
-      "status": "planned",
-      "depends_on": [
-        "SUBOPT-4"
-      ],
-      "goal": "Confirm that the optimization and relocation preserve existing compatibility and performance before completion.",
-      "tasks": [
-        {
-          "id": "5A",
-          "actions": [
-            "Clean build both ROMs; run full CTest and available sanitizer configuration. Report exact test counts, failures and skipped tests.",
-            "Check ROM size, fixed ABI/metadata/vectors and final private RAM map, stack high-water, protected program ranges and PAINT peak workspace."
-          ]
-        },
-        {
-          "id": "5B",
-          "actions": [
-            "Run interactive OS tests: our NitrOS-9 L1/L2, tenk-a NitrOS-9 L2, Fujitsu OS-9, CP/M-80, CP/M 3 banked/nonbanked, CP/M-86 including Japanese edition, MS-DOS 2.11 including Japanese edition, F-BASIC and F-BASIC86 demos, FM-JWP, and FUZIX where available.",
-            "Exercise representative supported main CPU configurations and both sub-CPU configurations, strict/Fast and strict/Timed modes, speed=0 and normal speed, with appropriate disk media; compare stock ROM where available.",
-            "Check text/ANSI/native escape, Japanese characters, editor, keyboard IRQ/PF, timer/clock, light pen, drawing, symbol rendering, block transfer, PAINT and reset/reboot."
-          ]
-        },
-        {
-          "id": "5C",
-          "actions": [
-            "Compare baseline and optimized drawing times/cycle counts for both CPU variants at matching configuration: solid and patterned line, full/partial rectangle, point, Kanji, scaled/rotated symbols, solid/tile PAINT and F-BASIC demos.",
-            "Review reproducible slowdowns or correctness differences; preserve existing fast paths unless the user approves a documented trade-off.",
-            "Run the upstream emulator compatibility checks where practicable; label observed upstream limitations and untested physical-hardware behavior."
-          ]
-        },
-        {
-          "id": "5D",
-          "actions": [
-            "Document final changes, ROM free bytes, RAM savings and remaining risks; update plan status and request user acceptance.",
-            "Merge implementation only when directed by the user."
-          ]
-        }
-      ],
-      "acceptance": [
-        "All available automated tests pass without weakening expected behavior; manual tests and any unavailable configurations are explicitly recorded.",
-        "No unapproved regression in functionality, guest compatibility or meaningful drawing performance.",
-        "User accepts results before marking entire plan completed."
-      ]
+      "trigger": "Required implementation change cannot fit in the existing ROM budget; activate only after documenting the deficit and user approval."
     }
   ]
 }
