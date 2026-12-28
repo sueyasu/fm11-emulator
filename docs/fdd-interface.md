@@ -66,7 +66,7 @@ the application applies the configuration at machine creation.
 - The mini FDC is fixed MFM (DDEN grounded, 1 MHz, 250 kbit/s, 32 us/byte).
   Standard FD34 bit 6 selects FM (0, 250 kbit/s, 32 us/byte) or MFM (1,
   500 kbit/s, 16 us/byte). With hardware control enabled an ID with the
-  wrong density cannot be read or written; in timed mode the search times
+  wrong density cannot match a READ/WRITE SECTOR search; in timed mode it times
   out after five revolutions. READ ADDRESS uses the selected density and
   includes the MFM A1 sync bytes in its generated CRC.
 - D88 density bit 0x40 is retained per sector, including across reformatting
@@ -78,16 +78,22 @@ the application applies the configuration at machine creation.
   sizes (128/256/512/1024 bytes; N>=4 is rejected), sparse or
   unformatted tracks, ID C/H fields that differ from the physical
   position, and mixed density. The standard FM-11 2HD format (FM
-  26x128 boot track, MFM 8x1024 elsewhere) mounts and boots. Only
-  tracks exceeding physical media capacity are rejected. The ID
-  search matches R within the physical track under the head
-  (first physical match on duplicate R), READ ADDRESS/READ TRACK
-  report the recorded ID fields, and multi-sector commands end
-  with Record Not Found past the last present ID. RAW images keep
-  their known fixed layouts.
+  26x128 boot track, MFM 8x1024 elsewhere) mounts and boots.
+  Capacity checks include the respective FM/MFM byte times and
+  estimated per-sector overhead. Type II searches the physical
+  track under the head for a matching recorded C (Track Register)
+  and R (Sector Register), with optional H comparison. Timed
+  searches select the next eligible slot by rotational phase;
+  Fast selects the first eligible slot in file order. READ
+  ADDRESS/READ TRACK report each slot's recorded fields and data.
+  Multi-sector commands search for successive R values and end
+  with Record Not Found when the next ID cannot match. RAW images
+  keep their known fixed layouts.
 - WRITE TRACK parses the streamed FE/data fields generically and
   reformats a track to any geometry that fits the track at the
-  selected density (D88 media; raw media keep their fixed layout).
+  selected density (D77/D88 media; RAW media keep their fixed layout).
+  Unlike Type II, WRITE TRACK does not require old IDs to match DDEN:
+  it can change a D77/D88 track from FM to MFM or vice versa.
   The provisional
   formatter byte budget is 5450 for standard FM and 10900 for standard MFM
   (6400 for mini MFM); these retain the historical formatter approximation,
