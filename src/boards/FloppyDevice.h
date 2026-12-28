@@ -13,6 +13,28 @@
 // System-side floppy media and sector storage, independent of the CPU/DMAC.
 // The CPU boards retain only their FDC register and DMA-adapter behavior.
 class FloppyDevice {
+    struct Disk {
+        std::vector<BYTE> raw,d88;
+        bool compact2hd=false;
+        std::vector<std::size_t> offsets;
+        std::vector<unsigned> lengths;
+        std::vector<bool> mfm;
+        // Per-sector data address mark and D88 status byte (+7/+8):
+        // deleted mark, and 00 normal / A0 ID CRC / B0 data CRC /
+        // E0 ID mark missing / F0 data mark missing.
+        std::vector<bool> deleted;
+        std::vector<BYTE> sectorStatus;
+        // Mixed geometry: sectorsPerTrack/slotSize are the maxima
+        // over all tracks; slots are padded.  present/idC/idH/idR/idN
+        // describe the recorded ID fields in physical order; a slot
+        // is addressed by (physical track, position), and the FDC
+        // ID search matches idR within the track under the head.
+        std::vector<bool> present;
+        std::vector<BYTE> idC,idH,idR,idN;
+        unsigned tracks=0;
+        unsigned sectorsPerTrack=16,slotSize=256;
+        bool dirty=false;
+    };
 public:
     // Installed/removed under the Machine main-bus lock. Direct runtime
     // callers must hold that same lock (as for all controller state).
@@ -156,7 +178,8 @@ public:
     bool addressIdPresent(unsigned ch,unsigned track,unsigned side,unsigned sector,unsigned drive) const {
         const auto& disk=medium(ch,drive);
         if(disk.raw.empty() || track>=(ch?77u:40u) || !sector ||
-           sector>disk.sectorsPerTrack || !driveEnabled(ch) || !motorAvailable(ch))return false;
+           findSector(ch,track,side,sector,drive)<0 ||
+           !driveEnabled(ch) || !motorAvailable(ch))return false;
         if(hardwareControl_ && sectorMfm(ch,track,side,sector,drive)!=(ch?standardMfm():true))
             return false;
         return sectorMark(ch,track,side,sector,drive)!=0xe0;
@@ -200,27 +223,25 @@ public:
         fill(40,gap);fill(mfm?12:6,0);if(mfm)fill(3,0xc2);
         bytes.push_back(0xfc);fill(26,gap);
         if(track<(ch?77u:40u)) {
-            std::vector<unsigned> ids;
-            for(unsigned r=1;r<=disk.sectorsPerTrack;++r)ids.push_back(r);
             const auto base=(std::size_t(track)*2+(side&1))*disk.sectorsPerTrack;
-            if(!disk.d88.empty())std::sort(ids.begin(),ids.end(),[&](unsigned a,unsigned b){
-                return disk.offsets[base+a-1]<disk.offsets[base+b-1];
-            });
-            for(unsigned r:ids) {
+            for(unsigned i=0;i<disk.sectorsPerTrack;++i) {
+                const std::size_t idx=base+i;
+                if(idx>=disk.present.size() || !disk.present[idx])continue;
+                const unsigned r=disk.idR[idx];
                 if(sectorMfm(ch,track,side,r,drive)!=mfm)continue;
                 const auto mark=sectorMark(ch,track,side,r,drive);
                 const auto size=sectorLength(ch,track,side,r,drive);
                 if(mark!=0xe0) {
                     sync();const auto start=bytes.size();
-                    BYTE n=0;while(n<3 && (128u<<n)<size)++n;
-                    bytes.insert(bytes.end(),{0xfe,BYTE(track),BYTE(side),BYTE(r),n});
+                    bytes.insert(bytes.end(),{0xfe,disk.idC[idx],disk.idH[idx],
+                                              disk.idR[idx],disk.idN[idx]});
                     crc(start,mark==0xa0);
                 } else fill(mfm?22:13,gap);
                 fill(mfm?22:11,gap);
                 if(mark!=0xf0) {
                     sync();const auto start=bytes.size();
                     bytes.push_back(sectorDeleted(ch,track,side,r,drive)?0xf8:0xfb);
-                    const auto off=(base+r-1)*disk.slotSize;
+                    const auto off=idx*disk.slotSize;
                     bytes.insert(bytes.end(),disk.raw.begin()+off,disk.raw.begin()+off+size);
                     crc(start,mark==0xb0);
                 } else fill(unsigned(size)+1,gap);
@@ -253,8 +274,6 @@ public:
         if(address || readTrack)t.track=track=headTrack(ch,drive);
         const auto rev=revolutionNanoseconds(ch);
         const auto& disk=medium(ch,drive);
-        const unsigned n=disk.sectorsPerTrack;
-        const auto lead=rev/64;
         const bool writing=(command&0xe0)==0xa0;
         const std::uint64_t settle=(command&4)?(ch?15000000ULL:30000000ULL):0;
         const auto spinup=!ch && hardwareControl_?miniSpinupNs_:0;
@@ -277,10 +296,16 @@ public:
             // Choose the nearest present ID after the head-load delay.
             chosen=0;
             auto best=rev+1;
-            for(unsigned r=1;r<=n;++r)if(addressIdPresent(ch,track,side,r,drive)) {
-                const auto id=(std::uint64_t(r-1)*rev/n+lead)%rev;
+            for(unsigned i=0;i<disk.sectorsPerTrack;++i) {
+                const std::size_t idx=(std::size_t(track)*2+(side&1))*
+                    disk.sectorsPerTrack+i;
+                if(idx>=disk.present.size() || !disk.present[idx])continue;
+                const unsigned r=disk.idR[idx];
+                if(addressIdPresent(ch,track,side,r,drive)) {
+                const auto id=sectorPhase(ch,track,side,r,drive,rev);
                 const auto distance=(id+rev-phase)%rev;
                 if(distance<best){best=distance;chosen=r;}
+                }
             }
         }
         t.addressSector=chosen;
@@ -304,8 +329,7 @@ public:
             t.found=true;
             t.result=address?(sectorMark(ch,track,side,chosen,drive)==0xa0?0x08:0):
                 writing?0:sectorReadStatus(ch,track,side,chosen,drive);
-            const auto count=std::uint64_t(disk.sectorsPerTrack);
-            const auto idPhase=((std::uint64_t(chosen-1)*rev)/count+rev/64)%rev;
+            const auto idPhase=sectorPhase(ch,track,side,chosen,drive,rev);
             // Rotation is frozen during mini spinup, then advances.
             const auto search=wait0+(idPhase+rev-phase)%rev;
             const auto bytes=address?6:sectorLength(ch,track,side,chosen,drive);
@@ -313,8 +337,11 @@ public:
             // mode uses DDEN (fixed MFM on the mini card) / FD34 bit 6.
             const auto bitrate=hardwareControl_?
                 (ch && sectorMfm(ch,track,side,chosen,drive)?500000ULL:250000ULL):
-                ((ch==1 && track==0 && side==0 && disk.sectorsPerTrack==26 &&
-                  (address || bytes==128))?250000ULL:(ch?500000ULL:250000ULL));
+                ((ch==1 && (!sectorMfm(ch,track,side,chosen,drive) ||
+                  (track==0 && side==0 &&
+                   trackSectorCount(ch,track,side,drive)==26 &&
+                   (address || bytes==128))))?
+                  250000ULL:(ch?500000ULL:250000ULL));
             const auto transfer=(std::uint64_t(bytes)*8*1000000000ULL+bitrate-1)/bitrate;
             t.remainingNs=search;
             t.bytePeriodNs=1000000000ULL*8/bitrate;
@@ -441,8 +468,19 @@ public:
     bool formatDensityAllowed(unsigned ch,unsigned track,unsigned side,unsigned drive) const {
         if(!hardwareControl_)return true;
         if(!mediaReady(ch,drive))return false;
-        return !ch || standardMfm()!=
-            (medium(ch,drive).slotSize==256 && track==0 && side==0);
+        if(!ch)return true;
+        // Strict mode: the DDEN density must match the track's
+        // recorded density (an unformatted track may be formatted
+        // at either density).
+        const auto& disk=medium(ch,drive);
+        const std::size_t base=(std::size_t(track)*2+(side&1))*
+            disk.sectorsPerTrack;
+        for(unsigned i=0;i<disk.sectorsPerTrack;++i) {
+            const std::size_t idx=base+i;
+            if(idx<disk.present.size() && disk.present[idx])
+                return standardMfm()==disk.mfm[idx];
+        }
+        return true;
     }
     unsigned trackSlotBudget(unsigned ch) const {
         return hardwareControl_?physicalTrackLength(ch):trackWriteLength(ch);
@@ -842,6 +880,51 @@ public:
     unsigned sectorsPerTrack(unsigned channel,unsigned drive=0) const {
         return channel<2 && drive<4?medium(channel,drive).sectorsPerTrack:0;
     }
+    // Slot index of the first recorded ID with R==sector on the
+    // physical track, or -1.  Duplicate R: first physical match,
+    // like the real ID search.
+    long findSector(unsigned channel,unsigned track,unsigned side,
+                    unsigned sector,unsigned drive=0) const {
+        if(channel>1 || drive>3 || !sector)return -1;
+        const auto& disk=medium(channel,drive);
+        if(track>=(channel?77u:40u))return -1;
+        const std::size_t base=(std::size_t(track)*2+(side&1))*disk.sectorsPerTrack;
+        for(unsigned i=0;i<disk.sectorsPerTrack;++i) {
+            const std::size_t idx=base+i;
+            if(idx<disk.present.size() && disk.present[idx] &&
+               disk.idR[idx]==sector)return long(idx);
+        }
+        return -1;
+    }
+    bool sectorPresent(unsigned channel,unsigned track,unsigned side,
+                       unsigned sector,unsigned drive=0) const {
+        return findSector(channel,track,side,sector,drive)>=0;
+    }
+    unsigned trackSectorCount(unsigned channel,unsigned track,unsigned side,
+                              unsigned drive=0) const {
+        if(channel>1 || drive>3 || track>=(channel?77u:40u))return 0;
+        const auto& disk=medium(channel,drive);
+        const std::size_t base=(std::size_t(track)*2+(side&1))*disk.sectorsPerTrack;
+        unsigned count=0;
+        for(unsigned i=0;i<disk.sectorsPerTrack;++i)
+            if(base+i<disk.present.size() && disk.present[base+i])++count;
+        return count;
+    }
+    // Rotational phase of a recorded ID: physical position within
+    // the track divided by the track's sector count.
+    std::uint64_t sectorPhase(unsigned channel,unsigned track,unsigned side,
+                              unsigned sector,unsigned drive,
+                              std::uint64_t rev) const {
+        const long idx=findSector(channel,track,side,sector,drive);
+        const unsigned count=trackSectorCount(channel,track,side,drive);
+        if(idx<0 || !count)return rev/64;
+        const auto& disk=medium(channel,drive);
+        const std::size_t base=(std::size_t(track)*2+(side&1))*disk.sectorsPerTrack;
+        unsigned position=0;
+        for(std::size_t i=base;i<std::size_t(idx);++i)
+            if(disk.present[i])++position;
+        return (std::uint64_t(position)*rev/count+rev/64)%rev;
+    }
     // D88 header byte 1Ah, bit 4 is the physical write-protect flag.
     bool writeProtected(unsigned ch,unsigned drive) const {
         if(ch>1 || drive>3)return false;
@@ -904,6 +987,23 @@ public:
         if(commandWake_)commandWake_();
         return aborted;
     }
+    // Fill present/ID records for a uniform geometry.  The native
+    // 2HD boot track (track 0 side 0) records FM 128-byte sectors.
+    static void initUniformIds(Disk& disk,unsigned tracks) {
+        disk.tracks=tracks;
+        const std::size_t total=std::size_t(tracks)*2*disk.sectorsPerTrack;
+        disk.present.assign(total,true);
+        disk.idC.assign(total,0);disk.idH.assign(total,0);
+        disk.idR.assign(total,0);disk.idN.assign(total,0);
+        for(unsigned t=0;t<tracks*2;++t)
+            for(unsigned i=0;i<disk.sectorsPerTrack;++i) {
+                const std::size_t idx=std::size_t(t)*disk.sectorsPerTrack+i;
+                disk.idC[idx]=BYTE(t/2);disk.idH[idx]=BYTE(t&1);
+                disk.idR[idx]=BYTE(i+1);
+                const unsigned len=disk.lengths[idx];
+                disk.idN[idx]=BYTE(len==128?0:len==256?1:len==512?2:3);
+            }
+    }
     void load2d(const std::vector<BYTE>& raw,unsigned drive=0) {
         if(drive>3)throw std::invalid_argument("2D drive must be 0..3");
         if(raw.size()!=40u*2*16*256)
@@ -920,6 +1020,7 @@ public:
         disk.mfm.assign(disk.offsets.size(),true);
         disk.deleted.assign(disk.offsets.size(),false);
         disk.sectorStatus.assign(disk.offsets.size(),0);
+        initUniformIds(disk,40);
         disk.dirty=false;
         sampleForceReady(0);
         if(commandWake_)commandWake_();
@@ -956,6 +1057,7 @@ public:
         if(compact)std::fill_n(disk.mfm.begin(),26,false);
         disk.deleted.assign(disk.offsets.size(),false);
         disk.sectorStatus.assign(disk.offsets.size(),0);
+        initUniformIds(disk,77);
         disk.dirty=false;
         sampleForceReady(1);
         if(commandWake_)commandWake_();
@@ -966,6 +1068,89 @@ public:
     void loadD882hd(const std::vector<BYTE>& d88,unsigned drive=0) {
         loadD88Medium(d88,drive,true);
     }
+    // One recorded sector, used by the D88 loader and WRITE TRACK.
+    struct SectorRecord {
+        BYTE c=0,h=0,r=0,n=0;
+        unsigned length=0;
+        bool mfm=true,deleted=false;
+        BYTE status=0;
+        std::size_t d88Offset=0;
+        std::vector<BYTE> data;
+    };
+    // Physical track capacity in bytes at the recorded density,
+    // including per-sector ID/data overhead.  Images that cannot
+    // fit on real media are rejected; everything else is accepted.
+    static bool trackFits(bool is2hd,const std::vector<SectorRecord>& records) {
+        unsigned used=0;
+        for(const auto& rec:records)
+            used+=rec.length+(rec.mfm?80u:60u);
+        const bool anyMfm=std::any_of(records.begin(),records.end(),
+                                      [](const SectorRecord& r){return r.mfm;});
+        const unsigned capacity=is2hd?(anyMfm?10416u:5208u)
+                                     :(anyMfm?6250u:3125u);
+        return used<=capacity;
+    }
+    // Publish per-track records as the medium, padding slots to the
+    // maximum sector count/size.  Caller handles persistence.
+    static void publishRecords(Disk& disk,unsigned tracks,
+                               const std::vector<std::vector<SectorRecord>>& perTrack) {
+        unsigned maxSectors=1,maxSlot=128;
+        for(const auto& track:perTrack) {
+            maxSectors=std::max(maxSectors,unsigned(track.size()));
+            for(const auto& rec:track)maxSlot=std::max(maxSlot,rec.length);
+        }
+        disk.tracks=tracks;
+        disk.sectorsPerTrack=maxSectors;
+        disk.slotSize=maxSlot;
+        const std::size_t total=std::size_t(tracks)*2*maxSectors;
+        disk.raw.assign(total*maxSlot,0);
+        disk.offsets.assign(total,0);
+        disk.lengths.assign(total,maxSlot);
+        disk.mfm.assign(total,true);
+        disk.deleted.assign(total,false);
+        disk.sectorStatus.assign(total,0);
+        disk.present.assign(total,false);
+        disk.idC.assign(total,0);disk.idH.assign(total,0);
+        disk.idR.assign(total,0);disk.idN.assign(total,0);
+        for(unsigned t=0;t<tracks*2 && t<perTrack.size();++t)
+            for(unsigned i=0;i<perTrack[t].size();++i) {
+                const auto& rec=perTrack[t][i];
+                const std::size_t idx=std::size_t(t)*maxSectors+i;
+                disk.present[idx]=true;
+                disk.idC[idx]=rec.c;disk.idH[idx]=rec.h;
+                disk.idR[idx]=rec.r;disk.idN[idx]=rec.n;
+                disk.lengths[idx]=rec.length;
+                disk.mfm[idx]=rec.mfm;
+                disk.deleted[idx]=rec.deleted;
+                disk.sectorStatus[idx]=rec.status;
+                disk.offsets[idx]=rec.d88Offset;
+                std::copy(rec.data.begin(),rec.data.end(),
+                          disk.raw.begin()+idx*maxSlot);
+            }
+    }
+    // Extract the current medium as per-track records (for format).
+    static std::vector<std::vector<SectorRecord>> extractRecords(const Disk& disk) {
+        std::vector<std::vector<SectorRecord>> perTrack(
+            std::size_t(disk.tracks)*2);
+        for(unsigned t=0;t<disk.tracks*2;++t)
+            for(unsigned i=0;i<disk.sectorsPerTrack;++i) {
+                const std::size_t idx=std::size_t(t)*disk.sectorsPerTrack+i;
+                if(idx>=disk.present.size() || !disk.present[idx])continue;
+                SectorRecord rec;
+                rec.c=disk.idC[idx];rec.h=disk.idH[idx];
+                rec.r=disk.idR[idx];rec.n=disk.idN[idx];
+                rec.length=disk.lengths[idx];
+                rec.mfm=disk.mfm[idx];
+                rec.deleted=disk.deleted[idx];
+                rec.status=disk.sectorStatus[idx];
+                rec.d88Offset=disk.offsets[idx];
+                const std::size_t pos=idx*disk.slotSize;
+                rec.data.assign(disk.raw.begin()+pos,
+                                disk.raw.begin()+pos+rec.length);
+                perTrack[t].push_back(std::move(rec));
+            }
+        return perTrack;
+    }
     void loadD88Medium(const std::vector<BYTE>& d88,unsigned drive,bool is2hd) {
         if(drive>3)throw std::invalid_argument("D88 drive must be 0..3");
         // D88 header: 0x2B0 bytes, 164 little-endian track offsets.
@@ -973,7 +1158,6 @@ public:
         const unsigned tracks=is2hd?77:40;
         // D88 defines 00h=2D, 10h=2DD, 20h=2HD.  FM-11's
         // 40x2x16x256 Mini-FDC geometry is also commonly tagged 10h.
-        // Preserve the strict physical CHRN check below for both labels.
         if(d88.size()<headerSize)
             throw std::invalid_argument("D88 header is truncated");
         auto le16=[&](std::size_t offset)->unsigned {
@@ -991,83 +1175,61 @@ public:
                     (d88[0x1b]!=0x00 && d88[0x1b]!=0x10))
             throw std::invalid_argument(is2hd?"D88 is not a 2HD disk image":
                                              "D88 is not a 2D/2DD disk image");
-        // Identify geometry from the C0/H0 track header, not the physical
-        // order of records in the file. DITT may start with sector 2.
-        // The full CHRN/length/uniqueness checks below remain mandatory.
-        bool native2hd=false;
-        if(is2hd) {
-            const auto bootTrack=le32(0x20);
-            if(bootTrack<headerSize || bootTrack>d88.size()-16)
-                throw std::invalid_argument("D88 boot track offset out of range");
-            native2hd=le16(bootTrack+4)==26 &&
-                d88[bootTrack+3]==0 && le16(bootTrack+14)==128;
-        }
-        const unsigned sectorsPerTrack=is2hd?(native2hd?26:8):16;
-        const unsigned sectorSize=is2hd?(native2hd?256:1024):256;
-        std::vector<BYTE> raw(std::size_t(tracks)*2*sectorsPerTrack*sectorSize);
-        std::vector<bool> seen(std::size_t(tracks)*2*sectorsPerTrack);
-        std::vector<std::size_t> offsets(seen.size());
-        std::vector<unsigned> lengths(seen.size(),sectorSize);
-        std::vector<bool> mfm(seen.size(),true);
-        std::vector<bool> deleted(seen.size(),false);
-        std::vector<BYTE> sectorStatus(seen.size(),0);
+        // Accept any per-track geometry real hardware could read:
+        // mixed sector sizes/counts, sparse tracks, ID C/H that
+        // differ from the physical position, mixed density.
+        // Sector sizes above 1024 (N>=4) are rejected for now.
+        std::vector<std::vector<SectorRecord>> perTrack(tracks*2);
         for(unsigned trackIndex=0;trackIndex<tracks*2;++trackIndex) {
             const auto trackStart=le32(0x20+trackIndex*4);
-            if(!trackStart)continue;
+            if(!trackStart)continue; // unformatted track
             if(trackStart<headerSize || trackStart>d88.size()-16)
                 throw std::invalid_argument("D88 track offset out of range");
             std::size_t cursor=trackStart;
             const auto sectors=le16(cursor+4);
-            if(sectors==0 || sectors>256)
+            if(sectors==0 || sectors>64)
                 throw std::invalid_argument("D88 sector count is invalid");
             for(unsigned i=0;i<sectors;++i) {
                 if(cursor>d88.size()-16)
                     throw std::invalid_argument("D88 sector header is truncated");
-                const unsigned c=d88[cursor],side=d88[cursor+1];
-                const unsigned sector=d88[cursor+2],n=d88[cursor+3];
-                const unsigned count=le16(cursor+4),length=le16(cursor+14);
-                const unsigned expectedSize=(native2hd && trackIndex==0)?128:sectorSize;
-                const unsigned expectedN=expectedSize==128?0:expectedSize==256?1:3;
-                if(count!=sectors || sectors!=sectorsPerTrack ||
-                   c!=trackIndex/2 || side!=trackIndex%2 ||
-                   sector<1 || sector>sectorsPerTrack ||
-                   n!=expectedN || length!=expectedSize || !(d88[cursor+8]==0 || d88[cursor+8]==0x10 || d88[cursor+8]==0xa0 ||
-                     d88[cursor+8]==0xb0 || d88[cursor+8]==0xe0 || d88[cursor+8]==0xf0))
-                    throw std::invalid_argument(is2hd?
-                        "D88 sector layout is not FM-11 2HD":
-                        "D88 sector layout is not FM-11 2D");
-                const bool sectorIsMfm=(d88[cursor+6]&0x40)==0;
-                cursor+=16;
-                if(length>d88.size()-cursor)
-                    throw std::invalid_argument("D88 sector data is truncated");
-                const auto idx=(std::size_t(c)*2+side)*sectorsPerTrack+(sector-1);
-                if(seen[idx])throw std::invalid_argument("D88 has duplicate sector IDs");
-                seen[idx]=true;
-                offsets[idx]=cursor;
-                lengths[idx]=length;
-                mfm[idx]=sectorIsMfm;
+                SectorRecord rec;
+                rec.c=d88[cursor];rec.h=d88[cursor+1];
+                rec.r=d88[cursor+2];rec.n=d88[cursor+3];
+                const unsigned count=le16(cursor+4);
+                rec.length=le16(cursor+14);
+                if(count!=sectors || !rec.r || rec.n>3 ||
+                   rec.length!=(128u<<rec.n) ||
+                   !(d88[cursor+8]==0 || d88[cursor+8]==0x10 ||
+                     d88[cursor+8]==0xa0 || d88[cursor+8]==0xb0 ||
+                     d88[cursor+8]==0xe0 || d88[cursor+8]==0xf0))
+                    throw std::invalid_argument(
+                        "D88 sector layout is not supported");
+                rec.mfm=(d88[cursor+6]&0x40)==0;
                 // +7 bit4 is the deleted-mark flag; some writers use
                 // status +8=10h for the same thing instead.
-                deleted[idx]=(d88[cursor-9]&0x10)!=0 || d88[cursor-8]==0x10;
-                sectorStatus[idx]=d88[cursor-8]==0x10?0:d88[cursor-8];
-                std::copy_n(d88.begin()+cursor,length,raw.begin()+idx*sectorSize);
-                cursor+=length;
+                rec.deleted=(d88[cursor+7]&0x10)!=0 || d88[cursor+8]==0x10;
+                rec.status=d88[cursor+8]==0x10?0:d88[cursor+8];
+                cursor+=16;
+                if(rec.length>d88.size()-cursor)
+                    throw std::invalid_argument("D88 sector data is truncated");
+                rec.d88Offset=cursor;
+                rec.data.assign(d88.begin()+cursor,
+                                d88.begin()+cursor+rec.length);
+                cursor+=rec.length;
+                perTrack[trackIndex].push_back(std::move(rec));
             }
+            if(!trackFits(is2hd,perTrack[trackIndex]))
+                throw std::invalid_argument(
+                    "D88 track exceeds physical media capacity");
         }
-        for(bool present:seen)
-            if(!present)
-                throw std::invalid_argument(is2hd?
-                    "D88 is missing an FM-11 2HD sector":
-                    "D88 is missing an FM-11 2D sector");
-        if(is2hd)load2hd(raw,drive);
-        else load2d(raw,drive);
+        cancelMediaWork(is2hd?1:0,drive);
         auto& disk=is2hd?media2hd_[drive]:media2d_[drive];
+        disk.compact2hd=false;
+        publishRecords(disk,tracks,perTrack);
         disk.d88=d88;
-        disk.offsets=std::move(offsets);
-        disk.lengths=std::move(lengths);
-        disk.mfm=std::move(mfm);
-        disk.deleted=std::move(deleted);
-        disk.sectorStatus=std::move(sectorStatus);
+        disk.dirty=false;
+        sampleForceReady(is2hd?1:0);
+        if(commandWake_)commandWake_();
     }
 
     // Decode WD17xx WRITE TRACK fields: zero sync, FE C/H/R/N F7
@@ -1080,123 +1242,119 @@ public:
                      const std::vector<BYTE>& stream) {
         if(channel>1 || drive>3 || side>1)return false;
         auto& disk=medium(channel,drive);
-        if(writeProtected(channel,drive) || disk.raw.empty() || track>=(channel==0?40u:77u))return false;
-        const unsigned sectors=disk.sectorsPerTrack;
-        const unsigned size=(channel==1 && disk.slotSize==256 && track==0 && side==0)
-                           ?128:disk.slotSize;
-        if(size!=128 && size!=256 && size!=1024)return false;
-        const bool formatMfm=!(channel==1 && size==128);
-        // Only the known FM-11 geometries can be serialized by the current
-        // RAW/D88 backend. Do not silently format an unsupported density.
+        if(writeProtected(channel,drive) || disk.raw.empty() ||
+           track>=(channel==0?40u:77u))return false;
+        // The track is rewritten at the DDEN density.  Legacy mode
+        // keeps the historical rule: FM only for the native 2HD
+        // boot track geometry, MFM elsewhere.
+        const bool formatMfm=hardwareControl_?
+            (channel?standardMfm():true):
+            !(channel==1 && track==0 && side==0 &&
+              trackSectorCount(channel,track,side,drive)==26 &&
+              sectorLength(channel,track,side,1,drive)==128);
         if(hardwareControl_ && (!mediaReady(channel,drive) ||
-            (channel && standardMfm()!=formatMfm)))return false;
-        const BYTE n=size==128?0:size==256?1:3;
-        std::vector<std::vector<BYTE>> payloads(sectors);
-        std::vector<bool> seen(sectors,false),marks(sectors,false);
-        unsigned found=0;
+            !formatDensityAllowed(channel,track,side,drive)))return false;
+        // Parse every FE address field and its data field, whatever
+        // the sector size (128..1024) and count, like the real
+        // controller writing what the CPU streams.
+        std::vector<SectorRecord> records;
         for(std::size_t i=0;i+5<stream.size();) {
-            // The controller's address-mark sequence uses FE as a
-            // special byte after sync; no CRC bytes are present in
-            // the CPU's format stream (F7 requests CRC generation).
             if(stream[i]!=0xfe) {++i;continue;}
-            if(stream[i+1]!=track || stream[i+2]!=side ||
-               stream[i+3]<1 || stream[i+3]>sectors || stream[i+4]!=n ||
-               stream[i+5]!=0xf7) {++i;continue;}
-            const unsigned id=stream[i+3]-1;
-            if(seen[id])return false;
+            const BYTE c=stream[i+1],h=stream[i+2],r=stream[i+3],n=stream[i+4];
+            if(stream[i+5]==0xf7 && (!r || n>3))return false;
+            if(!r || n>3 || stream[i+5]!=0xf7) {++i;continue;}
+            const unsigned size=128u<<n;
             std::size_t mark=i+6;
-            // Seek the data mark, stopping before another address field.
             while(mark<stream.size() && stream[mark]!=0xfb &&
                   stream[mark]!=0xf8 && stream[mark]!=0xf9 &&
                   stream[mark]!=0xfa && stream[mark]!=0xfe)++mark;
             if(mark>=stream.size() || stream[mark]==0xfe ||
                mark+1+size>=stream.size() || stream[mark+1+size]!=0xf7)
                 {++i;continue;}
-            payloads[id].assign(stream.begin()+mark+1,stream.begin()+mark+1+size);
-            if(hardwareControl_)for(auto& byte:payloads[id]) {
-                // F7 expands into two CRC bytes, so a literal F7 in a
-                // fixed-length data field cannot be represented here.
-                if(byte==0xf7)return false;
-                if(formatMfm && byte==0xf5)byte=0xa1;
-                else if(formatMfm && byte==0xf6)byte=0xc2;
+            SectorRecord rec;
+            rec.c=c;rec.h=h;rec.r=r;rec.n=n;rec.length=size;
+            rec.mfm=formatMfm;
+            rec.deleted=stream[mark]!=0xfb;
+            rec.data.assign(stream.begin()+mark+1,
+                            stream.begin()+mark+1+size);
+            if(hardwareControl_) {
+                bool bad=false;
+                for(auto& byte:rec.data) {
+                    // F7 expands into two CRC bytes, so a literal F7
+                    // in a fixed-length data field cannot be
+                    // represented here.
+                    if(byte==0xf7)bad=true;
+                    if(formatMfm && byte==0xf5)byte=0xa1;
+                    else if(formatMfm && byte==0xf6)byte=0xc2;
+                }
+                if(bad)return false;
             }
-            marks[id]=stream[mark]!=0xfb; // F8 deleted data mark
-            seen[id]=true;
-            ++found;
+            records.push_back(std::move(rec));
             i=mark+2+size;
         }
-        if(found!=sectors)return false;
-        auto newRaw=disk.raw;
-        const std::size_t trackBase=(std::size_t(track)*2+side)*sectors;
-        for(unsigned id=0;id<sectors;++id) {
-            const std::size_t pos=(trackBase+id)*disk.slotSize;
-            std::fill_n(newRaw.begin()+pos,disk.slotSize,BYTE(0xe5));
-            std::copy(payloads[id].begin(),payloads[id].end(),newRaw.begin()+pos);
-        }
-
-        auto newLengths=disk.lengths;
-        auto newMfm=disk.mfm;
-        auto newDeleted=disk.deleted;
-        auto newStatus=disk.sectorStatus;
-        if(newDeleted.size()!=disk.lengths.size())
-            newDeleted.assign(disk.lengths.size(),false);
-        if(newStatus.size()!=disk.lengths.size())
-            newStatus.assign(disk.lengths.size(),0);
-        for(unsigned id=0;id<sectors;++id) {
-            newLengths[trackBase+id]=size;newMfm[trackBase+id]=formatMfm;
-            newDeleted[trackBase+id]=marks[id];
-            newStatus[trackBase+id]=0; // fresh ID/data CRCs
-        }
+        if(records.empty() || records.size()>64)return false;
+        if(!trackFits(channel==1,records))return false;
+        auto perTrack=extractRecords(disk);
+        perTrack[std::size_t(track)*2+side]=records;
+        Disk newDisk=disk;
+        publishRecords(newDisk,disk.tracks,perTrack);
         std::vector<BYTE> newD88;
-        std::vector<std::size_t> newOffsets=disk.offsets;
         if(!disk.d88.empty()) {
-            // Regenerate the whole container: reformatting may change
-            // physical sector sizes and consequently all track offsets.
+            // Regenerate the whole container from per-track records:
+            // reformatting may change sizes and all track offsets.
             newD88.assign(disk.d88.begin(),disk.d88.begin()+0x2b0);
-            const unsigned tracks=channel==0?40:77;
             auto put16=[&](std::size_t off,unsigned val) {
                 newD88[off]=BYTE(val);newD88[off+1]=BYTE(val>>8);
             };
             auto put32=[&](std::size_t off,std::uint32_t val) {
                 for(unsigned k=0;k<4;++k)newD88[off+k]=BYTE(val>>(8*k));
             };
-            for(unsigned t=0;t<tracks*2;++t) {
+            for(unsigned t=0;t<disk.tracks*2;++t) {
+                if(perTrack[t].empty()) {
+                    put32(0x20+4*t,0);
+                    continue;
+                }
                 put32(0x20+4*t,std::uint32_t(newD88.size()));
-                for(unsigned id=0;id<sectors;++id) {
-                    const std::size_t idx=std::size_t(t)*sectors+id;
-                    const unsigned len=newLengths[idx];
+                for(auto& rec:perTrack[t]) {
                     const auto header=newD88.size();
                     newD88.resize(header+16,0);
-                    newD88[header]=BYTE(t/2);
-                    newD88[header+1]=BYTE(t&1);
-                    newD88[header+2]=BYTE(id+1);
-                    newD88[header+3]=BYTE(len==128?0:len==256?1:3);
-                    newD88[header+6]=BYTE(newMfm[idx]?0:0x40);
-                    newD88[header+7]=newDeleted[idx]?0x10:0;
-                    newD88[header+8]=newStatus[idx];
-                    put16(header+4,sectors);
-                    put16(header+14,len);
-                    newOffsets[idx]=newD88.size();
-                    const std::size_t pos=idx*disk.slotSize;
-                    newD88.insert(newD88.end(),newRaw.begin()+pos,newRaw.begin()+pos+len);
+                    newD88[header]=rec.c;
+                    newD88[header+1]=rec.h;
+                    newD88[header+2]=rec.r;
+                    newD88[header+3]=rec.n;
+                    newD88[header+6]=BYTE(rec.mfm?0:0x40);
+                    newD88[header+7]=rec.deleted?0x10:0;
+                    newD88[header+8]=rec.status;
+                    put16(header+4,unsigned(perTrack[t].size()));
+                    put16(header+14,rec.length);
+                    rec.d88Offset=newD88.size();
+                    newD88.insert(newD88.end(),rec.data.begin(),rec.data.end());
                 }
             }
             put32(0x1c,std::uint32_t(newD88.size()));
+            // Refresh offsets in the published medium.
+            publishRecords(newDisk,disk.tracks,perTrack);
+            newDisk.d88=newD88;
+        } else {
+            // Raw media have a fixed layout; a geometry-changing
+            // format cannot be persisted there.
+            if(newDisk.sectorsPerTrack!=disk.sectorsPerTrack ||
+               newDisk.slotSize!=disk.slotSize ||
+               newDisk.raw.size()!=disk.raw.size())return false;
+            if(disk.compact2hd) {
+                // Compact raw only represents the native geometry.
+                if(records.size()!=26 ||
+                   records[0].length!=(track==0 && side==0?128u:256u))
+                    return false;
+            }
         }
-        // Persist the complete (possibly resized) D88 before publishing
-        // the format to the running machine. For RAW, size stays fixed.
         std::vector<BYTE> packed;
-        if(disk.compact2hd)packed=packCompact2hd(newRaw);
-        const auto& output=disk.compact2hd?packed:(newD88.empty()?newRaw:newD88);
+        if(disk.compact2hd)packed=packCompact2hd(newDisk.raw);
+        const auto& output=disk.compact2hd?packed:
+            (newD88.empty()?newDisk.raw:newD88);
         if(imageWriter_ && !imageWriter_(channel,drive,output))return false;
-        disk.raw=std::move(newRaw);
-        disk.d88=std::move(newD88);
-        disk.lengths=std::move(newLengths);
-        disk.mfm=std::move(newMfm);
-        disk.deleted=std::move(newDeleted);
-        disk.sectorStatus=std::move(newStatus);
-        disk.offsets=std::move(newOffsets);
-        disk.dirty=true;
+        newDisk.dirty=true;
+        disk=std::move(newDisk);
         return true;
     }
 
@@ -1207,13 +1365,14 @@ public:
                           seek_[channel][drive].head!=track))return false;
         const auto& disk=medium(channel,drive);
         const unsigned tracks=channel==0?40:77;
-        if(disk.raw.empty() || track>=tracks || sector<1 ||
-           sector>disk.sectorsPerTrack)return false;
+        if(disk.raw.empty() || track>=tracks || sector<1)return false;
+        const long found=findSector(channel,track,side,sector,drive);
+        if(found<0)return false;
         if(hardwareControl_ && (!motorAvailable(channel) ||
             !driveEnabled(channel) ||
             sectorMfm(channel,track,side,sector,drive)!=(channel?standardMfm():true)))
             return false;
-        const auto idx=(std::size_t(track)*2+(side&1))*disk.sectorsPerTrack+(sector-1);
+        const auto idx=std::size_t(found);
         // An ID with a bad CRC (A0) or no ID address mark (E0) can
         // never match the search, for reads or writes alike.
         const BYTE mark=idStatus(channel,drive,idx);
@@ -1232,14 +1391,17 @@ public:
                        unsigned sector,unsigned drive=0) const {
         const auto& disk=medium(channel,drive);
         if(!sector)return false;
-        const auto idx=(std::size_t(track)*2+(side&1))*disk.sectorsPerTrack+sector-1;
+        const long found=findSector(channel,track,side,sector,drive);
+        if(found<0)return false;
+        const auto idx=std::size_t(found);
         return idx<disk.deleted.size() && disk.deleted[idx];
     }
     BYTE sectorMark(unsigned channel,unsigned track,unsigned side,
                     unsigned sector,unsigned drive=0) const {
-        const auto& disk=medium(channel,drive);
         if(!sector)return 0;
-        const auto idx=(std::size_t(track)*2+(side&1))*disk.sectorsPerTrack+sector-1;
+        const long found=findSector(channel,track,side,sector,drive);
+        if(found<0)return 0;
+        const auto idx=std::size_t(found);
         return idStatus(channel,drive,idx);
     }
     // Completion status of a successful READ SECTOR data phase:
@@ -1267,7 +1429,8 @@ public:
             sectorMfm(channel,head,side,1,drive)==(channel?standardMfm():true))) {
             const auto base=(std::size_t(head)*2+(side&1))*disk.sectorsPerTrack;
             for(unsigned i=0;i<disk.sectorsPerTrack;++i)
-                if(idStatus(channel,drive,base+i)==0xa0)status|=0x08;
+                if(base+i<disk.present.size() && disk.present[base+i] &&
+                   idStatus(channel,drive,base+i)==0xa0)status|=0x08;
         }
         (void)track;(void)sector;
         return status;
@@ -1290,14 +1453,17 @@ public:
     bool sectorMfm(unsigned channel,unsigned track,unsigned side,unsigned sector,unsigned drive=0) const {
         const auto& disk=medium(channel,drive);
         if(!sector)return true;
-        const auto idx=(std::size_t(track)*2+(side&1))*disk.sectorsPerTrack+sector-1;
+        const long found=findSector(channel,track,side,sector,drive);
+        if(found<0)return true;
+        const auto idx=std::size_t(found);
         return idx>=disk.mfm.size() || disk.mfm[idx];
     }
     std::size_t sectorLength(unsigned channel,unsigned track=0,unsigned side=0,
                              unsigned sector=1,unsigned drive=0) const {
         const auto& disk=medium(channel,drive);
-        const std::size_t idx=(std::size_t(track)*2+(side&1))*disk.sectorsPerTrack+
-                              (sector-1);
+        const long found=findSector(channel,track,side,sector,drive);
+        if(found<0)return disk.slotSize;
+        const auto idx=std::size_t(found);
         return idx<disk.lengths.size()?disk.lengths[idx]:disk.slotSize;
     }
     BYTE read(unsigned channel,std::size_t offset,unsigned drive=0) const {
@@ -1536,12 +1702,17 @@ public:
         t=TransferState{};t.drive=drive;
         if(!sector && typeII_[channel].pending)sector=typeII_[channel].addressSector;
         if(!sector && !typeII_[channel].pending) {
-            const auto n=medium(channel,drive).sectorsPerTrack;
+            const auto& disk=medium(channel,drive);
             const auto rev=revolutionNanoseconds(channel);
             const auto phase=rotationNs_[channel][drive];
             auto best=rev+1;
-            for(unsigned r=1;r<=n;++r)if(addressIdPresent(channel,track,side,r,drive)) {
-                const auto id=(std::uint64_t(r-1)*rev/n+rev/64)%rev;
+            for(unsigned i=0;i<disk.sectorsPerTrack;++i) {
+                const std::size_t idx=(std::size_t(track)*2+(side&1))*
+                    disk.sectorsPerTrack+i;
+                if(idx>=disk.present.size() || !disk.present[idx])continue;
+                const unsigned r=disk.idR[idx];
+                if(!addressIdPresent(channel,track,side,r,drive))continue;
+                const auto id=sectorPhase(channel,track,side,r,drive,rev);
                 const auto distance=(id+rev-phase)%rev;
                 if(distance<best){best=distance;sector=r;}
             }
@@ -1554,11 +1725,14 @@ public:
             t.status=failure==0x80?BYTE(0x80):BYTE(0x10);
             return false;
         }
-        const auto len=sectorLength(channel,track,side,sector,drive);
-        BYTE n=0;while(n<3 && (128u<<n)<len)++n;
-        t.buffer[0]=BYTE(track);t.buffer[1]=BYTE(side);
-        t.buffer[2]=BYTE(sector);t.buffer[3]=n;
-        const BYTE field[]={0xfe,BYTE(track),BYTE(side),BYTE(sector),n};
+        const long found=findSector(channel,track,side,sector,drive);
+        const auto& disk=medium(channel,drive);
+        const BYTE idC=found>=0?disk.idC[std::size_t(found)]:BYTE(track);
+        const BYTE idH=found>=0?disk.idH[std::size_t(found)]:BYTE(side);
+        const BYTE idN=found>=0?disk.idN[std::size_t(found)]:0;
+        t.buffer[0]=idC;t.buffer[1]=idH;
+        t.buffer[2]=BYTE(sector);t.buffer[3]=idN;
+        const BYTE field[]={0xfe,idC,idH,BYTE(sector),idN};
         const bool bad=sectorMark(channel,track,side,sector,drive)==0xa0;
         const auto crc=trackCrc(field,5,hardwareControl_ && sectorMfm(channel,track,side,sector,drive))^(bad?1:0);
         t.buffer[4]=BYTE(crc>>8);t.buffer[5]=BYTE(crc);
@@ -1742,14 +1916,19 @@ private:
                 std::uint64_t wait=5*rev;
                 if(driveEnabled(ch) && mediaReady(ch,drive) && s.head==tr && !disk.raw.empty() &&
                    s.head<(ch?77u:40u)) {
+                    const unsigned vcount=trackSectorCount(ch,s.head,s.side,drive);
+                    unsigned vpos=0;
                     for(unsigned i=0;i<disk.sectorsPerTrack;++i) {
                         const auto idx=(std::size_t(s.head)*2+s.side)*disk.sectorsPerTrack+i;
+                        if(idx>=disk.present.size() || !disk.present[idx])continue;
+                        ++vpos;
                         if(hardwareControl_ && disk.mfm[idx]!=(ch?standardMfm():true))continue;
                         const BYTE mark=idStatus(ch,drive,idx);
                         if(mark==0xa0) {crc=true;continue;}
                         if(mark==0xe0)continue; // no ID mark to encounter
                         valid=true;
-                        const auto phase=(std::uint64_t(i)*rev/disk.sectorsPerTrack+rev/64)%rev;
+                        const auto phase=(std::uint64_t(vpos-1)*rev/
+                            (vcount?vcount:1)+rev/64)%rev;
                         wait=std::min(wait,(phase+rev-rotationNs_[ch][drive])%rev);
                     }
                 }
@@ -1841,20 +2020,6 @@ private:
         packed.insert(packed.end(),raw.begin()+26*256,raw.end());
         return packed;
     }
-    struct Disk {
-        std::vector<BYTE> raw,d88;
-        bool compact2hd=false;
-        std::vector<std::size_t> offsets;
-        std::vector<unsigned> lengths;
-        std::vector<bool> mfm;
-        // Per-sector data address mark and D88 status byte (+7/+8):
-        // deleted mark, and 00 normal / A0 ID CRC / B0 data CRC /
-        // E0 ID mark missing / F0 data mark missing.
-        std::vector<bool> deleted;
-        std::vector<BYTE> sectorStatus;
-        unsigned sectorsPerTrack=16,slotSize=256;
-        bool dirty=false;
-    };
     Disk& medium(unsigned channel,unsigned drive) {
         return channel==0?media2d_.at(drive):media2hd_.at(drive);
     }

@@ -103,9 +103,11 @@ int main() {
     put32(padded,0x1c,static_cast<unsigned>(padded.size()));
     hd->loadD882hd(padded);
     auto invalid=ditt;
-    invalid[first+2]=3; // duplicate ID, missing sector 2
-    try {hd->loadD882hd(invalid);return 12;}
-    catch(const std::invalid_argument&) {}
+    invalid[first+2]=3; // duplicate ID, missing sector 2: accepted,
+    // ID search finds the first physical match like real hardware.
+    hd->loadD882hd(invalid);
+    if(hd->sectorPresent(1,0,0,2,0) || !hd->sectorPresent(1,0,0,3,0))
+        return 12;
     hd->loadD882hd(ditt);
     Main6809Board hdBoard;
     hdBoard.setFloppyDevice(hd);

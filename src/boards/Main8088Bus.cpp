@@ -61,7 +61,8 @@ void Main8088Bus::completePioIfDone(unsigned channel)
        (result&~((pioCommand_[channel]&0x20)?0:0x20))==0) {
         const unsigned next=unsigned(floppy_->registerValue(base+2))+1;
         floppy_->writeRegister(base+2,BYTE(next));
-        if(next<=floppy_->sectorsPerTrack(channel,pioDrive_[channel]) &&
+        if(floppy_->sectorPresent(channel,pioTrack_[channel],
+                pioSide_[channel],next,pioDrive_[channel]) &&
            floppy_->beginSector(channel,pioTrack_[channel],
                 pioSide_[channel],next,pioDrive_[channel],
                 (pioCommand_[channel]&0x20)!=0,pioCommand_[channel])) {
@@ -70,7 +71,8 @@ void Main8088Bus::completePioIfDone(unsigned channel)
         }
         pioPending_[channel]=false;
         floppy_->writeRegister(base,
-            next>floppy_->sectorsPerTrack(channel,pioDrive_[channel])?
+            !floppy_->sectorPresent(channel,pioTrack_[channel],
+                pioSide_[channel],next,pioDrive_[channel])?
                 floppy_->typeIIFailureStatus(channel,pioDrive_[channel],
                     pioTrack_[channel],pioSide_[channel],next):
                 floppy_->transferStatus(channel));

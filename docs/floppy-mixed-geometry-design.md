@@ -1,6 +1,6 @@
 # Floppy mixed-geometry design
 
-Status: design, 2026-12-28. Not yet implemented.
+Status: implemented 2026-12-28 on fdc-mixed-geometry. N>=4 rejected.
 
 ## Problem
 

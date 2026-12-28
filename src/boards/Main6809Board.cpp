@@ -776,14 +776,18 @@ BYTE Main6809Board::readIoUnobserved(WORD address)
                 if(fastMultiPio_[1] && (result&~0x20)==0) {
                     attempted=true;
                     floppy_->registerLatch(0x32)=BYTE(next);
-                    continued=next<=floppy_->sectorsPerTrack(1,
+                    continued=floppy_->sectorPresent(1,
+                           floppy_->registerLatch(0x31),
+                           floppy_->registerLatch(0x34)&1,next,
                            floppy_->registerLatch(0x35)&3) &&
                         floppy_->beginSector(1,floppy_->registerLatch(0x31),
                            floppy_->registerLatch(0x34)&1,next,
                            floppy_->registerLatch(0x35)&3,false,
                            fastMultiCommand_[1]);
                     if(continued)floppy_->registerLatch(0x30)=0x03;
-                    else if(next>floppy_->sectorsPerTrack(1,
+                    else if(!floppy_->sectorPresent(1,
+                           floppy_->registerLatch(0x31),
+                           floppy_->registerLatch(0x34)&1,next,
                            floppy_->registerLatch(0x35)&3))
                         floppy_->transferError(1,floppy_->typeIIFailureStatus(
                             1,floppy_->registerLatch(0x35)&3,
@@ -869,7 +873,8 @@ BYTE Main6809Board::readIoUnobserved(WORD address)
                (floppy_->registerLatch(0x18)&~0x20)==0) {
                 const unsigned next=unsigned(floppy_->registerValue(0x1a))+1;
                 floppy_->writeRegister(0x1a,BYTE(next));
-                if(next<=floppy_->sectorsPerTrack(0,
+                if(floppy_->sectorPresent(0,floppy_->registerValue(0x19),
+                       floppy_->registerValue(0x1c)&1,next,
                        floppy_->registerValue(0x1d)&3)) {
                     if(floppy_->beginSector(0,floppy_->registerValue(0x19),
                          floppy_->registerValue(0x1c)&1,next,
@@ -1326,14 +1331,18 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
                 bool continued=false;
                 if(floppy_->transferStatus(1)==0 && fastMultiPio_[1]) {
                     floppy_->registerLatch(0x32)=BYTE(next);
-                    continued=next<=floppy_->sectorsPerTrack(1,
+                    continued=floppy_->sectorPresent(1,
+                           floppy_->registerLatch(0x31),
+                           floppy_->registerLatch(0x34)&1,next,
                            floppy_->registerLatch(0x35)&3) &&
                         floppy_->beginSector(1,floppy_->registerLatch(0x31),
                            floppy_->registerLatch(0x34)&1,next,
                            floppy_->registerLatch(0x35)&3,true,
                            fastMultiCommand_[1]);
                     if(continued)floppy_->registerLatch(0x30)=0x03;
-                    else if(next>floppy_->sectorsPerTrack(1,
+                    else if(!floppy_->sectorPresent(1,
+                           floppy_->registerLatch(0x31),
+                           floppy_->registerLatch(0x34)&1,next,
                            floppy_->registerLatch(0x35)&3))
                         floppy_->transferError(1,floppy_->typeIIFailureStatus(
                             1,floppy_->registerLatch(0x35)&3,
@@ -1580,7 +1589,8 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
                 if(fastMultiPio_[0]) {
                     const unsigned next=unsigned(floppy_->registerValue(0x1a))+1;
                     floppy_->writeRegister(0x1a,BYTE(next));
-                    if(next<=floppy_->sectorsPerTrack(0,
+                    if(floppy_->sectorPresent(0,floppy_->registerValue(0x19),
+                           floppy_->registerValue(0x1c)&1,next,
                            floppy_->registerValue(0x1d)&3)) {
                         if(floppy_->beginSector(0,floppy_->registerValue(0x19),
                               floppy_->registerValue(0x1c)&1,next,
