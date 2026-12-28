@@ -1,0 +1,443 @@
+{
+  "schema_version": 1,
+  "stage": "SUBOPT-3",
+  "base_commit": "01644cff4fc32b33a157d237477068e721a457d9",
+  "status": "implementation_validated_locally_user_regression_pending",
+  "scope": "Change only PAINT work-area management/traversal; preserve horizontal span, solid/tile, boundary, active planes, page and mailbox ABI. No address relocation or guest-specific treatment.",
+  "workspace": {
+    "notation": "All intervals half-open; hexadecimal values",
+    "before": {
+      "reserved_bytes": 2304,
+      "layout": [
+        "$9500",
+        "$9E00"
+      ],
+      "algorithm": "576 * 4-byte seed stack",
+      "observed_comb_span_lower_bound_bytes": 1912
+    },
+    "after": {
+      "reserved_bytes": 800,
+      "layout": [
+        "$9500",
+        "$9820"
+      ],
+      "occupied_bytes": 771,
+      "unused_reserved_bytes": 29,
+      "bitmap_bytes": 747,
+      "bitmap_count": 9,
+      "bitmap_stride": 83,
+      "bitmap_range": [
+        "$9500",
+        "$97EB"
+      ],
+      "header_bytes_per_bitmap": 3,
+      "bitset_bytes_per_bitmap": 80,
+      "tile_cache_bytes": 24,
+      "tile_cache_range": [
+        "$97EB",
+        "$9803"
+      ],
+      "new_unassigned_range": [
+        "$9820",
+        "$9E00"
+      ],
+      "recovered_reserved_bytes": 1504,
+      "reduced_working_bytes_from_2304": 1533,
+      "former_paintsp": "No longer used by PAINT; its overlapping block/SYMBOL slots remain live. No additional fixed-state bytes counted as recovered."
+    },
+    "shared_work_users": "Existing 320-byte editor upper bound, 80-byte line/copy and block predicates retained. PAINT uses exclusive foreground workspace. No alias with interrupt state, kernel or CPU stack.",
+    "provisional_subopt4_target": {
+      "foreground_range": [
+        "$9C40",
+        "$9F60"
+      ],
+      "budget_bytes": 800,
+      "paint_range": [
+        "$9C40",
+        "$9F43"
+      ],
+      "bitmap_range": [
+        "$9C40",
+        "$9F2B"
+      ],
+      "tile_cache_range": [
+        "$9F2B",
+        "$9F43"
+      ],
+      "spare_range": [
+        "$9F43",
+        "$9F60"
+      ],
+      "note": "Design only. Guest coexistence verification, DP/S relocation and canaries over actual guest intervals belong to SUBOPT-4."
+    }
+  },
+  "algorithm": {
+    "representation": "Binary hierarchy of horizontal cuts in a logical 640x512 screen; actual valid height 200/400. Root split 256, child delta 128, until odd-row cuts. Each live depth owns one 640-bit map, nonempty-byte count, circular scan cursor and union of target sides.",
+    "queue": "Only overlapping open runs in adjacent scanlines generate crossings. max(source_y,target_y) is the cut; least significant set bit selects depth. x/8 and x%8 select exact byte/bit. A set bit cannot overflow; repeated requests coalesce. No LIFO capacity failure or spill area.",
+    "drain": "Descend child containing the seed; leaf performs original un-clipped whole horizontal span. Drain the current cut by removing one bit and visiting requested side(s), then repeat until empty before returning. Clear all maps once per command. A completed child leaves its map empty, allowing its sibling to reuse the same depth slots.",
+    "direction_union_safety": "If mixed directions are pending, either endpoint of a recorded crossing is safe to visit: it was reached by a previous changed span or was open in an overlapping neighbor. Recheck boundaries before processing. A reached endpoint is now blocked (solid/boundary tile) or belongs to a matching tile span; it cannot trigger new work merely from revisiting.",
+    "tile_cache": "Four entries keyed by y modulo 4, six bytes each: y+1 (zero invalid), left,right. Remember completed or initially matching spans of >=8 pixels. Skip seed or whole overlapping neighbor interval only if it lies within a completed span. A current open span cannot expand beyond a previously completed span because tile writes never modify blocked pixels or turn a blocked pixel open; all writes use fixed absolute phase. Cache is cleared each command. Misses always use original comparisons.",
+    "termination": "For each original maximal open horizontal run, a changing first visit writes the whole span to its fixed solid/tile target, and enumerates all adjacent open runs; an already matching tile span produces no crossings. Later open subruns cannot expand (blocked pixels are never changed) and already match. Each changed span therefore makes permanent progress on at least one active pixel; at most 640*400 pixel changes, each enqueues finitely many crossings. A request with no changes enqueues none. Each depth drains its requests; no geometry-dependent storage allocation or capacity check required.",
+    "bounds": "Valid cut row is 1..399; lowbit yields one of nine levels. Valid x 0..639 indexes one of 80 bytes. Header count equals number of nonzero bytes, hence <=80; circular scan begins only with nonzero count. Assembler checks 747-byte bitmap extent and total <=800. S-stack frames bounded by 9 cut levels; old 336-byte stack reservation unchanged.",
+    "stock_semantics": "Existing paint_open, predicate normalization, span discovery, fast_rectangle solid and absolute-phase tile drawing retained. Starting on a boundary or already matching full tile span remains no-op. PAINT is exclusive foreground; handlers do not use maps/cache."
+  },
+  "measurements": {
+    "rom_payload_end_before": {
+      "6809": "$EE61",
+      "6309": "$EE63"
+    },
+    "rom_payload_end_after": {
+      "6809": "$EFC3",
+      "6309": "$EFC5"
+    },
+    "rom_payload_growth_bytes": 354,
+    "rom_available_after_bytes": {
+      "6809": 29,
+      "6309": 27
+    },
+    "rom_image_bytes_each": 20480,
+    "stack_reserved_bytes": 336,
+    "observed_stack_high_water_bytes": {
+      "6809": 104,
+      "6309": 106
+    },
+    "stack_note": "Deterministic whole compatible_display suite, instruction-boundary sampling. Both guards intact; not an exhaustive formal interrupt/guest stack bound.",
+    "performance_method": "Same independent pixel-oracle test harness and emulator core objects; deterministic main6809 2 MHz and display CPU 2 MHz, accumulate Machine::lastExecutionCycles() while servicing the command, divide by 2000 for emulated ms. Also count sub CPU instructions. Baseline SUBOPT-2 uses same cases, omitting only obsolete new allocation checks, and continues after status $41. Failed command time is not comparable.",
+    "performance": {
+      "comb-480": {
+        "6809": {
+          "before": {
+            "sub_instructions": 265679,
+            "emulated_ms": 545.497,
+            "status": 0
+          },
+          "after": {
+            "sub_instructions": 308953,
+            "emulated_ms": 632.826,
+            "status": 0
+          },
+          "time_change_percent": 16.01
+        },
+        "6309": {
+          "before": {
+            "sub_instructions": 255036,
+            "emulated_ms": 446.073,
+            "status": 0
+          },
+          "after": {
+            "sub_instructions": 298484,
+            "emulated_ms": 519.684,
+            "status": 0
+          },
+          "time_change_percent": 16.5
+        }
+      },
+      "comb-638-200": {
+        "6809": {
+          "before": {
+            "sub_instructions": 98169,
+            "emulated_ms": 212.393,
+            "status": 65
+          },
+          "after": {
+            "sub_instructions": 393104,
+            "emulated_ms": 794.265,
+            "status": 0
+          },
+          "time_change_percent": null
+        },
+        "6309": {
+          "before": {
+            "sub_instructions": 96682,
+            "emulated_ms": 175.802,
+            "status": 65
+          },
+          "after": {
+            "sub_instructions": 379452,
+            "emulated_ms": 652.278,
+            "status": 0
+          },
+          "time_change_percent": null
+        }
+      },
+      "tile-comb-638-200": {
+        "6809": {
+          "before": {
+            "sub_instructions": 100877,
+            "emulated_ms": 215.915,
+            "status": 65
+          },
+          "after": {
+            "sub_instructions": 1188312,
+            "emulated_ms": 2201.62,
+            "status": 0
+          },
+          "time_change_percent": null
+        },
+        "6309": {
+          "before": {
+            "sub_instructions": 99324,
+            "emulated_ms": 179.423,
+            "status": 65
+          },
+          "after": {
+            "sub_instructions": 1167617,
+            "emulated_ms": 1845.73,
+            "status": 0
+          },
+          "time_change_percent": null
+        }
+      },
+      "winding-200": {
+        "6809": {
+          "before": {
+            "sub_instructions": 352752,
+            "emulated_ms": 713.229,
+            "status": 0
+          },
+          "after": {
+            "sub_instructions": 386805,
+            "emulated_ms": 789.712,
+            "status": 0
+          },
+          "time_change_percent": 10.72
+        },
+        "6309": {
+          "before": {
+            "sub_instructions": 341333,
+            "emulated_ms": 588.241,
+            "status": 0
+          },
+          "after": {
+            "sub_instructions": 375337,
+            "emulated_ms": 653.346,
+            "status": 0
+          },
+          "time_change_percent": 11.07
+        }
+      },
+      "comb-638-400": {
+        "6809": {
+          "before": {
+            "sub_instructions": 98180,
+            "emulated_ms": 212.417,
+            "status": 65
+          },
+          "after": {
+            "sub_instructions": 394724,
+            "emulated_ms": 796.732,
+            "status": 0
+          },
+          "time_change_percent": null
+        },
+        "6309": {
+          "before": {
+            "sub_instructions": 96683,
+            "emulated_ms": 175.803,
+            "status": 65
+          },
+          "after": {
+            "sub_instructions": 381072,
+            "emulated_ms": 654.417,
+            "status": 0
+          },
+          "time_change_percent": null
+        }
+      },
+      "tile-comb-638-400": {
+        "6809": {
+          "before": {
+            "sub_instructions": 103525,
+            "emulated_ms": 219.846,
+            "status": 65
+          },
+          "after": {
+            "sub_instructions": 1773907,
+            "emulated_ms": 3093.45,
+            "status": 0
+          },
+          "time_change_percent": null
+        },
+        "6309": {
+          "before": {
+            "sub_instructions": 102011,
+            "emulated_ms": 182.877,
+            "status": 65
+          },
+          "after": {
+            "sub_instructions": 1753067,
+            "emulated_ms": 2610.55,
+            "status": 0
+          },
+          "time_change_percent": null
+        }
+      },
+      "winding-400": {
+        "6809": {
+          "before": {
+            "sub_instructions": 705978,
+            "emulated_ms": 1427.36,
+            "status": 0
+          },
+          "after": {
+            "sub_instructions": 771817,
+            "emulated_ms": 1574.57,
+            "status": 0
+          },
+          "time_change_percent": 10.31
+        },
+        "6309": {
+          "before": {
+            "sub_instructions": 683154,
+            "emulated_ms": 1177.32,
+            "status": 0
+          },
+          "after": {
+            "sub_instructions": 748935,
+            "emulated_ms": 1302.6,
+            "status": 0
+          },
+          "time_change_percent": 10.64
+        }
+      },
+      "irregular-inactive-plane": {
+        "6809": {
+          "before": {
+            "sub_instructions": 1621566,
+            "emulated_ms": 3369.32,
+            "status": 0
+          },
+          "after": {
+            "sub_instructions": 1927472,
+            "emulated_ms": 3989.92,
+            "status": 0
+          },
+          "time_change_percent": 18.42
+        },
+        "6309": {
+          "before": {
+            "sub_instructions": 1559634,
+            "emulated_ms": 2743.04,
+            "status": 0
+          },
+          "after": {
+            "sub_instructions": 1860801,
+            "emulated_ms": 3270.61,
+            "status": 0
+          },
+          "time_change_percent": 19.23
+        }
+      },
+      "solid-256x80": {
+        "6809": {
+          "before": {
+            "sub_instructions": 863597,
+            "emulated_ms": 1742.64,
+            "status": 0
+          },
+          "after": {
+            "sub_instructions": 877164,
+            "emulated_ms": 1779.06,
+            "status": 0
+          },
+          "time_change_percent": 2.09
+        },
+        "6309": {
+          "before": {
+            "sub_instructions": 837697,
+            "emulated_ms": 1438.18,
+            "status": 0
+          },
+          "after": {
+            "sub_instructions": 851264,
+            "emulated_ms": 1467.82,
+            "status": 0
+          },
+          "time_change_percent": 2.06
+        }
+      },
+      "tile-256x80": {
+        "6809": {
+          "before": {
+            "sub_instructions": 1392828,
+            "emulated_ms": 2801.02,
+            "status": 0
+          },
+          "after": {
+            "sub_instructions": 719605,
+            "emulated_ms": 1447.82,
+            "status": 0
+          },
+          "time_change_percent": -48.31
+        },
+        "6309": {
+          "before": {
+            "sub_instructions": 1355765,
+            "emulated_ms": 2318.96,
+            "status": 0
+          },
+          "after": {
+            "sub_instructions": 701110,
+            "emulated_ms": 1202.34,
+            "status": 0
+          },
+          "time_change_percent": -48.15
+        }
+      },
+      "tile-boundary-color": {
+        "6809": {
+          "before": {
+            "sub_instructions": 108765,
+            "emulated_ms": 232.545,
+            "status": 65
+          },
+          "after": {
+            "sub_instructions": 727467,
+            "emulated_ms": 1460.98,
+            "status": 0
+          },
+          "time_change_percent": null
+        },
+        "6309": {
+          "before": {
+            "sub_instructions": 106886,
+            "emulated_ms": 192.98,
+            "status": 65
+          },
+          "after": {
+            "sub_instructions": 709011,
+            "emulated_ms": 1214.23,
+            "status": 0
+          },
+          "time_change_percent": null
+        }
+      }
+    }
+  },
+  "validation": {
+    "compatible_display_6809": "pass",
+    "compatible_display_6309": "pass",
+    "display_lightpen_6809": "pass",
+    "display_lightpen_6309": "pass",
+    "assembler_6809_6309": "pass",
+    "full_CTest": "not run; no complete current checkout configured in execution environment",
+    "manual_OS": "pending user validation",
+    "actual_guest_relocation": "not done; SUBOPT-4",
+    "new_cases": [
+      "638-pixel comb with 319 isolated crossing runs in 200 and 400 lines, solid and tile",
+      "full-height winding one-pixel connectors and disconnected channel",
+      "irregular maze with inactive planes and existing fill-color barriers",
+      "256x80 solid/tile rectangle",
+      "tile containing explicit boundary color",
+      "matching starting tile span must not propagate",
+      "repeat tile no-op, all pixel planes checked",
+      "771-byte bound canaries, drained maps, generated kernel, stack guards"
+    ],
+    "ASan_UBSan_6809_6309": "pass with detect_leaks=0 due to execution environment ptrace restriction",
+    "paint_bounds": "747 bytes of interface state drained; tail beyond 771 bytes retains sentinel; actual guest addresses not relocated"
+  },
+  "implementation_commits": [
+    "ea3f65c8178f5473a9ce2bdf4afbba85bfbacad2",
+    "1cf4c311bf45ce2e717e0e17172ce0d263df727b"
+  ]
+}
