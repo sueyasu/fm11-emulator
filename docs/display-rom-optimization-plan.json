@@ -23,7 +23,7 @@
     }
   },
   "status": "in_progress",
-  "next_step": "SUBOPT-3",
+  "next_step": "SUBOPT-5",
   "status_values": [
     "planned",
     "in_progress",
@@ -665,7 +665,7 @@
     {
       "id": "SUBOPT-3",
       "title": "Reduce PAINT workspace without reducing correctness",
-      "status": "awaiting_user_validation",
+      "status": "completed",
       "depends_on": [
         "SUBOPT-2"
       ],
@@ -796,7 +796,7 @@
             "result": "747 bytes of interface state drained; tail beyond 771 bytes retains sentinel; actual guest addresses not relocated"
           }
         ],
-        "manual_validation": "Await full CTest and independent OS/demos including solid/tile PAINT on compatible ROM. Do not advance to SUBOPT-4 until user validation.",
+        "manual_validation": "User confirmed F-BASIC demo PAINT works correctly and authorized SUBOPT-4 (2026-12-28).",
         "remaining_issues": [
           "Actual guest-safe relocation is still SUBOPT-4; current addresses continue to overlap tenk-a guest uploads.",
           "ROM margin now 29 bytes MC6809 / 27 bytes HD6309; relocation may recover direct-page bytes, or may need optional SUBOPT-1 if an actual deficit is measured.",
@@ -809,7 +809,7 @@
     {
       "id": "SUBOPT-4",
       "title": "Relocate private RAM and verify external program coexistence",
-      "status": "planned",
+      "status": "awaiting_user_validation",
       "depends_on": [
         "SUBOPT-3"
       ],
@@ -869,6 +869,116 @@
           ]
         ],
         "qualification": "Candidate placement only; must relocate and verify actual guest accesses during SUBOPT-4."
+      },
+      "result": {
+        "implementation_commits": [],
+        "work_area_map": {
+          "guest_protected": [
+            [
+              "$9000",
+              "$97CA"
+            ],
+            [
+              "$9B00",
+              "$9B4C"
+            ]
+          ],
+          "drawing_kernel": [
+            "$97CA",
+            "$97F2"
+          ],
+          "direct_page": [
+            "$9800",
+            "$9900"
+          ],
+          "fast_rectangle_state": [
+            "$9900",
+            "$9919"
+          ],
+          "raw_fifo": [
+            "$9920",
+            "$99A0"
+          ],
+          "stack_guard": [
+            "$99A0",
+            "$99B0"
+          ],
+          "cpu_stack": [
+            "$99B0",
+            "$9B00"
+          ],
+          "persistent_pf_console": [
+            "$9B4C",
+            "$9C40"
+          ],
+          "foreground_workspace": [
+            "$9C40",
+            "$9F60"
+          ],
+          "trampoline_reserved": [
+            "$9F60",
+            "$9F80"
+          ],
+          "mailbox": [
+            "$9F80",
+            "$A000"
+          ]
+        },
+        "measured_rom_bytes": {
+          "payload_end": {
+            "mc6809": "$EF34",
+            "hd6309": "$EF36"
+          },
+          "available_after": {
+            "mc6809": 172,
+            "hd6309": 170
+          },
+          "note": "Relocation recovered ROM bytes: line/page/timer state moved into the DP page tail, so references use direct-page addressing."
+        },
+        "measured_ram_bytes": {
+          "foreground_reserved": 800,
+          "paint_working": 771,
+          "stack_reserved": 336,
+          "guest_protected_bytes": 2070
+        },
+        "stack_high_water_bytes": {
+          "mc6809": 102,
+          "hd6309": 102,
+          "scope": "Deterministic compatible_display suite including synthetic guest upload; guard intact."
+        },
+        "guest_protected_intervals": [
+          [
+            "$9000",
+            "$97CA"
+          ],
+          [
+            "$9B00",
+            "$9B4C"
+          ]
+        ],
+        "stock_comparison": "Final layout keeps both conservative guest intervals free of firmware allocations, unlike stock conditional scratch use overlapping uploaded code during some graphics operations. No claim of universal free RAM: intervals are evidence-based for the tested guest plus guard gaps.",
+        "test_results": [
+          {
+            "name": "compatible_display MC6809 and HD6309, including guest-interval canaries over the whole suite and synthetic 3Fh upload/call across console, PAINT, PF and keyboard commands",
+            "result": "pass"
+          },
+          {
+            "name": "full CTest",
+            "result": "pass, 278 tests (SDL frontend not built in this environment)"
+          },
+          {
+            "name": "tenk-a ni11l2mx.d77 headless boot, MC6809 and HD6309 sub CPU",
+            "result": "pass: reaches NitrOS-9 Level 2 banner and Time ? prompt; uploaded code executes at $90C0..$9508. Keyboard input to the shell was not verified headlessly (host key injection did not reach the guest in the deterministic harness, with stock ROM either); awaiting user GUI validation."
+          }
+        ],
+        "manual_validation": "Await user validation: tenk-a interactive shell input/scrolling and repeated guest calls in the GUI, plus OS/demo regression. Do not advance to SUBOPT-5 until user validation.",
+        "remaining_issues": [
+          "HD6309 firmware now stays in emulation mode like the stock ROM: native mode stalled the tenk-a upload even when guest calls themselves were switched to emulation mode. 6309 instructions remain available; native-mode speed is given up for guest coexistence.",
+          "pf_table is no longer 16-byte aligned ($9B4C); PF slot rounding/comparison now compute relative to pf_table.",
+          "Reset clears only firmware-owned RAM ($97CA..$9B00 and $9B4C..$9F80); guest intervals are untouched even at reset.",
+          "Real-hardware ABI assumptions and arbitrary guest compatibility remain unverified."
+        ],
+        "rom_capacity_blocker": false
       }
     },
     {
