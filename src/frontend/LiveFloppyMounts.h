@@ -3,6 +3,7 @@
 #include "HostImageSync.h"
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -74,12 +75,25 @@ public:
             std::vector<BYTE> bytes(std::istreambuf_iterator<char>{stream},
                                     std::istreambuf_iterator<char>{});
             if(stream.bad())throw std::runtime_error("cannot finish reading floppy image: "+path);
+            // A variable-geometry D88 may have exactly a known RAW
+            // size, either initially or after WRITE TRACK. Explicit
+            // container extensions or a matching container header take
+            // precedence over the RAW size heuristic. Never fall back
+            // to RAW if a recognized container fails validation.
+            auto ext=std::filesystem::path(path).extension().string();
+            std::transform(ext.begin(),ext.end(),ext.begin(),
+                           [](unsigned char c){return char(std::tolower(c));});
+            const bool containerExtension=ext==".d88" || ext==".d77";
+            const bool containerHeader=bytes.size()>=0x2b0 &&
+                (bytes[0x1b]==0 || bytes[0x1b]==0x10 || bytes[0x1b]==0x20) &&
+                FloppyDevice::d88Le32(bytes,0x1c)==bytes.size();
+            const bool container=containerExtension || containerHeader;
             // Validate geometry completely without modifying the live FDC.
             if(ch==0) {
-                if(bytes.size()==40u*2*16*256)candidate.load2d(bytes,drive);
+                if(!container && bytes.size()==40u*2*16*256)candidate.load2d(bytes,drive);
                 else candidate.loadD88(bytes,drive);
             } else {
-                if(FloppyDevice::isRaw2hdSize(bytes.size()))candidate.load2hd(bytes,drive);
+                if(!container && FloppyDevice::isRaw2hdSize(bytes.size()))candidate.load2hd(bytes,drive);
                 else candidate.loadD882hd(bytes,drive);
             }
             newImage=sync_.open(path);
