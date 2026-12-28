@@ -1,6 +1,7 @@
 # Floppy mixed-geometry design
 
-Status: implemented 2026-12-28 on fdc-mixed-geometry. N>=4 rejected.
+Status: mixed geometry implemented 2026-12-28; GEOM-1 persistence
+qualification added 2026-12-29. N>=4 rejected.
 
 ## Problem
 
@@ -107,12 +108,13 @@ limitation, not a policy restriction.
   accepted and recorded as-is), total capacity fits the track at
   the current DDEN density, data field lengths match N.
 - Replace the physical track's sector list with the formatted set;
-  regenerate the D88 container from per-track records (the current
-  regeneration already rewrites the whole container).
-- For raw media, formatting to a different geometry than the raw
-  layout cannot be persisted; keep rejecting geometry-changing
-  formats on raw media (same-geometry formats still work). D88
-  media accept any geometry that fits.
+  replace only those records in the D88 container and adjust the
+  track table and cached sector offsets (GEOM-1).
+- For RAW media, validate the target track against the implicit
+  layout, including every C/H/R/N, length and density. Require
+  all expected IDs exactly once and normal data marks. Canonicalize
+  the physical order by R (RAW cannot represent interleave).
+  D88 media accept any supported geometry that fits.
 
 ## Timing and search
 
@@ -166,3 +168,47 @@ limitation, not a policy restriction.
 4. WRITE TRACK generic format + D88 regeneration; format a mixed
    track and read it back; capacity rejection tests.
 5. Frontend mount error messages; docs (fdd-interface.md) update.
+
+## GEOM-1: container integrity and RAW persistence
+
+The format restrictions below concern storage fidelity, not MB8877A
+ID matching or timing. GEOM-2 handles controller search and density
+behavior separately.
+
+- RAW: the 40-cylinder 2D layout and the three existing 77-cylinder
+  2HD layouts remain supported. The padded 26x256 RAW layout has
+  implicit 256-byte MFM sectors, including the first track; the
+  compact layout can represent its FM 26x128 boot side. A format
+  that cannot be serialized in the current RAW layout fails with
+  Write Fault before calling the host writer. Formatting the same
+  IDs in interleaved order is accepted, but data is stored and
+  searched in canonical R order both before and after remount.
+  RAW also cannot persist a deleted mark from WRITE SECTOR; reject
+  that write with Write Fault rather than keeping session-only state.
+  Use D77/D88 for nonstandard geometry or recorded mark metadata.
+- D77/D88: require every nonzero track offset to be inside the file
+  and unique across all 164 table entries. Reject records whose header
+  or payload crosses the next physical file offset. Missing tracks, unsorted track offsets, and
+  gaps/padding remain valid. Extra capture tracks beyond the mounted
+  80 (2D) or 154 (2HD) side-tracks remain invisible to the FDC, but their record boundaries
+  are checked and their bytes and relocated offsets are preserved.
+- WRITE TRACK on D77/D88 replaces only the specified track's parsed
+  records, or appends records for a previously absent track. Preserve
+  all untouched track record bytes (including opaque sector header
+  fields, alternative deleted-mark encodings, and padding), update the
+  size and shifted track offsets, and refresh the per-sector backing
+  offsets before publishing the new in-memory medium. A host writer
+  reporting failure leaves the in-memory medium unchanged. This is
+  not a guarantee of filesystem-level atomicity on a partial host
+  I/O failure.
+- Frontend: explicit D77/D88 extensions (case insensitive) or the
+  matching container size/media header take precedence over a RAW
+  size match. A recognized but malformed container is not retried as
+  RAW. The selected drive must still match the media class.
+- Regression coverage: per-track RAW rejection and canonical
+  round trips for all supported RAW layouts; malformed/aliased/
+  overlapping/out-of-file D88 offsets; extra capture-track preservation;
+  grow/shrink/append of sparse
+  tracks in unsorted file order; preservation of opaque metadata and
+  padding, relocated subsequent sector writes and failed writer
+  rollback; D77/D88 mounting and remounting at an exact RAW size.
