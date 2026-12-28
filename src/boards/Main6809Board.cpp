@@ -44,7 +44,6 @@ void Main6809Board::reset()
     floppyWritePio_=false;
     fastMultiPio_.fill(false);
     floppyWriteOffset_=0;
-    floppySector_.fill(0);
     floppyOffset_=256;
     ptmIrqAcknowledged_=false;
     ioOutputLatch_.fill(0);
@@ -168,8 +167,8 @@ bool Main6809Board::floppySectorOffset(std::size_t& offset)
     const unsigned side=floppy_->registerValue(0x1c)&1;
     const unsigned sector=floppy_->registerValue(0x1a);
     const unsigned drive=floppy_->registerValue(0x1d)&3;
-    if(!FloppyDevice::sideCompareOk(fastMultiCommand_[0],side) ||
-       !floppy_->sectorOffset(0,track,side,sector,drive,offset)) {
+    if(!floppy_->sectorOffset(0,track,side,sector,drive,offset,
+                             fastMultiCommand_[0],(fastMultiCommand_[0]&0x20)!=0)) {
         floppy_->registerLatch(0x18)=
             floppy_->typeIIFailureStatus(0,drive,track,side,sector);
         floppyOffset_=256;
@@ -186,6 +185,7 @@ void Main6809Board::writeFloppySector()
     floppy_->registerLatch(0x18)=0;
     floppyOffset_=256;
     if(!floppySectorOffset(offset))return;
+    const auto length=floppy_->sectorLengthAt(0,floppy_->registerValue(0x1d)&3,offset);
     const bool dma=(ioRegisters_[0x50]&0x04)!=0;
     if (!dma) {
         floppyWritePio_=true;
@@ -202,7 +202,7 @@ void Main6809Board::writeFloppySector()
     // DMA supplies at most count bytes; the FDC writes the whole
     // data field regardless, substituting zeros for unserviced DRQs
     // and reporting Lost Data. DMA count does not end the command.
-    const unsigned supplied=directionOk?std::min(count,256u):0;
+    const unsigned supplied=directionOk?std::min(count,length):0;
     // No first DRQ service means write gate never opens.
     if(!supplied) {
         floppy_->registerLatch(0x18)=0x04;
@@ -221,7 +221,7 @@ void Main6809Board::writeFloppySector()
             return;
         }
     }
-    std::array<BYTE,256> sectorBytes{};
+    std::array<BYTE,1024> sectorBytes{};
     for(unsigned i=0;i<supplied;++i) {
         const WORD address=WORD(startAddress+(down?-int(i):int(i)));
         sectorBytes[i]=readPhysical(dmaBank|address);
@@ -234,7 +234,7 @@ void Main6809Board::writeFloppySector()
         return;
     }
     if(directionOk)advanceDmaChannel(0,supplied,!(fastMultiCommand_[0]&0x10));
-    if(supplied<256) {
+    if(supplied<length) {
         floppy_->registerLatch(0x18)=0x04;
         if(!directionOk)ioRegisters_[0x50]|=0x40;
     }
@@ -246,18 +246,8 @@ void Main6809Board::readFloppySector()
     ++fdcReads_;
     std::size_t offset=0;
     if(!floppySectorOffset(offset)) {++fdcReadFailures_;return;}
-    if(floppy_->sectorMark(0,floppy_->registerValue(0x19),
-                           floppy_->registerValue(0x1c)&1,
-                           floppy_->registerValue(0x1a),
-                           floppy_->registerValue(0x1d)&3)==0xf0) {
-        ++fdcReadFailures_;
-        floppyOffset_=256;floppy_->registerLatch(0x18)=floppy_->typeIIFailureStatus(
-            0,floppy_->registerValue(0x1d)&3,floppy_->registerValue(0x19),
-            floppy_->registerValue(0x1c)&1,floppy_->registerValue(0x1a));
-        if(ioRegisters_[0x50]&0x04)ioRegisters_[0x50]|=0x40;
-        return;
-    }
-    for(unsigned i=0;i<256;++i)floppySector_[i]=floppy_->read(0,offset+i,(floppy_->registerValue(0x1d)&3));
+    const unsigned drive=floppy_->registerValue(0x1d)&3;
+    const auto length=floppy_->sectorLengthAt(0,drive,offset);
     floppyOffset_=0;
     floppy_->registerLatch(0x18)=0x02; // DRQ for programmed I/O
     const bool dma=(ioRegisters_[0x50]&0x04)!=0;
@@ -275,7 +265,7 @@ void Main6809Board::readFloppySector()
         // Fm11DMA transfers up to the remaining DMA count. A count
         // shorter than a sector ends DMA successfully; a longer one
         // reports not-ended (B/R), not a WD179x record-not-found.
-        const unsigned transfer=std::min(count,256u);
+        const unsigned transfer=std::min(count,length);
         const bool down=(ioRegisters_[0x50]&0x08)!=0;
         const WORD startAddress=WORD((ioRegisters_[0x40]<<8)|ioRegisters_[0x41]);
         const std::uint32_t dmaBank=std::uint32_t(ioRegisters_[0x94]&0x0f)<<16;
@@ -290,17 +280,15 @@ void Main6809Board::readFloppySector()
         }
         for(unsigned i=0;i<transfer;++i) {
             const WORD address=WORD(startAddress+(down?-int(i):int(i)));
-            writePhysical(dmaBank|address,floppySector_[i]);
+            writePhysical(dmaBank|address,floppy_->read(0,offset+i,drive));
         }
-        // The completed 256-byte transfer advances the channel address and
+        // The completed sector transfer advances the channel address and
         // exhausts the byte count, as a DMA engine would do.
         // DMA consumes the entire FDC request; do not leave PIO DRQ
         // or a stale data offset after completing the DMA block.
         floppyOffset_=256;
-        floppy_->registerLatch(0x18)=BYTE(floppy_->sectorReadStatus(
-            0,floppy_->registerValue(0x19),floppy_->registerValue(0x1c)&1,
-            floppy_->registerValue(0x1a),floppy_->registerValue(0x1d)&3) |
-            (transfer<256?0x04:0));
+        floppy_->registerLatch(0x18)=BYTE(floppy_->sectorReadStatusAt(0,drive,offset) |
+            (transfer<length?0x04:0));
         advanceDmaChannel(0,transfer,!(fastMultiCommand_[0]&0x10));
     }
     ++fdcReadSuccesses_;
@@ -1188,18 +1176,14 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
                 hdLastSector_=static_cast<BYTE>(sector);
                 hdLastSide_=static_cast<BYTE>(side);
                 std::size_t offset=0;
-                if(!FloppyDevice::sideCompareOk(value,side) ||
-                   !floppy_->sectorOffset(1,track,side,sector,drive,offset)) {
+                if(!floppy_->sectorOffset(1,track,side,sector,drive,offset,
+                                          value,(value&0x20)!=0)) {
                     ++hdReadFailures_;
                     ++hdFailuresByDrive_[drive];
                     ++hdBadChs_;
                     status=floppy_->typeIIFailureStatus(1,drive,track,side,sector);
-                } else if(!(value&0x20) &&
-                          floppy_->sectorMark(1,track,side,sector,drive)==0xf0 &&
-                          (ioRegisters_[0x51]&0x04)) {
-                    status=floppy_->typeIIFailureStatus(1,drive,track,side,sector);
                 } else {
-                    const unsigned length=static_cast<unsigned>(floppy_->sectorLength(1,track,side,sector,drive));
+                    const unsigned length=floppy_->sectorLengthAt(1,drive,offset);
                     const bool dma=(ioRegisters_[0x51]&0x04)!=0;
                     if(!dma) {
                         if(floppy_->beginSector(1,track,side,sector,drive,
@@ -1247,8 +1231,7 @@ void Main6809Board::writeIoUnobserved(WORD address, BYTE value)
                                     const WORD address=WORD(start+(down?-int(i):int(i)));
                                     writePhysical(bank|address,floppy_->read(1,offset+i,drive));
                                 }
-                                status=BYTE(floppy_->sectorReadStatus(
-                                    1,track,side,sector,drive) |
+                                status=BYTE(floppy_->sectorReadStatusAt(1,drive,offset) |
                                     (supplied<length?0x04:0));
                             }
                             if(directionOk)advanceDmaChannel(1,supplied,!(value&0x10));
