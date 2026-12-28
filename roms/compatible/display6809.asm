@@ -23,24 +23,24 @@ fifo    equ     $9920
 * Reserve the five shared SYMBOL fields above the block range.
 * Font and common graphics temporaries may be nested; keep separate.
 fore_scratch equ $9862
-gpattern equ    $8f00      * rotating line mask, zero bits transparent
-gstyled equ     $8f02      * 15h shape 3/4
-fastleft equ    $8f03
-fastright equ   $8f05
-fasttop equ     $8f07
-fastbottom equ  $8f09
-fastwidth equ   $8f0b      * byte count in span
-fastlm equ      $8f0c
-fastrm equ      $8f0d
-fastmask equ    $8f0e
-fastctl equ     $8f0f
-fastop equ      $8f10
-fastrow equ     $8f11
-fastaddr equ    $8f13
-fastn equ       $8f15
-fastplanes equ  $8f16
-fastplane equ   $8f17
-fastsel equ     $8f18
+gpattern equ    $9900      * rotating line mask, zero bits transparent
+gstyled equ     $9902      * 15h shape 3/4
+fastleft equ    $9903
+fastright equ   $9905
+fasttop equ     $9907
+fastbottom equ  $9909
+fastwidth equ   $990b      * byte count in span
+fastlm equ      $990c
+fastrm equ      $990d
+fastmask equ    $990e
+fastctl equ     $990f
+fastop equ      $9910
+fastrow equ     $9911
+fastaddr equ    $9913
+fastn equ       $9915
+fastplanes equ  $9916
+fastplane equ   $9917
+fastsel equ     $9918
 lineaddr equ    $98cc
 linebits equ    $98ce
 linepending equ $98cf
@@ -367,6 +367,12 @@ stack_guard_word equ $a55a
         endc
         ifgt    pf_ptr+2-$9900
         error   "Direct-page state exceeds DP page"
+        endc
+        iflt    gpattern-$9900
+        error   "Fast-rectangle state is not in private RAM"
+        endc
+        ifgt    fastsel+1-$9919
+        error   "Fast-rectangle state exceeds its allocation"
         endc
         ifgt    fastsel+1-fifo
         error   "Fast-rectangle state overlaps raw FIFO"
