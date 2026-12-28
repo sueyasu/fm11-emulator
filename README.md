@@ -91,19 +91,21 @@ T77/WAV形式のテープイメージを読み書きできます。「ハード�
 
 設定画面の「ハードウェア」タブでライトペンを有効にして Apply → Reset すると、エミュレータの画面内でマウスの左ボタンを押したときにライトペンとして動作します（デフォルトは無効）。バブルメモリー・CMT・プリンタも同じタブで有効／無効を設定でき、無効時には保存済みのパスを保持したまま媒体を開かず、ファイルメニューの該当項目をグレーアウトします。押したまま移動すると検出位置が変わり、ボタンを離すと接触が解除されます。標準・互換サブシステム ROM のいずれでも利用できます。メニューや設定画面を操作している場合、画面外へ移動した場合、一時停止やリセット時には接触を解除します。座標は文字セル単位（40/80桁、20/25行など）で、実際の光学的な検出特性は再現していません。詳細は [Light pen](docs/light-pen.md) を参照してください。
 
-## 動作確認済みのOS
+## 起動と基本動作を確認したOS
 
-開発中に起動・基本動作を確認したOS等です。バージョン0.3から動作するOSが増えていますので、それより古いバージョンをお使いの方は更新してください。
+開発中に起動と基本動作を確認したOSです。
 
-- OS-9 Level 2 V1.2 L1.1
+- OS-9 Level 2 V1.2J L1.1
 - 日本語CP/M-86 V1.1 L3.0
 - F-BASIC V5.0 L1
 - F-BASIC86 V1.1 L1
 - [FUZIX](https://github.com/kaya-z/fuzix-fm11)
+- [NitrOS-9 Level 1 / Level 2](https://github.com/tenk-a/nitros9)
 - [NitrOS-9 Level 1 / Level 2](https://github.com/sueyasu/fm11-nitros9)
 - [CP/M Plus（CP/M 3）](https://github.com/sueyasu/fm11-cpm3)
 - [CP/M-80](https://github.com/sueyasu/fm11-cpm80)
 - [CP/M-86](https://github.com/sueyasu/fm11-cpm86)
+- [MS-DOS 4.0](https://github.com/tenk-a/MS-DOS)
 - [MS-DOS 2.11](https://github.com/sueyasu/fm11-msdos2)
 
 ## ROM ブート用マシン語モニター
