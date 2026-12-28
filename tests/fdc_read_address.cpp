@@ -56,7 +56,7 @@ static int cpu6809(unsigned ch,bool timed) {
     }
     const BYTE id[]={0,0,1,1};
     for(unsigned n=0;n<6;++n) {
-        if(timed && n)m.advanceTimeNanoseconds(32000);
+        if(timed && n)m.advanceTimeNanoseconds(ch?16000:32000);
         const BYTE got=cpu->readCpu(data);
         if(n<4 && got!=id[n])return 2;
     }
