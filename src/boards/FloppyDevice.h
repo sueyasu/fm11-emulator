@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <string>
 #include <utility>
 #include <stdexcept>
@@ -1151,25 +1152,27 @@ public:
             }
         return perTrack;
     }
+    static constexpr std::size_t d88HeaderSize=0x2b0;
+    static constexpr unsigned d88TrackEntries=164;
+    static std::uint32_t d88Le32(const std::vector<BYTE>& bytes,std::size_t off) {
+        return std::uint32_t(bytes[off])|(std::uint32_t(bytes[off+1])<<8)|
+               (std::uint32_t(bytes[off+2])<<16)|(std::uint32_t(bytes[off+3])<<24);
+    }
+    static void d88Put32(std::vector<BYTE>& bytes,std::size_t off,std::uint32_t val) {
+        for(unsigned k=0;k<4;++k)bytes[off+k]=BYTE(val>>(8*k));
+    }
     void loadD88Medium(const std::vector<BYTE>& d88,unsigned drive,bool is2hd) {
         if(drive>3)throw std::invalid_argument("D88 drive must be 0..3");
         // D88 header: 0x2B0 bytes, 164 little-endian track offsets.
-        constexpr std::size_t headerSize=0x2b0;
         const unsigned tracks=is2hd?77:40;
         // D88 defines 00h=2D, 10h=2DD, 20h=2HD.  FM-11's
         // 40x2x16x256 Mini-FDC geometry is also commonly tagged 10h.
-        if(d88.size()<headerSize)
+        if(d88.size()<d88HeaderSize)
             throw std::invalid_argument("D88 header is truncated");
         auto le16=[&](std::size_t offset)->unsigned {
             return unsigned(d88[offset])|(unsigned(d88[offset+1])<<8);
         };
-        auto le32=[&](std::size_t offset)->std::uint32_t {
-            return std::uint32_t(d88[offset])|
-                   (std::uint32_t(d88[offset+1])<<8)|
-                   (std::uint32_t(d88[offset+2])<<16)|
-                   (std::uint32_t(d88[offset+3])<<24);
-        };
-        if(le32(0x1c)!=d88.size())
+        if(d88Le32(d88,0x1c)!=d88.size())
             throw std::invalid_argument("D88 disk size field does not match file");
         if(is2hd ? d88[0x1b]!=0x20 :
                     (d88[0x1b]!=0x00 && d88[0x1b]!=0x10))
@@ -1179,19 +1182,54 @@ public:
         // mixed sector sizes/counts, sparse tracks, ID C/H that
         // differ from the physical position, mixed density.
         // Sector sizes above 1024 (N>=4) are rejected for now.
-        std::vector<std::vector<SectorRecord>> perTrack(tracks*2);
-        for(unsigned trackIndex=0;trackIndex<tracks*2;++trackIndex) {
-            const auto trackStart=le32(0x20+trackIndex*4);
-            if(!trackStart)continue; // unformatted track
-            if(trackStart<headerSize || trackStart>d88.size()-16)
+        // Container offsets must describe disjoint track areas. Physical
+        // track numbers need not appear in file order, and padding between
+        // tracks is permitted. Extra capture tracks outside the mounted
+        // geometry are checked structurally and retained as opaque bytes.
+        std::vector<std::size_t> starts;
+        for(unsigned t=0;t<d88TrackEntries;++t) {
+            const auto start=d88Le32(d88,0x20+4*t);
+            if(!start)continue;
+            if(start<d88HeaderSize || start>d88.size()-16)
                 throw std::invalid_argument("D88 track offset out of range");
+            starts.push_back(start);
+        }
+        std::sort(starts.begin(),starts.end());
+        if(std::adjacent_find(starts.begin(),starts.end())!=starts.end())
+            throw std::invalid_argument("D88 duplicate track offset");
+        starts.push_back(d88.size());
+        std::vector<std::vector<SectorRecord>> perTrack(tracks*2);
+        for(unsigned trackIndex=0;trackIndex<d88TrackEntries;++trackIndex) {
+            const auto trackStart=d88Le32(d88,0x20+trackIndex*4);
+            if(!trackStart)continue; // unformatted track
+            const auto trackEnd=*std::upper_bound(starts.begin(),starts.end(),trackStart);
             std::size_t cursor=trackStart;
+            if(trackEnd-cursor<16)
+                throw std::invalid_argument("D88 sector header crosses track boundary");
             const auto sectors=le16(cursor+4);
+            if(trackIndex>=tracks*2) {
+                // Extra capture cylinders are not visible to the FDC.
+                // Validate their record boundaries without imposing the
+                // mounted medium's supported CHRN/length/capacity rules.
+                if(!sectors)throw std::invalid_argument("D88 sector count is invalid");
+                for(unsigned i=0;i<sectors;++i) {
+                    if(trackEnd-cursor<16)
+                        throw std::invalid_argument("D88 sector header crosses track boundary");
+                    if(le16(cursor+4)!=sectors)
+                        throw std::invalid_argument("D88 sector layout is not supported");
+                    const auto length=le16(cursor+14);
+                    cursor+=16;
+                    if(length>trackEnd-cursor)
+                        throw std::invalid_argument("D88 sector data crosses track boundary");
+                    cursor+=length;
+                }
+                continue;
+            }
             if(sectors==0 || sectors>64)
                 throw std::invalid_argument("D88 sector count is invalid");
             for(unsigned i=0;i<sectors;++i) {
-                if(cursor>d88.size()-16)
-                    throw std::invalid_argument("D88 sector header is truncated");
+                if(trackEnd-cursor<16)
+                    throw std::invalid_argument("D88 sector header crosses track boundary");
                 SectorRecord rec;
                 rec.c=d88[cursor];rec.h=d88[cursor+1];
                 rec.r=d88[cursor+2];rec.n=d88[cursor+3];
@@ -1210,8 +1248,8 @@ public:
                 rec.deleted=(d88[cursor+7]&0x10)!=0 || d88[cursor+8]==0x10;
                 rec.status=d88[cursor+8]==0x10?0:d88[cursor+8];
                 cursor+=16;
-                if(rec.length>d88.size()-cursor)
-                    throw std::invalid_argument("D88 sector data is truncated");
+                if(rec.length>trackEnd-cursor)
+                    throw std::invalid_argument("D88 sector data crosses track boundary");
                 rec.d88Offset=cursor;
                 rec.data.resize(rec.length);
                 std::copy_n(d88.begin()+cursor,rec.length,rec.data.begin());
@@ -1234,7 +1272,8 @@ public:
 
     // Decode WD17xx WRITE TRACK fields: zero sync, FE C/H/R/N F7
     // address field and FB/F8 data field ending in F7. Require a
-    // complete, correctly sized, unique sector set before writing.
+    // correctly sized sector records before writing. D88 can retain
+    // nonstandard IDs; RAW must use its implicit canonical layout.
     using ImageWriter=std::function<bool(unsigned,unsigned,const std::vector<BYTE>&)>;
     void setImageWriter(ImageWriter writer) {imageWriter_=std::move(writer);}
 
@@ -1294,65 +1333,91 @@ public:
         }
         if(records.empty() || records.size()>64)return false;
         if(!trackFits(channel==1,records))return false;
-        auto perTrack=extractRecords(disk);
-        perTrack[std::size_t(track)*2+side]=records;
+        const unsigned target=track*2+side;
         Disk newDisk=disk;
-        publishRecords(newDisk,disk.tracks,perTrack);
-        std::vector<BYTE> newD88;
-        if(!disk.d88.empty()) {
-            // Regenerate the whole container from per-track records:
-            // reformatting may change sizes and all track offsets.
-            newD88.resize(0x2b0);
-            std::copy_n(disk.d88.begin(),0x2b0,newD88.begin());
-            auto put16=[&](std::size_t off,unsigned val) {
-                newD88[off]=BYTE(val);newD88[off+1]=BYTE(val>>8);
-            };
-            auto put32=[&](std::size_t off,std::uint32_t val) {
-                for(unsigned k=0;k<4;++k)newD88[off+k]=BYTE(val>>(8*k));
-            };
-            for(unsigned t=0;t<disk.tracks*2;++t) {
-                if(perTrack[t].empty()) {
-                    put32(0x20+4*t,0);
-                    continue;
-                }
-                put32(0x20+4*t,std::uint32_t(newD88.size()));
-                for(auto& rec:perTrack[t]) {
-                    const auto header=newD88.size();
-                    newD88.resize(header+16,0);
-                    newD88[header]=rec.c;
-                    newD88[header+1]=rec.h;
-                    newD88[header+2]=rec.r;
-                    newD88[header+3]=rec.n;
-                    newD88[header+6]=BYTE(rec.mfm?0:0x40);
-                    newD88[header+7]=rec.deleted?0x10:0;
-                    newD88[header+8]=rec.status;
-                    put16(header+4,unsigned(perTrack[t].size()));
-                    put16(header+14,rec.length);
-                    rec.d88Offset=newD88.size();
-                    newD88.insert(newD88.end(),rec.data.begin(),rec.data.end());
-                }
+        if(disk.d88.empty()) {
+            // RAW stores payloads in ascending R order and cannot carry
+            // arbitrary IDs, sector lengths, density or deleted marks.
+            // Validate the target track, not the maxima over the disk.
+            // Interleave is not representable in RAW: retain the
+            // historical canonical R order both in memory and on disk.
+            const unsigned count=disk.sectorsPerTrack;
+            if(records.size()!=count)return false;
+            std::sort(records.begin(),records.end(),
+                      [](const SectorRecord& a,const SectorRecord& b){return a.r<b.r;});
+            const std::size_t base=std::size_t(target)*count;
+            for(unsigned i=0;i<count;++i) {
+                const auto& rec=records[i];
+                const auto idx=base+i;
+                if(rec.c!=track || rec.h!=side || rec.r!=i+1 ||
+                   rec.n!=disk.idN[idx] || rec.length!=disk.lengths[idx] ||
+                   rec.mfm!=disk.mfm[idx] || rec.deleted)return false;
             }
-            put32(0x1c,std::uint32_t(newD88.size()));
-            // Refresh offsets in the published medium.
-            publishRecords(newDisk,disk.tracks,perTrack);
-            newDisk.d88=newD88;
+            for(unsigned i=0;i<count;++i) {
+                const auto idx=base+i;
+                auto dst=newDisk.raw.begin()+idx*disk.slotSize;
+                std::fill_n(dst,disk.slotSize,BYTE(0));
+                std::copy_n(records[i].data.begin(),records[i].length,dst);
+                newDisk.deleted[idx]=false;
+                newDisk.sectorStatus[idx]=0;
+            }
         } else {
-            // Raw media have a fixed layout; a geometry-changing
-            // format cannot be persisted there.
-            if(newDisk.sectorsPerTrack!=disk.sectorsPerTrack ||
-               newDisk.slotSize!=disk.slotSize ||
-               newDisk.raw.size()!=disk.raw.size())return false;
-            if(disk.compact2hd) {
-                // Compact raw only represents the native geometry.
-                if(records.size()!=26 ||
-                   records[0].length!=(track==0 && side==0?128u:256u))
-                    return false;
+            // Replace only the formatted track's records. All bytes in
+            // other tracks (including reserved header fields and padding)
+            // remain exactly as loaded. Offset-table entries and cached
+            // sector offsets must move together if the track changes size.
+            auto perTrack=extractRecords(disk);
+            const auto& old=perTrack[target];
+            const std::size_t first=old.empty()?disk.d88.size():
+                d88Le32(disk.d88,0x20+4*target);
+            const std::size_t last=old.empty()?first:old.back().d88Offset+old.back().length;
+            std::vector<BYTE> encoded;
+            for(auto& rec:records) {
+                const auto header=encoded.size();
+                encoded.resize(header+16,0);
+                encoded[header]=rec.c;
+                encoded[header+1]=rec.h;
+                encoded[header+2]=rec.r;
+                encoded[header+3]=rec.n;
+                encoded[header+4]=BYTE(records.size());
+                encoded[header+5]=BYTE(records.size()>>8);
+                encoded[header+6]=rec.mfm?0:0x40;
+                encoded[header+7]=rec.deleted?0x10:0;
+                encoded[header+8]=rec.status;
+                encoded[header+14]=BYTE(rec.length);
+                encoded[header+15]=BYTE(rec.length>>8);
+                rec.d88Offset=first+encoded.size();
+                encoded.insert(encoded.end(),rec.data.begin(),rec.data.end());
             }
+            if(disk.d88.size()-(last-first)>
+               std::numeric_limits<std::uint32_t>::max()-encoded.size())return false;
+            const std::size_t newEnd=first+encoded.size();
+            auto relocated=[&](std::size_t off) {
+                return off>=last?newEnd+(off-last):off;
+            };
+            std::vector<BYTE> newD88;
+            newD88.reserve(newEnd+disk.d88.size()-last);
+            newD88.insert(newD88.end(),disk.d88.begin(),disk.d88.begin()+first);
+            newD88.insert(newD88.end(),encoded.begin(),encoded.end());
+            newD88.insert(newD88.end(),disk.d88.begin()+last,disk.d88.end());
+            for(unsigned t=0;t<d88TrackEntries;++t) {
+                const auto off=d88Le32(disk.d88,0x20+4*t);
+                if(t==target)d88Put32(newD88,0x20+4*t,std::uint32_t(first));
+                else if(off) {
+                    d88Put32(newD88,0x20+4*t,std::uint32_t(relocated(off)));
+                    if(t<perTrack.size())
+                        for(auto& rec:perTrack[t])rec.d88Offset=relocated(rec.d88Offset);
+                }
+            }
+            d88Put32(newD88,0x1c,std::uint32_t(newD88.size()));
+            perTrack[target]=std::move(records);
+            publishRecords(newDisk,disk.tracks,perTrack);
+            newDisk.d88=std::move(newD88);
         }
         std::vector<BYTE> packed;
         if(disk.compact2hd)packed=packCompact2hd(newDisk.raw);
         const auto& output=disk.compact2hd?packed:
-            (newD88.empty()?newDisk.raw:newD88);
+            (newDisk.d88.empty()?newDisk.raw:newDisk.d88);
         if(imageWriter_ && !imageWriter_(channel,drive,output))return false;
         newDisk.dirty=true;
         disk=std::move(newDisk);
@@ -1500,7 +1565,8 @@ public:
             status=0x20;return false;
         }
         const auto index=offset/disk.slotSize;
-        if(index>=disk.lengths.size()) {status=0x20;return false;}
+        if(index>=disk.lengths.size() || index>=disk.present.size() ||
+           !disk.present[index]) {status=0x20;return false;}
         const auto length=disk.lengths[index];
         if(!length || length>disk.slotSize || length>disk.raw.size()-offset ||
            (!disk.d88.empty() && (index>=disk.offsets.size() ||
@@ -1508,6 +1574,9 @@ public:
              length>disk.d88.size()-disk.offsets[index]))) {
             status=0x20;return false;
         }
+        // RAW cannot persist a deleted data mark, even if its payload
+        // fits. Reject the write instead of inventing session-only state.
+        if(disk.d88.empty() && deletedMark) {status=0x20;return false;}
         const bool headerChange=index<disk.deleted.size() &&
             (disk.deleted[index]!=deletedMark ||
              (index<disk.sectorStatus.size() && disk.sectorStatus[index]!=0));
