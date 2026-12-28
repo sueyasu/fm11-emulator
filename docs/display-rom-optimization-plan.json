@@ -294,6 +294,127 @@
           "$9F60",
           "$9F80"
         ]
+      },
+      "current_main_layout": {
+        "baseline_commit": "07a9f64d37c99c0dab24181a1fe8cf79cb10bf75",
+        "source": "roms/compatible/display6809.asm",
+        "range_notation": "Inclusive start, exclusive end.",
+        "regions": [
+          {
+            "range": [
+              "$9000",
+              "$9019"
+            ],
+            "use": "Fast rectangle/line state"
+          },
+          {
+            "range": [
+              "$9019",
+              "$9020"
+            ],
+            "use": "Unassigned"
+          },
+          {
+            "range": [
+              "$9020",
+              "$9048"
+            ],
+            "use": "Generated drawing kernel (37 code bytes, 3-byte pad)"
+          },
+          {
+            "range": [
+              "$9048",
+              "$90C0"
+            ],
+            "use": "Unassigned"
+          },
+          {
+            "range": [
+              "$90C0",
+              "$92C3"
+            ],
+            "use": "Guest program/runtime RAM during normal operation"
+          },
+          {
+            "range": [
+              "$92C3",
+              "$95E3"
+            ],
+            "use": "Conditional shared foreground work area (800 bytes)"
+          },
+          {
+            "range": [
+              "$95E3",
+              "$9C00"
+            ],
+            "use": "Guest program/runtime RAM during normal operation"
+          },
+          {
+            "range": [
+              "$9C00",
+              "$9D00"
+            ],
+            "use": "Direct page, including foreground overlays and persistent state"
+          },
+          {
+            "range": [
+              "$9D00",
+              "$9DF4"
+            ],
+            "use": "Persistent PF and console state"
+          },
+          {
+            "range": [
+              "$9DF4",
+              "$9E00"
+            ],
+            "use": "Unassigned"
+          },
+          {
+            "range": [
+              "$9E00",
+              "$9E80"
+            ],
+            "use": "Raw keyboard FIFO"
+          },
+          {
+            "range": [
+              "$9E80",
+              "$9E90"
+            ],
+            "use": "Stack guard"
+          },
+          {
+            "range": [
+              "$9E90",
+              "$9F60"
+            ],
+            "use": "Descending S stack (208 bytes)"
+          },
+          {
+            "range": [
+              "$9F60",
+              "$9F80"
+            ],
+            "use": "Reserved trampoline interval"
+          },
+          {
+            "range": [
+              "$9F80",
+              "$A000"
+            ],
+            "use": "Shared mailbox"
+          }
+        ],
+        "ownership_contract": [
+          "Persistent state, generated drawing code, interrupt state and the firmware stack are outside $90C0..$9BFF. Reset preserves that guest interval.",
+          "The general workspace is a fixed-address, mutually exclusive transient pool at the observed stock allocator base, not a general-purpose dynamic allocator. Do not interpret the guest interval as permanently free across every ROM command.",
+          "Ordinary character output, key handling and periodic interrupts do not use the transient pool. Line editing/readback, styled horizontal drawing, color changes, graphics row copy, graphics block GET/continuation and PAINT may use it and overwrite uploaded code or data there. A guest that needs such a command must not rely on the affected contents surviving it.",
+          "A non-64h command abandons pending block state before reusing shared foreground scratch. PAINT does not invoke the other foreground pool users; interrupt handlers do not access the pool.",
+          "The stock ROM also permits conditional scratch use in guest ranges; its observed general bounds are $92C3..$9C4B (2440 bytes), and PAINT has a lower bound of $9133. These observations are not an exhaustive manufacturer-specified ABI. Achieving coexistence for normal console paths does not require protecting arbitrary guest code across graphics/editor commands or reproducing the stock allocator.",
+          "The 800-byte foreground pool has a PAINT peak of 771 bytes (nine 83-byte bitmaps plus 24 bytes of tile-cache records). No additional relocation or allocator is justified by the current evidence.",
+          "The 208-byte stack is a firmware budget, not a guarantee for arbitrary external machine code. Guest routines using the standard call path must preserve the firmware S stack and required registers on return."
+        ]
       }
     },
     "scope_note": "External program transfer uses the existing sub-CPU execution/transfer protocol. Confirm exact ranges by tracing command $3F, transferred program writes and calls on the supplied disk image; do not infer all RAM usage from the initial upload alone.",
@@ -1106,12 +1227,61 @@
           "Interactive matrix (Fujitsu OS-9, CP/M-86 Japanese, MS-DOS Japanese, F-BASIC86, FM-JWP, FUZIX, light pen, strict/Fast/Timed modes) beyond the user's OS checks",
           "Real-hardware behavior and arbitrary guest-program compatibility beyond the tested guest intervals"
         ],
-        "merge": "Merged to main via PR #3, merge commit 7d2cbfd (2026-12-28, user directed)."
+        "merge": "Merged to main via PR #3, merge commit 7d2cbfd (2026-12-28, user directed).",
+        "historical_qualification_note": "The preceding result records the original SUBOPT qualification before the later persistent-state relocation. The current map and follow-up test results below supersede its RAM-layout and stack measurements; historical test counts and user validation are retained as historical evidence.",
+        "followup_qualification": {
+          "status": "completed",
+          "scope": "Test and documentation only; no changes to ROM assembly, firmware RAM locations, emulator core or production timing.",
+          "current_layout_reference": "investigation.ram_layout.current_main_layout",
+          "decision": "Keep the shared foreground pool and the 208-byte stack unchanged. Further allocator work, RAM relocation and ROM-size optimization are not needed at present.",
+          "test_changes": [
+            "Check S against both firmware stack bounds at every deterministic instruction boundary after initial READY, without filtering out the offending out-of-range value. Preserve guard and functional assertions; synthetic guest routines preserve S.",
+            "Check all 800 conditional workspace bytes across ordinary console output, key input and periodic NMI. Do not require this area to survive graphics or editor commands.",
+            "Use the hardware FIRQ/NMI vectors and observed stack depth to schedule a light-pen FIRQ during a 400-line winding PAINT case, then force a timer NMI with clock redraw inside the FIRQ frame. Verify the actual interrupt entries, clock output, independent pixel oracle, stack bounds/guard and guest canaries."
+          ],
+          "stack_measurements_bytes": {
+            "capacity": 208,
+            "ordinary_deterministic_suite": {
+              "mc6809": 102,
+              "hd6309": 104
+            },
+            "including_forced_nested_interrupts": {
+              "mc6809": 106,
+              "hd6309": 108
+            },
+            "remaining_at_observed_maximum": {
+              "mc6809": 102,
+              "hd6309": 100
+            },
+            "scope_note": "Observed maxima for the tested instruction-boundary paths, not a proof of the worst case of arbitrary guest code."
+          },
+          "test_results": [
+            {
+              "name": "compatible_display (MC6809)",
+              "result": "pass"
+            },
+            {
+              "name": "compatible_display6309 (HD6309)",
+              "result": "pass"
+            },
+            {
+              "name": "ROM sizes",
+              "result": "Both 20480 bytes; no ROM source changes."
+            }
+          ],
+          "not_rerun": [
+            "Full CTest",
+            "Sanitizer build",
+            "Interactive OS and reference emulator matrix",
+            "Real hardware"
+          ],
+          "previous_user_validation": "Prior OS/demo testing is retained as user-reported evidence, not rerun by this test/documentation follow-up."
+        }
       }
     }
   ],
   "updated_on": "2026-12-28",
-  "revision_note": "RAM-first revision: use stock-ROM work-area behavior as a reference, classify private variables and reclaim reusable RAM to run third-party NitrOS-9. ROM code reduction is a contingency, not a required initial stage.",
+  "revision_note": "RAM-first revision: use stock-ROM work-area behavior as a reference, classify private variables and reclaim reusable RAM to run third-party NitrOS-9. ROM code reduction is a contingency, not a required initial stage. Follow-up qualification records the current main layout separately from the earlier relocation and qualification history; no further firmware relocation is required.",
   "contingency_stages": [
     {
       "id": "SUBOPT-1",
