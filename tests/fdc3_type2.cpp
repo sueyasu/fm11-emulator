@@ -241,6 +241,39 @@ struct Adapter {
     }
 };
 
+// 2D DMA must use the selected record length, including a duplicate
+// ID whose recorded H differs from the physical side. Run all adapters.
+static bool mixedDma(bool x86,bool timed) {
+    Adapter t(x86,timed,0);
+    std::vector<BYTE> image(0x2b0,0);
+    image[0x20]=0xb0;image[0x21]=2;
+    for(unsigned i=0;i<2;++i) {
+        const unsigned len=i?512:128;
+        const auto pos=image.size();image.resize(pos+16+len,0);
+        image[pos+1]=BYTE(i);image[pos+2]=7;
+        image[pos+3]=BYTE(i?2:0);image[pos+4]=2;
+        image[pos+14]=BYTE(len);image[pos+15]=BYTE(len>>8);
+        std::fill_n(image.begin()+pos+16,len,BYTE(i?0x55:0x33));
+    }
+    for(unsigned i=0;i<4;++i)image[0x1c+i]=BYTE(image.size()>>(8*i));
+    t.f->loadD88(image);
+    t.fill(0x4000,0xcc,1024);
+    CHECK(t.command(0x8a,7,false,512)==0);
+    CHECK(t.mem(0x4000)==0x55 && t.mem(0x41ff)==0x55 && t.mem(0x4200)==0xcc);
+    t.fill(0x4000,0xa5,512);
+    CHECK(t.command(0xaa,7,true,512)==0);
+    t.fill(0x4000,0,512);
+    CHECK(t.command(0x8a,7,false,512)==0 && t.mem(0x41ff)==0xa5);
+    CHECK(t.command(0x82,7,false,128)==0 && t.mem(0x407f)==0x33);
+    // Short DMA read must report the selected duplicate's status.
+    auto updated=t.f->image2d();
+    updated[0x2b0+16+128+7]=0x10;
+    updated[0x2b0+16+128+8]=0xb0;
+    t.f->loadD88(updated);
+    CHECK(t.command(0x8a,7,false,256)==0x2c);
+    return true;
+}
+
 static bool adapter(bool x86,bool timed,unsigned ch) {
     Adapter t(x86,timed,ch);
     const unsigned length=ch?128:256; // 2HD boot track sectors
@@ -421,6 +454,8 @@ static bool writeBoundary(bool x86,bool timed,unsigned ch) {
 }
 
 int main() {
+    for(bool x86:{false,true})for(bool timed:{false,true})
+        if(!mixedDma(x86,timed))return 90;
     if(!coreMarks())return 1;
     if(!coreTimed())return 2;
     if(!missedBytes())return 3;
