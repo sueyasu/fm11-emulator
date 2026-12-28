@@ -102,7 +102,7 @@ static int mechanical() {
         if(!require(f.beginSector(1,0,side,1,0,false),"matching FIFO"))return 10;
         f.startTypeIIBytePacing(1);
         if(!require(f.nextTypeIIEventNanoseconds()==(side?16000u:32000u),"FM/MFM byte period"))return 11;
-        f.cancelTypeII(1);f.finishTransfer();
+        f.cancelTypeII(1);f.finishTransfer(1);
     }
     f.writeInterface(0x34,0x40);
     f.beginTypeII(1,0,0,0,1,0x80);
@@ -144,7 +144,7 @@ static int formatting() {
                 formatted[le32(formatted,0x28)+6]==0x40,
                 "format preserves unrelated density metadata"))return 3;
     FloppyDevice reload;reload.loadD882hd(formatted);reload.enableHardwareControl(true);
-    if(!require(reload.beginSector(1,0,0,1,0,false) && reload.transferRead()==0x77,
+    if(!require(reload.beginSector(1,0,0,1,0,false) && reload.transferRead(1)==0x77,
                 "FM format reload and read"))return 4;
     return 0;
 }

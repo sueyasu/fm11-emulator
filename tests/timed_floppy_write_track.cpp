@@ -196,16 +196,19 @@ static int check8088RejectedTrack(unsigned ch,bool seekPending) {
     }
     const WORD before=bus.dmaChannel(ch).count;
     bus.writeIo(cmd,0xf0);
-    // Rejected timed WRITE TRACK must report an error immediately, without
-    // starting DMA or silently using the legacy synchronous formatter.
-    if(bus.readIo(cmd)!=0x20 || fdc->trackBusy(ch,0) ||
-       bus.dmaChannel(ch).count!=before || fdc->seekBusy(ch,0))
+    // The MB8877A command register must not be loaded while BUSY,
+    // except for FORCE INTERRUPT. An illegal WRITE TRACK during SEEK
+    // is ignored; an idle WRITE TRACK with a head mismatch still fails.
+    if((bus.readIo(cmd)&(seekPending?0x39:0xff))!=(seekPending?0x21:0x20) || fdc->trackBusy(ch,0) ||
+       bus.dmaChannel(ch).count!=before || fdc->seekBusy(ch,0)!=seekPending)
         return 2;
     lock.unlock();
     machine.resumeRealtimeDisks();
     std::this_thread::sleep_for(250ms);
     lock.lock();
-    if(bus.readIo(cmd)!=0x20 || bus.dmaChannel(ch).count!=before ||
+    const BYTE status=bus.readIo(cmd);
+    if((seekPending?(!fdc->seekComplete(ch,0) || fdc->headTrack(ch,0)!=1 || (status&0x11)):
+                    status!=0x20) || bus.dmaChannel(ch).count!=before ||
        (ch?fdc->raw2hd()[0]:fdc->raw2d()[0])!=0xe5)
         return 3;
     return 0;
@@ -250,7 +253,7 @@ static int check8088SeekThenTrack(unsigned ch,unsigned speed) {
     if(!waitFor(machine,[&]{return fdc->seekComplete(ch,0);}))return 3;
     lock.lock();
     if(fdc->seekBusy(ch,0) || !fdc->seekComplete(ch,0) ||
-       fdc->headTrack(ch,0)!=1 || bus.readIo(cmd)!=0)return 3;
+       fdc->headTrack(ch,0)!=1 || (bus.readIo(cmd)&0x99)!=0)return 3;
 
     const auto bytes=formatStream(1,0,sectors,length);
     for(unsigned j=0;j<length;++j)bus.writeMemory(addr+j,bytes[j]);

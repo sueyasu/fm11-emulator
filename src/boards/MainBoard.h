@@ -605,7 +605,11 @@ public:
         if(reg>=0x20 && reg<=0x22)return true;
         BYTE ignored=0;
         if(!readIo(address,ignored))return false;
-        floppy_->writeRegister(address&0xff,value);
+        // Track/sector registers obey the FDC BUSY write protection
+        // on every CPU card, not only the 6809 adapter path.
+        if(reg==0x19 || reg==0x1a || reg==0x31 || reg==0x32)
+            floppy_->writeGuestRegister(BYTE(reg),value);
+        else floppy_->writeRegister(address&0xff,value);
         return true;
     }
 private:

@@ -365,7 +365,7 @@ int main()
     if(machine.activeBoard()!=p6809 || !fdc->seekTimingEnabled() ||
        fdc->nextDiskEventNanoseconds()!=UINT64_MAX ||
        fdc->seekBusy(0,0) || fdc->seekComplete(0,0) ||
-       fdc->transferStatus()!=0 || fdc->transferLength()!=0 ||
+       fdc->transferStatus(0)!=0 || fdc->transferLength(0)!=0 || fdc->transferStatus(1)!=0 || fdc->transferLength(1)!=0 ||
        fdc->registerValue(0x19)!=0 || fdc->registerValue(0x1a)!=0 ||
        fdc->registerValue(0x31)!=0 || fdc->registerValue(0x32)!=0 ||
        fdc->raw2d()!=saved2d || fdc->raw2hd()!=saved2hd ||

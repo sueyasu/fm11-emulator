@@ -783,24 +783,22 @@ void Machine::advanceFloppyCpuCycles(std::uint64_t cycles,std::uint64_t hz)
 {
     if(disksRunning_ || !cycles || !hz)return;
     auto& fdc=mainBoard_->floppyRef();
-    if(!fdc.seekTimingEnabled())return;
+    if(!fdc.typeIIClockActive())return;
     if(floppyClockHz_!=hz){floppyClockHz_=hz;floppyFraction_=0;}
     constexpr std::uint64_t billion=1000000000ULL;
     const auto n=(cycles%hz)*billion+floppyFraction_;
     advanceTimedFloppyNanoseconds((cycles/hz)*billion+n/hz);
     floppyFraction_=n%hz;
     for(auto* cpu:main6809Boards_) {
-        if(fdc.seekComplete(0,fdc.registerValue(0x1d)&3))
-                cpu->setMainIrqSource(0x08,true);
-        if(fdc.seekComplete(1,fdc.registerValue(0x35)&3))
-                cpu->setExtendedIrqSource(0x40,true);
+        cpu->setMainIrqSource(0x08,fdc.irqLevel(0));
+        cpu->setExtendedIrqSource(0x40,fdc.irqLevel(1));
     }
 }
 
 void Machine::advanceTimedFloppyNanoseconds(std::uint64_t ns,bool protectPio)
 {
     auto& fdc=mainBoard_->floppyRef();
-    if(!fdc.seekTimingEnabled() || !ns)return;
+    if(!fdc.typeIIClockActive() || !ns)return;
     // Hardware DMA is independent of the CPU instruction boundary.
     // Split a long instruction's virtual time at each FDC DRQ/command
     // edge, so a slow CPU instruction cannot create fictitious Lost Data.
@@ -978,7 +976,7 @@ void Machine::executePreparedOne(bool ptmIrqSyncedBefore)
             if(!serialRunning_ && mainBoard_->usartRef().hasClock())
                 advanceSerialCpuCycles(lastExecutionCycles_,hz);
             if(!disksRunning_) {
-                if(mainBoard_->floppyRef().seekTimingEnabled())
+                if(mainBoard_->floppyRef().typeIIClockActive())
                     advanceFloppyCpuCycles(lastExecutionCycles_,hz);
                 if(mainBoard_->hddRef().timingEnabled())
                     advanceHddCpuCycles(lastExecutionCycles_,hz);
@@ -1005,7 +1003,7 @@ void Machine::executePreparedOne(bool ptmIrqSyncedBefore)
             if(!serialRunning_ && mainBoard_->usartRef().hasClock())
                 advanceSerialCpuCycles(lastExecutionCycles_,hz);
             if(!disksRunning_) {
-                if(mainBoard_->floppyRef().seekTimingEnabled())
+                if(mainBoard_->floppyRef().typeIIClockActive())
                     advanceFloppyCpuCycles(lastExecutionCycles_,hz);
                 if(mainBoard_->hddRef().timingEnabled())
                     advanceHddCpuCycles(lastExecutionCycles_,hz);

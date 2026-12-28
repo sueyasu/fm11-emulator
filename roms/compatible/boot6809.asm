@@ -227,6 +227,23 @@ disp_ok andcc   #$FE
 * 9600 ticks = approximately 500 ms at any emulated CPU multiplier.
 * Re-arm for each mailbox phase. A status read does not clear T3.
 boot_timer_start
+        pshs    d
+        ldd     #9599
+        bra     boot_timer_arm
+* Disk/bubble deadline: five 3-second T3 intervals (15s total).
+* Covers cold motor start, full-stroke positioning and ID search even
+* at 0.1x FDD speed. Boot display setup has already configured T3.
+* After IPL handoff T3 is in its default continuous external-clock
+* mode. The public boot services borrow T3's latch only; never write
+* CR1/CR2/CR3, since the other timers may already be configured.
+* U counts PTM expiries, not CPU instructions.
+boot_fdc_timer_start
+        ldu     #5
+boot_fdc_timer_arm
+        pshs    d
+        ldd     #57599
+        bra     timer3_load
+boot_timer_arm
         pshs    a
         lda     #1
         sta     >$FD39          * select CR1
@@ -234,11 +251,39 @@ boot_timer_start
         clr     >$FD39          * CR2 bit 0 selects CR3 at FD38
         lda     #$20            * single shot, external clock, no IRQ
         sta     >$FD38
-        lda     #$25
-        sta     >$FD3E
-        lda     #$7F            * 9599 + 1
-        sta     >$FD3F
-        puls    a,pc
+        puls    a
+timer3_load
+        pshs    cc
+        orcc    #$50            * shared MSB latch: no interrupted write
+        std     >$FD3E          * reload T3
+        lda     >$FD39          * acknowledge stale timeout
+        lda     >$FD3E          * status then counter MSB clears flag
+        puls    cc
+        puls    d,pc
+
+* Return the borrowed T3 latch to the IPL handoff value. Explicitly
+* acknowledge T3's pending timeout without resetting the whole PTM.
+api_timer_release
+        pshs    d
+        ldd     #$FFFF
+        bra     timer3_load
+
+* Carry set only after the final interval. Poll successful FDC status
+* first, so a completion at the deadline wins over a timeout.
+boot_fdc_timer_poll
+        lda     >$FD39
+        bita    #4
+        beq     boot_fdc_pending
+        leau    -1,u
+        cmpu    #0
+        beq     boot_fdc_timeout
+        bsr     boot_fdc_timer_arm
+boot_fdc_pending
+        andcc   #$FE
+        rts
+boot_fdc_timeout
+        orcc    #1
+        rts
 
 * The 6809 boot ROM starts with an unconfigured PTM. Restore that
 * quiescent state before disk IPL entry or architectural failure wait.
@@ -349,14 +394,19 @@ rom_bad orcc    #1
 restore
         lda     #$0B
         sta     ,y
-        ldu     #$FFFF
+        lbsr    boot_fdc_timer_start
 restore_wait
         lda     ,y
+* The ROM card replaces the mini-FDC; its unused status port reads FF.
+* Treat an undriven/all-ones status as absent rather than BUSY forever.
+        cmpa    #$FF
+        beq     restore_fail
         bita    #1
         beq     restore_done
-        leau    -1,u
-        cmpu    #0
-        bne     restore_wait
+        lbsr    boot_fdc_timer_poll
+        bcc     restore_wait
+        lda     #$D0
+        sta     ,y
         bra     restore_fail
 restore_done
         bita    #$90
@@ -390,7 +440,7 @@ read_2d
         sta     >$FD50
         lda     #$80
         sta     ,y
-        ldu     #$FFFF
+        lbsr    boot_fdc_timer_start
 wait_2d
         lda     >$FD50
         bita    #$40
@@ -400,22 +450,19 @@ wait_2d
         lda     ,y
         bita    #$9C
         bne     fail_2d
-        leau    -1,u
-        cmpu    #0
-        bne     wait_2d
+        lbsr    boot_fdc_timer_poll
+        bcc     wait_2d
         bra     fail_2d
 done_2d
 * DMA TC precedes FDC command completion in rotational timing mode.
-        ldu     #$FFFF
 finish_2d
         lda     ,y
         bita    #$9C
         bne     fail_2d
         bita    #1
         beq     complete_2d
-        leau    -1,u
-        cmpu    #0
-        bne     finish_2d
+        lbsr    boot_fdc_timer_poll
+        bcc     finish_2d
         bra     fail_2d
 complete_2d
         clr     >$FD50
@@ -471,7 +518,7 @@ read_2hd
         sta     >$FD51
         lda     #$80
         sta     ,y
-        ldu     #$FFFF
+        lbsr    boot_fdc_timer_start
 wait_2hd
         lda     >$FD51
         bita    #$40
@@ -481,22 +528,19 @@ wait_2hd
         lda     ,y
         bita    #$9C
         bne     fail_2hd
-        leau    -1,u
-        cmpu    #0
-        bne     wait_2hd
+        lbsr    boot_fdc_timer_poll
+        bcc     wait_2hd
         bra     fail_2hd
 done_2hd
 * DMA TC precedes FDC command completion in rotational timing mode.
-        ldu     #$FFFF
 finish_2hd
         lda     ,y
         bita    #$9C
         bne     fail_2hd
         bita    #1
         beq     complete_2hd
-        leau    -1,u
-        cmpu    #0
-        bne     finish_2hd
+        lbsr    boot_fdc_timer_poll
+        bcc     finish_2hd
         bra     fail_2hd
 complete_2hd
         clr     >$FD51
@@ -577,16 +621,23 @@ hdd_fail
         orcc    #1
         rts
 hdd_result
-        ldu     #$FFFF
-hdd_wait
+* Boot owns T3. Use the same 15-second deadline as floppy I/O.
+* Do not arm the timer if the controller has already completed.
         lda     >$FDC0
         bita    #$40
         bne     hdd_ready
-        leau    -1,u
-        cmpu    #0
-        bne     hdd_wait
+        lbsr    boot_fdc_timer_start
+hdd_wait
+        lda     >$FDC0
+        bita    #$40
+        bne     hdd_wait_done
+        lbsr    boot_fdc_timer_poll
+        bcc     hdd_wait
+        lbsr    api_timer_release
         orcc    #1
         rts
+hdd_wait_done
+        lbsr    api_timer_release
 hdd_ready
         lda     >$FDC1
         pshs    a
@@ -655,18 +706,18 @@ api_positioned
 api_issue
         lda     #$80
         sta     ,y
-        ldu     #$FFFF
+        lbsr    boot_fdc_timer_start
 api_read_wait
         lda     ,y
         bita    #$9C
         lbne    api_read_fail
         bita    #1
         beq     api_read_count
-        leau    -1,u
-        cmpu    #0
-        bne     api_read_wait
+        lbsr    boot_fdc_timer_poll
+        bcc     api_read_wait
         lbra    api_read_fail
 api_read_count
+        lbsr    api_timer_release
         cmpy    #$FD30
         beq     api_count_hd
         ldd     #1024
@@ -686,6 +737,7 @@ api_count_done
         clra
         puls    b,x,y,dp,pc
 api_read_fail
+        lbsr    api_timer_release
         lda     #$D0
         sta     ,y
         cmpy    #$FD30
@@ -738,24 +790,11 @@ api_select_drive
         sta     4,y
         rts
 api_type1_wait
-        ldu     #$FFFF
-api_type1_poll
-        lda     ,y
-        bita    #1
-        beq     api_type1_done
-        leau    -1,u
-        cmpu    #0
-        bne     api_type1_poll
-        orcc    #1
-        rts
-api_type1_done
-        bita    #$90
-        bne     api_type1_bad
-        andcc   #$FE
-        rts
-api_type1_bad
-        orcc    #1
-        rts
+        lbsr    boot_fdc_timer_start
+        lbsr    restore_wait    * same status/timeout/abort as boot RESTORE
+        pshs    cc
+        lbsr    api_timer_release
+        puls    cc,pc
 * Leave DMA enabled at floppy boot handoff as well as after a
 * successful ROM read. Zero counts prevent an unsolicited RAM transfer.
 * Keep error exits and HDD handoff independent of this contract.
@@ -812,7 +851,7 @@ api_bubble_reset
         rts
 
 api_bubble_read
-        pshs    b,x,y,cc
+        pshs    b,x,y,u,cc
         orcc    #$50
         lda     >$FDD2
         bita    #1
@@ -844,16 +883,29 @@ bubble_count
         sta     >$FD56
         lda     #$41
         sta     >$FDD1
-        ldy     #$FFFF
-bubble_wait
+* Public ROM disk services reserve T3 when waiting. No CR writes;
+* the immediate-completion path does not touch the caller's timer.
         lda     >$FDD2
         bita    #$80
         bne     bubble_done
-        leay    -1,y
-        bne     bubble_wait
+        lbsr    boot_fdc_timer_start
+bubble_wait
+        lda     >$FDD2
+        bita    #$80
+        bne     bubble_wait_done
+        lbsr    boot_fdc_timer_poll
+        bcc     bubble_wait
+        lbsr    api_timer_release
+        clr     >$FD53          * stop DMA before resetting the controller
+        lda     #$0F
+        sta     >$FDD1
+        bra     bubble_error
+bubble_wait_done
+        lbsr    api_timer_release
+        bra     bubble_done
 bubble_error
         lda     #$0A
-        puls    cc,b,x,y
+        puls    cc,b,x,y,u
         orcc    #1
         rts
 bubble_done
@@ -861,7 +913,7 @@ bubble_done
         bne     bubble_error
         lda     >$FD53
         clra
-        puls    cc,b,x,y
+        puls    cc,b,x,y,u
         andcc   #$FE
         rts
 

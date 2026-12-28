@@ -766,7 +766,8 @@ int main(int argc,char** argv) {
         machine->systemBoard().enableCassetteCycleTiming();
         if(machine->boardCount())machine->startRealtimePtm(startPaused);
         if(config.serialClocked)machine->startRealtimeSerial(startPaused);
-        if(config.floppyTimed || config.hddTimed)
+        // Fast multi-record continuations also need an independent deadline.
+        if(machine->boardCount())
             machine->startRealtimeDisks(config.floppySpeed,config.hddSpeed,startPaused);
         machine->startDisplayCpu(startPaused);
 

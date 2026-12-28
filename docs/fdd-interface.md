@@ -20,7 +20,7 @@ and the MB8876A/MB8877A data sheet. No stock firmware is redistributed.
 
 Normal command completion IRQ is cleared by reading FD18/FD30, not by
 polling the IRQ/DRQ register; immediate FORCE INTERRUPT (D8) is retained
-until a new command. Masking does not clear pending INTRQ. A disabled drive
+until D0 or hardware reset, including across ordinary commands. Masking does not clear pending INTRQ. A disabled drive
 cannot execute a new transfer. Side/drive control writes do not reset the
 FDC. FD34 bit 7 provisionally resets on assertion and inhibits commands while
 held, without ejecting media or modifying the other controller.
@@ -55,7 +55,10 @@ the application applies the configuration at machine creation.
 - FD1D bit 7: high starts the mini spindle. A stopped motor rejects data
   commands with NOT READY, suppresses INDEX and stops rotation. Timed mode
   models a provisional 300 ms startup, with seek and spinup overlapping;
-  a sector command issued during startup waits before searching for an ID.
+  Type I stepping proceeds during startup, but BUSY/INTRQ completion and
+  a VERIFY ID search wait for the modeled READY point, as does a sector
+  command before searching for an ID. Stopping the motor ends that wait
+  and completion then reports the live NOT READY input.
   Fast mode starts immediately. Stopping the motor aborts outstanding data
   transfers; it does not commit a partial write. READY edge force interrupts
   reflect motor state. There is no corresponding motor requirement for
@@ -200,3 +203,367 @@ adapters, both timing modes and strict/compatibility modes, including
 failures, DMA residuals, IRQ acknowledgement, no host writes on failure,
 normal read/write recovery and monitor lifecycle. Guest-level retry
 policy and full OS error-reporting still require the guest tests above.
+
+## FDC-1: independent MB8877A controller state
+
+Reference: Fujitsu MB8876A/MB8877A data sheet, October 1986, edition 2.0,
+pp. 4-28, 4-30–4-33
+(https://map.grauw.nl/resources/disk/fujitsu_mb8876a.pdf).
+The chip specification takes precedence over reference emulator behavior.
+
+- Both FDCs use the same transfer implementation, but each owns its own
+  buffer, selected transfer drive, length, cursor, direction and result.
+  Every DMA/PIO data access specifies the FDC channel (0=mini, 1=standard).
+  Neither an error, media exchange, D0 abort, nor FD34 software reset on
+  one FDC may discard or consume bytes from the other FDC.
+- The data register retains transferred/read or written bytes. Command
+  and status latches at the same bus address are distinct. The mini
+  visible status is no longer stored on the 6809 CPU card.
+- The data sheet forbids loading CR/TR/SCR during BUSY, except for
+  FORCE INTERRUPT in CR. For prohibited writes we choose deterministic
+  ignore behavior, not a synthetic command failure or cancellation of the
+  current command. Internal register updates and the DMA/PIO data port
+  are separate from guest TR/SCR writes.
+- The controller IRQ is channel-local, and an accepted command clears
+  the previous IRQ except for the Type IV immediate-interrupt latch.
+  Status-read acknowledgement and the FM-11 IRQ enable bits remain
+  separate (see FDC-5).
+- FD34 reset discards the standard controller's buffer, command, pending
+  seek/transfer/format/force events and completion result only. Whole
+  machine reset discards both buffers but preserves media and dirty data.
+  Electrical reset polarity/register defaults not established by the
+  supplied FM-11 circuit remain the existing provisional values.
+
+`fdc1_controller_state` exercises concurrent controller transfers,
+6809 PIO, simultaneous timed 8088 DMA, BUSY register access, D0, data
+latches, independent INTRQ acknowledgement and standard soft reset.
+`timed_floppy_write_track` now distinguishes an illegal command issued
+while SEEK is BUSY (ignored) from an idle WRITE TRACK with head mismatch
+(rejected). No changes to disk formats or guest drivers in this stage.
+
+Detailed Type I flags/physical head movement, Type II transfer timing,
+Type III track representation/INDEX, and Type IV conditional interrupt
+semantics are the following stages, not completed by FDC-1.
+
+## FDC-2 — Type I positioning and status
+
+Both adapters and both FDCs now use one RESTORE/SEEK/STEP state machine.
+The internal track counter and mechanical cylinder are separate: SEEK
+steps by the difference between the data and track registers, STEP retains
+the controller direction, and U controls updating the track register.
+Each drive retains its physical cylinder across selection and media changes.
+TRACK00 is a drive input. Fast completes the same steps synchronously;
+timed exposes the selected step interval (provisional standard 2 MHz,
+confirmed mini 1 MHz), and the counter advances per step. Strict Fast and
+Timed require a physical cylinder match for sector lookup.
+
+V loads the head, allows settling (15 ms at 2 MHz, 30 ms at 1 MHz), and
+searches for an ID with a matching cylinder and selected density; a failed
+search reports seek error after the model's five revolutions. D88 A0 ID CRC
+markers are retained, including when another track is formatted; if no
+valid matching ID is found and a bad ID is encountered, CRC error is also
+reported. RAW assumes valid ID fields. D88 is still restricted to supported
+canonical CHRN geometries. Type II error classification followed in FDC-3;
+Type III is a later stage.
+
+Type I reads expose BUSY, INDEX, TRACK00, CRC/seek error, head-loaded,
+write protect and NOT READY. A data-less seek can complete without an
+inserted disk; NOT READY still reflects the drive. On the mini FDC in
+timed hardware-control mode, stepping overlaps the provisional spindle
+startup while completion and VERIFY wait for READY, so a RESTORE issued
+immediately after motor-on does not complete with transient NOT READY.
+Reading status acknowledges normal INTRQ without reasserting it on
+later scheduler ticks. The HLT input
+wiring is not confirmed: head-loaded reflects the modeled HLD/assumed HLT,
+with idle unload after 15 index edges (synthetic polled edges in Fast).
+Mechanical end stops, rotational ID placement and spin-up remain models,
+not measurements on the physical standard FDC.
+
+## FDC-3 — Type II transfer and error classification
+
+READ/WRITE SECTOR now honor every command flag bit on both adapters,
+both controllers and both timing modes. `m` continues multi-record
+transfers; `S`/`C` compare the ID H field against the command (the
+physical side still comes from the FD1C/FD34 latch, as wired on the
+FM-11; the SSO output connection is not confirmed); `E` delays the ID
+search by the head-load settling time (15 ms at the provisional
+standard 2 MHz, 30 ms at the mini 1 MHz, overlapping spindle
+startup, timed mode only); `a0` writes a deleted data address mark.
+
+The medium model retains each sector's data address mark and D88
+status byte. D88 images with deleted marks (+7 bit 4, or the +8=10h
+variant), data CRC errors (B0), missing ID marks (E0) and missing
+data marks (F0) now mount instead of being rejected. Completion
+status follows the data sheet: record type (bit 5) for a deleted
+mark read, data CRC (bit 3) after transferring a B0 sector, Record
+Not Found plus CRC (18h) when the search encounters a bad ID field,
+Record Not Found for a side-compare mismatch, head/density mismatch
+or missing data mark, NOT READY (80h) without a search when no
+usable drive/media is selected, write protect (40h) before the
+search, and Write Fault (20h) when the host image cannot be
+persisted. A completed WRITE SECTOR records the command's mark and
+clears recorded CRC/mark-missing status, persisting the D88 header
+bytes with the data; WRITE TRACK records F8 marks and preserves
+other tracks' mark/status bytes. A deleted mark does not stop a
+multi-record command; a data CRC does. Parameters captured at
+command issue drive the timed transfer, so guest register writes
+during the rotational search cannot retarget it, and TR/SCR writes
+during BUSY are ignored on the 8088 card as well as the 6809 card.
+
+DMA transfer count and FDC command termination are separate, as on
+the chip. A multi-record command does not end at DMA terminal count
+(no such wiring is confirmed on the mini FDC card): it continues
+through successive sector IDs with the sector register advancing,
+accumulating Lost Data for unserviced DRQs, until a terminating
+error, FORCE INTERRUPT from the guest, or the search for the ID
+past the last sector on the side-track times out with Record Not
+Found and SCR one past the final sector. The same applies inside a
+single data field: a short DMA read loses the remaining bytes, and
+a write that has received its first byte fills subsequent missed
+DRQ positions with zero bytes. An unserved initial WRITE DRQ
+terminates the whole command with Lost Data without opening the
+write gate or changing the sector, including its D88 attributes.
+The initial deadline is 11 FM or 22 MFM byte times (WD179x
+compatible timing); exact on-disk gaps remain approximated.
+Missed read bytes are discarded at their actual positions. Fast DMA
+multi-record transfers service the first sector synchronously and
+subsequent sectors through the event scheduler, allowing the guest
+to issue FORCE INTERRUPT or reprogram DMA at terminal count.
+Disabling the selected drive reports NOT READY even in compatibility
+mode; motor stop aborts pending mini-FDC PIO with BUSY/DRQ cleared. On the 8088 card,
+fast mode has the same programmed-I/O path as the 6809 card when
+the 8237 channel is masked. D77 containers share the D88 layout and
+go through the same loader, including sector ID, size, density,
+CRC-error attributes, deleted marks and write-protect flag. Type III track commands are covered by FDC-4 below; Type IV
+conditional interrupts are covered by FDC-5 below.
+
+`fdc3_type2` covers the mark/CRC medium model, timed classification,
+side compare, deleted-mark round trips, E delay, absent-media
+NOT READY and multi-record/DMA-count separation across both
+adapters, both controllers and both timing modes, plus 8088 fast
+PIO, short/wrong-direction DMA, first WRITE DRQ timeout, missed
+byte positions and preservation of the next sector at a DMA boundary. `floppy_multi_sector` covers
+DMA/PIO multi-record transfers and DMA edge cases on both cards.
+
+### BOOT-FDC: compatible boot ROM deadlines
+
+The compatible 6809/6309 and 8088/V20 ROM IPL paths use PTM
+channel 3 (external 19.2 kHz, interrupts disabled) for floppy
+RESTORE and single-sector READ completion, rather than a CPU-loop
+count. Five intervals of 57,600 ticks give a nominal
+15-second deadline per command. This accommodates motor spin-up
+and rotational search even at reduced FDD speed; the deadline
+does not grow or shrink with the CPU speed setting. On timeout
+the ROM issues FORCE INTERRUPT (D0h) and the read path disables
+or masks the DMA channel. The boot ROM restores its temporary
+PTM configuration before handing control to the IPL or entering
+the no-boot wait. The public floppy boot services at 5006h–500Fh
+(6809/6309) and FF00:0006h–000Fh (8088/V20) use the same
+five-interval deadline, including SEEK before a READ. After IPL
+handoff they borrow the default T3 latch (continuous external
+clock, IRQ disabled) and reload FFFFh on success or failure. They
+never write the PTM control registers or the other timer latches.
+These are early boot services: T3 must still be available to the
+ROM, not configured for OS use. WAIT-1 below extends the deadline
+policy to HDD, bubble and the 8088 string API.
+
+The compatible boot tests exercise strict timed floppy boot with
+artificially high CPU clocks, controller stalls during RESTORE
+and READ, and DMA/FDC cleanup. The public floppy tests also run
+at 50 MHz (6809) and 100 MHz (8088/V20), force a stalled
+controller to time out after five PTM expiries, and verify that
+T1/T2 settings are unchanged and the borrowed T3 latch is
+released. The 8088/V20 tests include SEEK stalls and retain the
+OS-owned T3 preservation check for immediately completing HDD calls.
+
+## FDC-4 — Type III commands (MB8877A)
+
+Reference: Fujitsu MB8876A/MB8877A data sheet, command table, status
+summary and IBM 3740/System 34 formatting examples (pp. 4-32–4-36),
+https://map.grauw.nl/resources/disk/fujitsu_mb8876a.pdf.
+
+READ ADDRESS transfers CHRN and the two ID CRC bytes, including a bad
+ID CRC (08h); a missing ID mark is skipped, while deleted data marks,
+missing data marks and data CRC errors do not affect the ID read.
+The sector register receives the ID cylinder byte, not the ID sector
+number. Strict mode uses the physical cylinder and MFM sync bytes in
+CRC calculation; consecutive Fast ID reads advance the modeled spindle.
+Compatibility Fast mode retains legacy logical-cylinder/CRC behavior.
+The E bit delays timed commands by 30 ms (mini) or 15 ms (standard).
+
+READ TRACK is implemented on both CPU cards, with DMA or programmed
+I/O. Timed mode waits for INDEX and streams one revolution. The
+strict-mode nominal lengths are 6250 bytes for mini MFM (300 rpm,
+250 kbit/s), 10416 for standard MFM (360 rpm, 500 kbit/s), and 5208
+for standard FM (360 rpm, 250 kbit/s). The data includes generated gaps,
+ID and data marks, CRCs, and D88 error/deleted-mark metadata; READ
+TRACK does not report sector-level CRC or RNF status. Short transfers
+report Lost Data. The sector register is unchanged.
+
+Strict WRITE TRACK waits for the modeled INDEX in Timed mode and
+consumes one revolution of physical byte slots. F7 consumes two
+slots but only one host/DMA byte; DMA terminal count and the FDC
+completion interrupt are independent. Fast strict mode uses the
+same slot budget without real-time delay. Both adapters support
+PIO as well as DMA. NOT READY and Write Protect are checked
+before transfer; insufficient bytes report Lost Data (04h), and
+an unrepresentable format or failed persistence reports Write Fault
+(20h), not RNF. Legacy non-strict mode retains the previous
+6400/10900 host byte budget. Standard density remains controlled
+by FD34, mini MFM by the fixed DDEN wiring.
+
+This is a sector-image model, not a flux or raw-bitstream emulator:
+READ TRACK synthesizes gaps and CRC bytes; exact original
+rotational ID placement, gap lengths, missing clock bits, weak bits,
+arbitrary/duplicate IDs, partial physical write-gate effects and
+nonstandard formats cannot be preserved by RAW/D88. WRITE TRACK
+requires a complete supported FM-11 CHRN layout and commits it
+atomically; in strict/timed operation the logical TR must match
+the physical cylinder. F7 in a sector payload cannot be represented;
+MFM F5/F6 payload bytes become A1/C2. The initial WRITE TRACK DRQ is
+modeled at the start of the write interval. The real standard FDC
+rotation/clock and exact write gate/first DRQ timings still need
+hardware confirmation.
+
+The expanded fdc_read_address test covers strict READ/WRITE TRACK,
+FM/MFM, both CPU adapters and controllers, Fast/Timed, DMA/PIO, CRC
+bytes, F7 slot accounting, short DMA and absent media. fdc3_type2
+also tests READ ADDRESS with D88 ID/data errors. Existing
+floppy_write_track and timed_floppy_write_track tests retain their
+compatibility-mode coverage.
+
+## FDC-5 — Type IV FORCE INTERRUPT
+
+The MB8876A/MB8877A data sheet (pp. 4-31–4-33) defines the four
+interrupt condition bits and the status-register acknowledgement exception.
+The detailed Type IV status transition and D8/D0 acknowledgement rules
+are additionally described in the WD179x family documentation.
+
+- D0 terminates current work without a completion interrupt. DMA/PIO
+  requests and scheduled seek/sector/track work are discarded without
+  fabricating terminal count or committing incomplete writes.
+- During BUSY, retain the previous command's status class and existing
+  error flags, clearing BUSY and the live data request. On an idle FDC,
+  select Type I status, with live READY, TRACK00, INDEX, head load and
+  write protect inputs and cleared previous command errors.
+- D8 (I3) asserts INTRQ immediately and remains asserted across
+  status reads and ordinary commands until D0 or controller reset.
+- D4 (I2), D2 (I1), D1 (I0) monitor the next INDEX, READY falling
+  edge and READY rising edge respectively, in any combination.
+  A status read acknowledges a conditional IRQ but does not disarm
+  its conditions. Each subsequent qualifying edge can assert it again.
+  A new command replaces conditional monitoring.
+- Use the current drive selection and live READY input, including
+  insertion/ejection, drive disable, motor switch and spin-up.
+  The two controllers and their interrupt masks are independent.
+- INDEX IRQ uses emulated elapsed disk time in both Fast and Timed
+  modes, not the number of guest I/O reads. Fast ordinary commands
+  still have no mechanical latency.
+
+Tests cover both CPU adapters and controllers, Fast/Timed mode, repeated
+index interrupts, immediate IRQ acknowledgement, cancellation, drive
+selection and media exchange. Internal microinstruction timing after
+FORCE INTERRUPT and the exact electrical READY/INDEX waveform are not
+modeled; the sector-image format cannot represent a partially written
+physical sector.
+
+## FDC-6 — integrated specification regression
+
+The final regression complements, rather than replaces, the per-command
+tests from FDC-1 through FDC-5. It uses the actual guest I/O ports for
+both CPU adapters. The FDC command set comprises 11 commands; all 256
+command bytes (including flag combinations) are exercised in
+`fdc6_integration` on both controllers, in Fast/Timed and strict/legacy
+modes (4096 cases). Type I checks stepping, the track update and verify
+flags and the four step rates. Type II/III checks dispatch, side compare,
+the first DRQ/BUSY phase, command/track/sector register writes during
+BUSY, FORCE INTERRUPT cancellation and recovery. Full transfers,
+individual error conditions and timing are checked by the earlier
+tests. Type IV checks all condition combinations including READY
+edges, INDEX, immediate IRQ, acknowledgement and D0 cleanup.
+
+Fast-mode conditional INDEX interrupts now expose the corresponding
+live INDEX pulse in Type I status, using the same modeled rotational
+phase as Timed mode. Ordinary legacy Fast Type I polling is unchanged.
+
+| Area | Regression tests (representative) |
+| --- | --- |
+| Registers, command decode, boundaries | fdc1_controller_state, fdc_command_decode, fdc_b3_boundaries, device_guest_bounds, fdc6_integration |
+| Type I positioning and timing | fdc2_type1, timed_floppy_seek |
+| Type II read/write, multi-record, errors and marks | fdc3_type2, floppy_multi_sector, fdd2_fault_injection, timed_floppy_byte_drq |
+| Type III address/track read/write, CRC, density, format | fdc_read_address, floppy_write_track, timed_floppy_write_track |
+| Type IV IRQ conditions and abort | fast_floppy_force_interrupt, timed_floppy_force_interrupt, fdc6_integration |
+| MC6844 / 8237, DMA count, IRQ, PIO and independent FDCs | main6809_dma_*, main8088_dma_*, main8088_fdd_dma, machine_floppy_shared, fdc6_integration |
+| Drive selection, readiness, motor and density | fdd1_hardware_control, fdd1_interface, floppy_four_drives, timed_floppy_rotation |
+| RAW / D88 / D77 file persistence, exchange and write protection | live_floppy_mounts, main6809_floppy_d88, cold_reset_media |
+| Boot and timeout recovery | compatible_boot6809, compatible_boot8088, compatible_rom_boot6809/8088 |
+
+The concurrent tests run 16 cases: abort an incomplete PIO write on
+one FDC while the other completes a PIO or DMA read, in both directions,
+on both CPU adapters, in Fast/Timed mode. Check payload, DMA count/TC,
+IRQ acknowledgement, unchanged aborted media and successful reuse of
+the cancelled controller. The live mount tests exercise D88 and D77
+through the actual host-file loader and writers on both types of FDC:
+sector error/deleted-mark metadata, deleted-mark writes, formatting a
+different track, remount, header write protection and unchanged protected
+media. RAW round trips and media replacement are also covered.
+
+### Final acceptance
+
+- Run the full CTest suite in the ordinary and ASan/UBSan builds.
+- In strict Fast and strict Timed, boot the supported 2D/2HD media
+  for Fujitsu OS-9, F-BASIC, F-BASIC86, Japanese CP/M-86 and CP/M-80,
+  NitrOS-9 L1/L2, ported CP/M-80, CP/M 3, CP/M-86 and MS-DOS 2.11
+  (both applicable CPU configurations). Exercise read, write, copy
+  and the OS's supported format operation on disposable images.
+- Check strict Timed boot at unthrottled speed and at normal emulation
+  speed; test media exchange and representative CRC, RNF and
+  write-protect recovery without changing guest workarounds.
+
+This completes the controller command coverage within the supported
+sector-image model. It is not proof of electrical or flux-level
+equivalence: restrictions listed in FDC-2 through FDC-5 remain, including
+canonical CHRN geometry (40/77 cylinders), generated track gaps/CRC,
+and no partial physical write-gate representation. The provisional
+standard FDC clock, READY/INDEX details and FM-11 interface input
+polarities (including DSNS/D2SNS) still require hardware evidence.
+
+
+## WAIT-1 — remaining compatible ROM deadlines
+
+Both boot ROMs use the existing PTM T3 deadline for HDD result
+waiting and bubble READ (up to five 57,600-tick intervals, nominally
+15 s per command). The 8088 public STRING OUT API uses a separate
+9,600-tick (500 ms) deadline for each READY and HALT phase.
+Successful device status is checked before the timer expiry; an
+already completed operation returns without arming T3.
+
+During boot, the ROM owns the timer configuration and restores
+the documented handoff state as before. After handoff, a blocking
+public ROM service requires T3 to be reserved for the ROM, in its
+default 16-bit continuous external-clock 19.2 kHz mode, no divider
+or IRQ. As for the previous FDC API, it borrows only the latch,
+reloads FFFFh on success or timeout, and does not write the control
+registers or T1/T2. The latch write is protected against IRQ/FIRQ
+(or maskable x86 interrupts) because the PTM MSB buffer is shared.
+The immediate HDD/bubble/string paths do not borrow T3. The PTM
+cannot expose the current control/latch registers for saving and
+restoring an arbitrary OS-owned configuration. Do not invoke a
+blocking ROM wait with T3 owned or reconfigured by the OS.
+
+On expiry, bubble READ masks/disables its DMA channel and resets
+the bubble controller. HDD boot/read failure disables or masks DMA
+channel 2; a timed-out command is not presumed complete. STRING OUT
+releases the HALT request if the HALT phase expires. Public register
+and error return conventions are retained.
+
+`compatible_wait6809` / `compatible_wait8088` exercise the actual
+ROM and both CPU variants, including high CPU speeds, timed HDD
+boot and read/restore API, suppression of bubble completion, and
+delayed/stalled STRING OUT READY and HALT acknowledgement. Simulated
+stalls advance PTM time without advancing the stalled disk or
+inject the delayed subsystem acknowledgement. Verify the deadline,
+CF/C status, DMA cleanup, data and unchanged T1/T2 configuration.
+The existing fast HDD API check with an unrelated T3 setting remains.
+The bubble model completes synchronously; its stalled indication is
+injected by the test, rather than claiming physical bubble timing.
