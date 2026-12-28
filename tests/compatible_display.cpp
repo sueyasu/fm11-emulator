@@ -93,7 +93,7 @@ int main(int argc,char** argv) {
             throw std::runtime_error("display READY timeout");
         };
         wait();
-        if(native && (m.systemBoard().displayCpu().registers().md&1))return 40; // emulation mode for guest coexistence
+        if(native && !(m.systemBoard().displayCpu().registers().md&1))return 40;
         // SUBOPT-4: poison unassigned bytes and the guest-owned
         // intervals. All foreground commands, continuations and
         // interrupt tests below must leave these locations

@@ -973,7 +973,7 @@
         ],
         "manual_validation": "Await user validation: third-party interactive shell input/scrolling and repeated guest calls in the GUI, plus OS/demo regression. Do not advance to SUBOPT-5 until user validation.",
         "remaining_issues": [
-          "HD6309 firmware now stays in emulation mode like the stock ROM: native mode stalled the guest upload even when guest calls themselves were switched to emulation mode. 6309 instructions remain available; native-mode speed is given up for guest coexistence.",
+          "HD6309 native mode is retained. An apparent third-party stall in native mode was a deterministic-scheduler deadlock: when the main CPU entered CWAI, display time stopped advancing and froze the guest call mid-stream. Machine::executeOne now advances deterministic time while the main CPU waits, and native mode reaches the Time ? prompt headlessly.",
           "pf_table is no longer 16-byte aligned ($9B4C); PF slot rounding/comparison now compute relative to pf_table.",
           "Reset clears only firmware-owned RAM ($97CA..$9B00 and $9B4C..$9F80); guest intervals are untouched even at reset.",
           "Real-hardware ABI assumptions and arbitrary guest compatibility remain unverified."

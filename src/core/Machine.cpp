@@ -965,6 +965,18 @@ void Machine::executePreparedOne(bool ptmIrqSyncedBefore)
      execution.core->executeOne();}
     lastExecutionCycles_=execution.core->lastExecutionCycles();
 
+    // Deterministic time must keep moving while the main CPU waits
+    // for an interrupt (CWAI/SYNC/HALT report zero cycles).  Without
+    // this, the display CPU and timers freeze mid-work: a guest
+    // sub-CPU program can be left half-finished while the main CPU
+    // waits for the very event that would complete it.  Real-time
+    // workers own their clocks and are excluded.
+    if(!lastExecutionCycles_ && mainCpuWaitingLocked() &&
+       !displayCpuThreadEnabled() && !realtimePtmEnabled() &&
+       !disksRunning_ && !serialRunning_) {
+        advanceTimeNanoseconds(50000);
+    }
+
     switch(execution.kind) {
     case ExecutionKind::Main6809:
         if(lastExecutionCycles_ && execution.main6809->cpuClockHz()) {

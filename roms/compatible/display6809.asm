@@ -392,12 +392,7 @@ reset
         orcc    #$50
         lds     #stack_top
         ifdef   NATIVE6309
-* Stay in HD6309 emulation mode, like the stock ROM.  Guest
-* sub-CPU programs uploaded through 3Fh/7Fh are written for
-* that environment; the third-party NitrOS-9 upload stalls when
-* the firmware runs in native mode.  6309 instructions remain
-* available in emulation mode.
-        ldmd    #$00
+        ldmd    #$01       * native mode, short FIRQ frame
         endc
         lda     #$98
         tfr     a,dp
