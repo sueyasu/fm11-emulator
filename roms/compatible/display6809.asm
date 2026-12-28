@@ -190,7 +190,7 @@ gfirstx equ     $905d
 gfirsty equ     $905f
 gskip   equ     $9061       * skip shared vertex on subsequent segments
 paintmask equ   $9062
-paintsp equ     $9063
+* 9063..9064 formerly held the PAINT seed-stack pointer.
 paintleft equ   $9065
 paintright equ  $9067
 painty  equ     $9069
@@ -285,8 +285,9 @@ extbuf equ      $90ac       * 32 bytes, ends at 90cb
 * 90CC..90FF, 91A5..91A8, 91AC..91DB free
 * 9200..92F3 persistent PF / console state; 92F4..92FF free
 * 9300..9327 executable drawing workspace (37 bytes + 3-byte pad)
-* 9328..94FF unassigned; retain current shared workspace until SUBOPT-3
-* 9500..9DFF shared foreground workspace (2304 bytes)
+* 9328..94FF unassigned
+* 9500..981F shared foreground workspace (800 bytes)
+* 9820..9DFF unassigned until relocation (SUBOPT-4)
 * 9E00..9E0F S-stack guard, 9E10..9F5F descending S stack
 * 9F60..9F7F reserved; 9F80..9FFF shared mailbox
 draw_ram equ    $9300
@@ -298,7 +299,7 @@ draw_code_end equ draw_ram+37
 * accesses these buffers; blocking editor only services events.
 * PAINT calls fast_rectangle, not styled_horizontal or block GET.
 work_area equ   $9500
-work_end equ    $9e00
+work_end equ    work_area+800
 editbuf equ     work_area   * 80 bytes, single-row editor
 editbuf_end equ editbuf+128
 sjedit_reply equ work_area+160   * disjoint from 80 two-byte glyph records
@@ -310,8 +311,18 @@ blk_get_eof equ blk_pred_end
 blk_text equ blk_get_eof+1    * 23h selected text colors
 change_table_buf equ work_area  * 8-byte color lookup
 copy_row_buf equ work_area      * at most 80 bytes per graphics row
-paintstack equ  work_area       * 576 four-byte X,Y seeds
-paintlimit equ  work_end
+paintwork equ  work_area       * nine 80-byte bitmaps + three-byte headers
+paintstride equ 83
+paintlevels equ 9              * 512 logical scanlines, of which <=400 valid
+paintbitmap_end equ paintwork+paintstride*paintlevels
+painttilecache equ paintbitmap_end * four 6-byte entries: Y+1, left, right
+paintlimit equ  painttilecache+24
+        ifne    paintbitmap_end-paintwork-747
+        error   "PAINT interface bitmap layout"
+        endc
+        ifgt    paintlimit-work_end
+        error   "PAINT working data exceeds shared workspace"
+        endc
 stack_guard equ $9e00
 stack_bottom equ $9e10
 stack_top equ   $9f60
@@ -6198,24 +6209,158 @@ paint_height
         std     gx
         ldd     mail+5
         std     gy
-        ldx     #paintstack
-        stx     paintsp
         lbsr    paint_open
         lbcs    done
-        lbsr    paint_push
-paint_pop
-        ldu     paintsp
-        cmpu    #paintstack
-        lbeq    done
-        leau    -4,u
-        stu     paintsp
-        ldd     ,u
+* A binary hierarchy splits the 512-row logical screen at 256,
+* 128/384, ..., odd rows. A pending bit identifies a crossing at
+* that cut. One side was reached by a changed span; the other
+* was found open. The directional union permits both visits if
+* requests from both sides are pending.
+* No horizontal clipping: original whole-span tile comparison stays
+* intact. At most one cut per depth is live; 9*83 bytes total.
+* Each header holds a nonempty-byte count, circular scan cursor,
+* and union of requested directions (1=upper, 2=lower). Mixed
+* directions visit both pixels; single-direction queues skip the
+* already reached side. Clearing the last bit resets the union.
+* Clear once;
+* returning from a region leaves its bitmap empty for its sibling.
+        ldx     #paintwork
+paint_clear
+        clr     ,x+
+        cmpx    #paintlimit
+        blo     paint_clear
+        ldx     #paintwork
+        ldd     #256
+        ldy     #128
+        lbsr    paint_region
+        lbra    done
+
+* D=cut row, X=bitmap, Y=distance to the next child cut.
+* S frame holds these three words, independent of draw scratch.
+paint_region
+        pshs    d,x,y
+        leau    ,s
+        lbsr    paint_region_child
+paint_region_next
+        ldx     2,s
+        tst     ,x
+        lbeq    paint_region_done
+        ldb     1,x
+        leax    3,x
+        leax    b,x
+paint_region_scan
+        lda     ,x
+        bne     paint_region_bit
+        leax    1,x
+        incb
+        cmpb    #80
+        blo     paint_region_scan
+        ldx     2,s
+        leax    3,x
+        clrb
+        bra     paint_region_scan
+paint_region_bit
+        ldu     2,s
+        stb     1,u
+        clrb
+paint_region_findbit
+        lsla
+        bcs     paint_region_found
+        incb
+        bra     paint_region_findbit
+paint_region_found
+        ldu     #tab_masks
+        lda     b,u
+        coma
+        anda    ,x
+        sta     ,x
+        bne     paint_region_nonempty
+        ldu     2,s
+        dec     ,u
+paint_region_nonempty
+        pshs    b
+        tfr     x,d
+        subd    3,s
+        subd    #3
+        lslb
+        rola
+        lslb
+        rola
+        lslb
+        rola
+        addb    ,s+
+        adca    #0
         std     gx
-        ldd     2,u
+* Remove bit before descending: new crossings at the same cut
+* can requeue it. For mixed directions both pixels are safe to
+* visit: one is already reached and the other was found open.
+* Closed/unchanged spans never generate requests.
+        pshs    d
+        ldu     4,s
+        ldb     2,u
+        tst     ,u
+        bne     paint_region_direction
+        clr     2,u
+paint_region_direction
+        pshs    b
+        bitb    #1
+        beq     paint_region_second
+        ldd     3,s
+        subd    #1
         std     gy
+        lbsr    paint_pending_open
+        bcs     paint_region_second
+        leau    3,s
+        lbsr    paint_region_child
+paint_region_second
+        puls    b
+        bitb    #2
+        beq     paint_region_skip
+        puls    d
+        std     gx
+        ldd     ,s
+        std     gy
+        lbsr    paint_pending_open
+        lbcs    paint_region_next
+        leau    ,s
+        lbsr    paint_region_child
+        lbra    paint_region_next
+paint_region_skip
+        leas    2,s
+        lbra    paint_region_next
+paint_region_done
+        clr     1,x
+        clr     2,x
+        puls    d,x,y,pc
+
+* U points to parent frame. A zero child distance denotes a
+* single row. Returning child has drained its bitmap.
+paint_region_child
+        ldy     4,u
+        beq     paint_leaf
+        ldd     ,u
+        cmpd    gy
+        bls     paint_region_lower
+        subd    4,u
+        bra     paint_region_enter
+paint_region_lower
+        addd    4,u
+paint_region_enter
+        ldx     2,u
+        leax    paintstride,x
+        pshs    d
+        tfr     y,d
+        lsra
+        rorb
+        tfr     d,y
+        puls    d
+        lbra    paint_region
+
+paint_leaf
+        ldd     gy
         std     painty
         lbsr    paint_open
-        bcs     paint_pop
+        lbcs    paint_leaf_done
 * Find the left edge of the horizontal run.
 paint_findleft
         ldd     gx
@@ -6295,18 +6440,39 @@ paint_checkrow
         std     gy
         cmpd    paintheight
         bhi     paint_side_done
+* If a complete neighboring tile span already covers the
+* source interval, every possible seed there is a no-op.
+        tst     painttile_len
+        beq     paint_scan_init
+        lbsr    paint_tile_cache_slot
+        ldd     gy
+        addd    #1
+        cmpd    ,x
+        bne     paint_scan_init
+        ldd     paintleft
+        cmpd    2,x
+        blo     paint_scan_init
+        ldd     paintright
+        cmpd    4,x
+        bls     paint_side_done
+paint_scan_init
         ldd     paintleft
         std     paintscan
         clr     paintrun
 paint_scan
         ldd     paintscan
         std     gx
-        bsr    paint_open
+        lbsr   paint_open
         bcs     paint_closed
         tst     paintrun
         bne     paint_scan_open
-        bsr    paint_push
-        bcs    paint_overflow
+        tst     painttile_len
+        beq     paint_queue_run
+        lbsr    paint_pending_open
+        bcs     paint_run_mark
+paint_queue_run
+        lbsr    paint_queue
+paint_run_mark
         inc     paintrun
 paint_scan_open
         tst     paintbits
@@ -6338,25 +6504,81 @@ paint_side_done
         inc     paintside
         lda     paintside
         cmpa    #2
-        blo    paint_side
-        lbra    paint_pop
-paint_overflow
-        lbra    gfx_bad
-* Bounded LIFO of seeds, in the shared foreground workspace.
-* C=1 on exhaustion; never overwrite the CPU stack.
-paint_push
-        ldu     paintsp
-        cmpu    #paintlimit
-        bhs     paint_push_full
-        ldd     gx
-        std     ,u++
-        ldd     gy
-        std     ,u++
-        stu     paintsp
-        andcc   #$fe
+        lblo   paint_side
+paint_leaf_done
         rts
-paint_push_full
+* Queue a seed at the unique ancestor cut crossed by painty/gy.
+* Its row index is max(painty,gy); the least significant set bit
+* selects the level (odd row => deepest bitmap). Only adjacent
+* rows are passed here, and out-of-screen rows are rejected above.
+paint_queue
+        ldx     #2
+        ldd     gy
+        cmpd    painty
+        bhs     paint_queue_cut
+        ldx     #1
+        ldd     painty
+paint_queue_cut
+        ldu     #paintbitmap_end-paintstride
+paint_queue_level
+        lsra
+        rorb
+        bcs     paint_queue_x
+        leau    -paintstride,u
+        bra     paint_queue_level
+paint_queue_x
+        tfr     x,d
+        orb     2,u
+        stb     2,u
+        ldd     gx
+        andb    #7
+        ldx     #tab_masks
+        lda     b,x
+        pshs    a
+        ldd     gx
+        lsra
+        rorb
+        lsra
+        rorb
+        lsra
+        rorb
+        tfr     u,x
+        leau    d,u
+        leau    3,u
+        tst     ,u
+        bne     paint_queue_or
+        inc     ,x
+paint_queue_or
+        puls    a
+        ora     ,u
+        sta     ,u
+        rts
+* For queued tile seeds only, a completed span can be skipped.
+* All its pixels already match, and later tile writes cannot enlarge
+* an open run (blocked pixels never become open). Four slots keyed
+* by Y modulo four; a miss has exactly the ordinary paint behavior.
+paint_pending_open
+        tst     painttile_len
+        beq     paint_open
+        bsr     paint_tile_cache_slot
+        ldd     gy
+        addd    #1
+        cmpd    ,x
+        bne     paint_open
+        ldd     gx
+        cmpd    2,x
+        blo     paint_open
+        cmpd    4,x
+        bhi     paint_open
         orcc    #1
+        rts
+paint_tile_cache_slot
+        ldb     gy+1
+        andb    #3
+        lda     #6
+        mul
+        ldx     #painttilecache
+        leax    d,x
         rts
 * C=0 for fillable pixel. Read all active planes (inactive planes
 * are ignored). No write to VRAM during the test.
@@ -6623,8 +6845,21 @@ paint_tile_nextplane
         sta     gselect
         cmpa    #$f8
         blo     paint_tile_plane
+        ldd     paintright
+        subd    paintleft
+        cmpd    #7
+        blo     paint_tile_cache_done
+        lbsr    paint_tile_cache_slot
+        ldd     gy
+        addd    #1
+        std     ,x
+        ldd     paintleft
+        std     2,x
+        ldd     paintright
+        std     4,x
+paint_tile_cache_done
         tst     painttile_changed
-        lbeq    paint_pop
+        lbeq    paint_leaf_done
         lbra    paint_neighbors
 * A=edge mask, X=physical address, desired byte in painttilemask.
 paint_tile_edge
