@@ -6,56 +6,56 @@ firqreg equ     $afe4
 keyreg  equ     $afec
 crtc    equ     $afee
 mail    equ     $9f80
-col     equ     $9800
-row     equ     $9801
-attr    equ     $9802
-state   equ     $9803
-start   equ     $9804
-cursor  equ     $9806
-tmpx    equ     $9808
-head    equ     $9809
-tail    equ     $980a
-shadow  equ     $980b
-fifo    equ     $9920
+col     equ     $9c00
+row     equ     $9c01
+attr    equ     $9c02
+state   equ     $9c03
+start   equ     $9c04
+cursor  equ     $9c06
+tmpx    equ     $9c08
+head    equ     $9c09
+tail    equ     $9c0a
+shadow  equ     $9c0b
+fifo    equ     $9e00
 * Foreground-only overlays: PAINT, block/editor, SYMBOL.
 * A non-64h request abandons block continuation before reusing slots.
 * Composite GET uses ANK/font temporaries during a live block transfer.
 * Reserve the five shared SYMBOL fields above the block range.
 * Font and common graphics temporaries may be nested; keep separate.
-fore_scratch equ $9862
-gpattern equ    $9900      * rotating line mask, zero bits transparent
-gstyled equ     $9902      * 15h shape 3/4
-fastleft equ    $9903
-fastright equ   $9905
-fasttop equ     $9907
-fastbottom equ  $9909
-fastwidth equ   $990b      * byte count in span
-fastlm equ      $990c
-fastrm equ      $990d
-fastmask equ    $990e
-fastctl equ     $990f
-fastop equ      $9910
-fastrow equ     $9911
-fastaddr equ    $9913
-fastn equ       $9915
-fastplanes equ  $9916
-fastplane equ   $9917
-fastsel equ     $9918
-lineaddr equ    $98cc
-linebits equ    $98ce
-linepending equ $98cf
-linebit equ     $98d1
-linecount equ   $98d2
-line_cache_valid equ $98d4 * generated draw kernel is initialized
-line_cache_mask equ $98d5  * active planes (page independent)
-line_cache_color equ $98d6
-line_cache_mode equ $98d7
+fore_scratch equ $9c62
+gpattern equ    $9000      * rotating line mask, zero bits transparent
+gstyled equ     $9002      * 15h shape 3/4
+fastleft equ    $9003
+fastright equ   $9005
+fasttop equ     $9007
+fastbottom equ  $9009
+fastwidth equ   $900b      * byte count in span
+fastlm equ      $900c
+fastrm equ      $900d
+fastmask equ    $900e
+fastctl equ     $900f
+fastop equ      $9010
+fastrow equ     $9011
+fastaddr equ    $9013
+fastn equ       $9015
+fastplanes equ  $9016
+fastplane equ   $9017
+fastsel equ     $9018
+lineaddr equ    $9ccc
+linebits equ    $9cce
+linepending equ $9ccf
+linebit equ     $9cd1
+linecount equ   $9cd2
+line_cache_valid equ $9cd4 * generated draw kernel is initialized
+line_cache_mask equ $9cd5  * active planes (page independent)
+line_cache_color equ $9cd6
+line_cache_mode equ $9cd7
 blk_tailn equ fore_scratch+$2c       * number of valid bits in last row byte
 blk_resn equ fore_scratch+$2d        * reservoir bit count (0..15)
 blk_unitn equ fore_scratch+$2e       * current row unit width
 blk_predn equ fore_scratch+$2f       * selected-color predicate count
-lineydelta equ  $98d8
-gline2 equ      $98da      * 36h inclusive connected radial line
+lineydelta equ  $9cd8
+gline2 equ      $9cda      * 36h inclusive connected radial line
 paintrowkey equ fore_scratch+$1e
 paintrowbase equ fore_scratch+$20
 paintpredend equ fore_scratch+$22
@@ -72,61 +72,61 @@ symrows equ     fore_scratch+$30
 symrun equ      fore_scratch+$32
 symlimit equ    fore_scratch+$34
 symfastend equ  fore_scratch+$36
-page_starts equ $98db      * four 16-bit graphics origins, reset to zero
-timer_state equ $98e3      * 17-byte stock 3Dh/3Eh state layout
-timer_lock equ $98f4       * FF during foreground snapshot/update
-timer_pending equ $98f5    * deferred NMI ticks
-timer_events equ $98f6     * pending event bits 10h/20h/40h
-clock_flags equ $98f7      * bit0 enabled, bit1 redraw pending
-clock_attr equ $98f8
-clock_col equ $98f9
-clock_row equ $98fa
-pf_left equ $98fb          * remaining expanded PF characters
-pf_ptr equ $98fc           * next expanded character
+page_starts equ $9cdb      * four 16-bit graphics origins, reset to zero
+timer_state equ $9ce3      * 17-byte stock 3Dh/3Eh state layout
+timer_lock equ $9cf4       * FF during foreground snapshot/update
+timer_pending equ $9cf5    * deferred NMI ticks
+timer_events equ $9cf6     * pending event bits 10h/20h/40h
+clock_flags equ $9cf7      * bit0 enabled, bit1 redraw pending
+clock_attr equ $9cf8
+clock_col equ $9cf9
+clock_row equ $9cfa
+pf_left equ $9cfb          * remaining expanded PF characters
+pf_ptr equ $9cfc           * next expanded character
 * Persistent PF and console state in real private RAM.
-pf_table equ $9b4c         * ten 16-byte slots, length/IRQ + 15 chars
-pf_irq_fifo equ $9bec      * 32 pending raw PF codes (31 usable)
-pf_irq_head equ $9c0c
-pf_irq_tail equ $9c0d
-ct_first equ $9c0e        * rectangle left, top
-ct_last equ $9c10         * rectangle right, bottom
-ct_pos equ $9c12          * current column, row
-ct_pair equ $9c14         * nonzero: attribute/character pair
-ct_attr equ $9c15
-ct_half equ $9c16         * next byte is character in pair mode
-end_mode equ $9c17
-end_cmd equ $9c18
-end_pending equ $9c19     * command, result; zero command = empty
-region_top equ $9c1c
-region_end equ $9c1d      * exclusive bottom, excludes reserved row
-region_res equ $9c1e      * raw PF display setting (nonzero reserves last row)
-region_lo equ $9c1f       * selected erase interval
-region_hi equ $9c20
-region_rbytes equ $9c21   * graphics bytes per text row
-kanji_jis equ $9c23       * original JIS for current draw
-ct_jis equ $9c25          * pending JIS for block records
-ct_kattr equ $9c27        * saved first-half attribute
-copy_delta equ $9c28     * signed column,row displacement
-copy_step equ $9c2a      * cells traversed by current operation
-copy_meta equ $9c2b      * source pending flag
-copy_saved equ $9c2c     * saved source text word
-kbd_init_ticks equ $9c2e   * startup timeout, 50 Hz NMI countdown
-sjaux equ $9c2f           * 37h auxiliary flags: bit6 F9 lead, bit0 raw input
-sjkey_pending equ $9c30   * second byte of a converted ordinary key
-sjkey_trail equ $9c31
-editpf equ $9c32          * last cooked byte came from a PF definition
-editlead equ $9c33        * pending PF Shift-JIS lead
-editjis equ $9c34        * native JIS prefix state, 0/1/2
-erase_selector equ $9c35  * last console erase region
-field_remove equ $9c36   * descriptor walker operation, zero=set
-editlimit equ $9c37      * maximum editable span in physical cells
-readspan equ $9c38       * last completed multiline edit cell count
-readorg equ $9c39        * column,row of that span
-editscroll equ $9c3b    * bottom reached without an inline boundary
-cook_sjis equ $9c3c       * current cooked consumer requests wire encoding
-pen_pending equ $9c3d    * newest unreported light-pen event
-pen_xy equ      $9c3e    * column,row captured by FIRQ
-private_end equ $9c40
+pf_table equ $9d00         * ten 16-byte slots, length/IRQ + 15 chars
+pf_irq_fifo equ $9da0      * 32 pending raw PF codes (31 usable)
+pf_irq_head equ $9dc0
+pf_irq_tail equ $9dc1
+ct_first equ $9dc2        * rectangle left, top
+ct_last equ $9dc4         * rectangle right, bottom
+ct_pos equ $9dc6          * current column, row
+ct_pair equ $9dc8         * nonzero: attribute/character pair
+ct_attr equ $9dc9
+ct_half equ $9dca         * next byte is character in pair mode
+end_mode equ $9dcb
+end_cmd equ $9dcc
+end_pending equ $9dcd     * command, result; zero command = empty
+region_top equ $9dd0
+region_end equ $9dd1      * exclusive bottom, excludes reserved row
+region_res equ $9dd2      * raw PF display setting (nonzero reserves last row)
+region_lo equ $9dd3       * selected erase interval
+region_hi equ $9dd4
+region_rbytes equ $9dd5   * graphics bytes per text row
+kanji_jis equ $9dd7       * original JIS for current draw
+ct_jis equ $9dd9          * pending JIS for block records
+ct_kattr equ $9ddb        * saved first-half attribute
+copy_delta equ $9ddc     * signed column,row displacement
+copy_step equ $9dde      * cells traversed by current operation
+copy_meta equ $9ddf      * source pending flag
+copy_saved equ $9de0     * saved source text word
+kbd_init_ticks equ $9de2   * startup timeout, 50 Hz NMI countdown
+sjaux equ $9de3           * 37h auxiliary flags: bit6 F9 lead, bit0 raw input
+sjkey_pending equ $9de4   * second byte of a converted ordinary key
+sjkey_trail equ $9de5
+editpf equ $9de6          * last cooked byte came from a PF definition
+editlead equ $9de7        * pending PF Shift-JIS lead
+editjis equ $9de8        * native JIS prefix state, 0/1/2
+erase_selector equ $9de9  * last console erase region
+field_remove equ $9dea   * descriptor walker operation, zero=set
+editlimit equ $9deb      * maximum editable span in physical cells
+readspan equ $9dec       * last completed multiline edit cell count
+readorg equ $9ded        * column,row of that span
+editscroll equ $9def    * bottom reached without an inline boundary
+cook_sjis equ $9df0       * current cooked consumer requests wire encoding
+pen_pending equ $9df1    * newest unreported light-pen event
+pen_xy equ      $9df2    * column,row captured by FIRQ
+private_end equ $9df4
 * Compatible firmware uses the emulator's existing A000..AFDF
 * backing RAM. This table is NOT physical FM-11 RAM. Keep it away
 * from graphics VRAM (both pages may be displayed), external fonts,
@@ -134,83 +134,83 @@ private_end equ $9c40
 kcodes equ $a100          * 1000 three-byte records, A100..ACB7
 kcodes_end equ $acb8
 
-kcount  equ     $980e
-kcode   equ     $9810
-kpos    equ     $9812
-kaddr   equ     $9814
-kleft   equ     $9816
-kright  equ     $9817
-krow    equ     $9818
-kcol    equ     $9819
-sjmode  equ     $981a       * FFh enables Shift-JIS interpretation
-sjlead  equ     $981b       * pending lead byte, zero when idle
-maprow  equ     $981c       * physical metadata row at logical row zero
-oldcur  equ     $981d       * last programmed text VRAM address
-curshape equ    $981f       * pending ESC . start raster/mode
-tabmode equ     $9820       * custom horizontal tab mode
-tabmap equ     $9821       * 80 columns, MSB first
-curend  equ     $982b       * saved CRTC R11
-conflags equ    $982c       * stock console flags (16-bit)
-strmore equ     $982e       * command 03h awaits a 64h continuation
-reqflags equ    $982f       * mailbox +1 flags before acknowledgement
-eventbusy equ   $9830       * outstanding SUB EVENT awaiting FD04 ACK
-kdrawmode equ   $9831       * $80: direct JIS command, 0: stream glyph
-keyalloc equ    $9832       * stock 2Eh allocation byte
-editlen equ     $9833
-editpos equ     $9834
-editorg equ     $9835       * column,row of editable field
-editold equ     $9837
-editstatus equ  $9838       * last interactive input termination
-activegfx equ   $9839       * 21h page bits 3..4, plane mask 0..2
-displaygfx equ  $983a       * 22h page bits and 400-line flag
-erasemask equ   $983b       * last 25h mask
-ncols   equ     $983c
-nrows   equ     $983d
-lastcol equ     $983e
-lastrow equ     $983f
-rowbytes equ    $9840
-gx      equ     $9842
-gy      equ     $9844
-gxend   equ     $9846
-gyend   equ     $9848
-gdx     equ     $984a
-gdy     equ     $984c
-gsx     equ     $984e
-gsy     equ     $9850
-gerr    equ     $9852
-ge2     equ     $9854
-gcolor  equ     $9856
-gmode   equ     $9857
-gmask   equ     $9858
-gplane  equ     $9859
-gselect equ     $985a
-gn      equ     $985b
-gkind   equ     $985c
-gfirstx equ     $985d
-gfirsty equ     $985f
-gskip   equ     $9861       * skip shared vertex on subsequent segments
-paintmask equ   $9862
+kcount  equ     $9c0e
+kcode   equ     $9c10
+kpos    equ     $9c12
+kaddr   equ     $9c14
+kleft   equ     $9c16
+kright  equ     $9c17
+krow    equ     $9c18
+kcol    equ     $9c19
+sjmode  equ     $9c1a       * FFh enables Shift-JIS interpretation
+sjlead  equ     $9c1b       * pending lead byte, zero when idle
+maprow  equ     $9c1c       * physical metadata row at logical row zero
+oldcur  equ     $9c1d       * last programmed text VRAM address
+curshape equ    $9c1f       * pending ESC . start raster/mode
+tabmode equ     $9c20       * custom horizontal tab mode
+tabmap equ     $9c21       * 80 columns, MSB first
+curend  equ     $9c2b       * saved CRTC R11
+conflags equ    $9c2c       * stock console flags (16-bit)
+strmore equ     $9c2e       * command 03h awaits a 64h continuation
+reqflags equ    $9c2f       * mailbox +1 flags before acknowledgement
+eventbusy equ   $9c30       * outstanding SUB EVENT awaiting FD04 ACK
+kdrawmode equ   $9c31       * $80: direct JIS command, 0: stream glyph
+keyalloc equ    $9c32       * stock 2Eh allocation byte
+editlen equ     $9c33
+editpos equ     $9c34
+editorg equ     $9c35       * column,row of editable field
+editold equ     $9c37
+editstatus equ  $9c38       * last interactive input termination
+activegfx equ   $9c39       * 21h page bits 3..4, plane mask 0..2
+displaygfx equ  $9c3a       * 22h page bits and 400-line flag
+erasemask equ   $9c3b       * last 25h mask
+ncols   equ     $9c3c
+nrows   equ     $9c3d
+lastcol equ     $9c3e
+lastrow equ     $9c3f
+rowbytes equ    $9c40
+gx      equ     $9c42
+gy      equ     $9c44
+gxend   equ     $9c46
+gyend   equ     $9c48
+gdx     equ     $9c4a
+gdy     equ     $9c4c
+gsx     equ     $9c4e
+gsy     equ     $9c50
+gerr    equ     $9c52
+ge2     equ     $9c54
+gcolor  equ     $9c56
+gmode   equ     $9c57
+gmask   equ     $9c58
+gplane  equ     $9c59
+gselect equ     $9c5a
+gn      equ     $9c5b
+gkind   equ     $9c5c
+gfirstx equ     $9c5d
+gfirsty equ     $9c5f
+gskip   equ     $9c61       * skip shared vertex on subsequent segments
+paintmask equ   $9c62
 * 9063..9064 formerly held the PAINT seed-stack pointer.
-paintleft equ   $9865
-paintright equ  $9867
-painty  equ     $9869
-paintscan equ   $986b
-paintrun equ    $986d
-paintside equ   $986e
-paintheight equ $986f
-painttile_len equ $9871    * zero for solid, 1..36 for tile
-paintcache equ  $9872       * aligned x,y key
-paintcachey equ $9874
-paintbits equ   $9876       * boundary bitmap for eight pixels
-paintp0 equ     $9877
-paintp1 equ     $9878
-paintp2 equ     $9879
-paintmatch equ  $987a
-paintindex equ  $987b
-painttile_ptr equ $987c
-paintwrite equ  $987e     * solid write control / tile edge mask
-painttile_changed equ $987f
-blk_kind equ    $98a4       * 1 GET, 2 PUT, 0 idle
+paintleft equ   $9c65
+paintright equ  $9c67
+painty  equ     $9c69
+paintscan equ   $9c6b
+paintrun equ    $9c6d
+paintside equ   $9c6e
+paintheight equ $9c6f
+painttile_len equ $9c71    * zero for solid, 1..36 for tile
+paintcache equ  $9c72       * aligned x,y key
+paintcachey equ $9c74
+paintbits equ   $9c76       * boundary bitmap for eight pixels
+paintp0 equ     $9c77
+paintp1 equ     $9c78
+paintp2 equ     $9c79
+paintmatch equ  $9c7a
+paintindex equ  $9c7b
+painttile_ptr equ $9c7c
+paintwrite equ  $9c7e     * solid write control / tile edge mask
+painttile_changed equ $9c7f
+blk_kind equ    $9ca4       * 1 GET, 2 PUT, 0 idle
 blk_mask equ    fore_scratch+$00
 blk_plane equ   fore_scratch+$01
 blk_select equ  fore_scratch+$02
@@ -276,29 +276,31 @@ symadvx equ     fore_scratch+$25
 symadvy equ     fore_scratch+$27
 symrowbyte equ  fore_scratch+$29
 symdouble equ   fore_scratch+$2a
-extflag equ     $98a5
-extptr equ      $98a6
-extsave equ     $98a8       * AFE1,AFE3,AFE8,AFE9
-extbuf equ      $98ac       * 32 bytes, ends at 98cb
-* SUBOPT-4 private RAM layout. All limits are exclusive.
-* Guest-uploaded sub-CPU programs own 9000..97C9 and 9B00..9B4B
-* (conservative intervals from the guest trace; see
-* docs/display-rom-optimization-plan.json).  Firmware state must
-* never be allocated there, including interrupt and stack use.
-* 97CA..97F1 executable drawing workspace (37 bytes + 3-byte pad)
-* 97F2..97FF unassigned
-* 9800..98FF direct page: console/graphics state and overlays;
-*             98CC..98FE line/page/timer state, 98FF free
-* 9900..9918 fast-rectangle state; 9919..991F unassigned
-* 9920..999F raw key FIFO (128 bytes)
-* 99A0..99AF S-stack guard, 99B0..9AFF descending S stack
-* 9B4C..9C3F persistent PF / console state (244 bytes)
-* 9C40..9F5F shared foreground workspace (800 bytes)
+extflag equ     $9ca5
+extptr equ      $9ca6
+extsave equ     $9ca8       * AFE1,AFE3,AFE8,AFE9
+extbuf equ      $9cac       * 32 bytes, ends at 98cb
+* Private RAM layout. All limits are exclusive.
+* Guest-uploaded sub-CPU programs own 90C0..9BFF (console, kanji
+* and text-transfer routines plus their work areas; see
+* docs/display-rom-optimization-plan.json).  Persistent firmware
+* state, interrupt state and the stack must never be allocated
+* there.  Transient foreground workspace is dynamically placed in
+* the stock allocator range starting at 92C3, like the stock ROM:
+* it is only touched while a graphics/editor command runs, never
+* by console or key processing.
+* 9000..9018 fast-rectangle state
+* 9020..9047 executable drawing workspace (37 bytes + 3-byte pad)
+* 92C3..95E2 dynamic foreground workspace (800 bytes, transient)
+* 9C00..9CFF direct page: console/graphics state and overlays;
+*             9CCC..9CFE line/page/timer state, 9CFF free
+* 9D00..9DF3 persistent PF / console state (244 bytes)
+* 9E00..9E7F raw key FIFO (128 bytes)
+* 9E80..9E8F S-stack guard, 9E90..9F5F descending S stack
 * 9F60..9F7F reserved trampoline interval; 9F80..9FFF mailbox
-guest_lo_end equ $97ca
-guest_hi_start equ $9b00
-guest_hi_end equ $9b4c
-draw_ram equ    $97ca
+guest_lo_start equ $90c0
+guest_hi_end equ $9c00
+draw_ram equ    $9020
 draw_ram_end equ draw_ram+40
 * Three 12-byte plane fragments plus RTS; three-byte alignment pad.
 draw_code_end equ draw_ram+37
@@ -306,7 +308,7 @@ draw_code_end equ draw_ram+37
 * block state on a non-64h command. Neither interrupt handler
 * accesses these buffers; blocking editor only services events.
 * PAINT calls fast_rectangle, not styled_horizontal or block GET.
-work_area equ   $9c40
+work_area equ   $92c3   * dynamic transient pool (stock allocator base)
 work_end equ    work_area+800
 editbuf equ     work_area   * 80 bytes, single-row editor
 editbuf_end equ editbuf+128
@@ -331,9 +333,9 @@ paintlimit equ  painttilecache+24
         ifgt    paintlimit-work_end
         error   "PAINT working data exceeds shared workspace"
         endc
-stack_guard equ $99a0
-stack_bottom equ $99b0
-stack_top equ   $9b00
+stack_guard equ $9e80
+stack_bottom equ $9e90
+stack_top equ   $9f60
 stack_guard_word equ $a55a
 * The largest overlay is PAINT (66 bytes).  Keep the discriminator
 * outside it, even when an unrelated command is dispatched.
@@ -355,44 +357,37 @@ stack_guard_word equ $a55a
         ifne    blk_kind-fore_scratch-66
         error   "Continuation discriminator must not alias scratch"
         endc
-        ifgt    extbuf+32-$98cc
+        ifgt    extbuf+32-$9ccc
         error   "Font scratch overlaps free DP"
         endc
         ifgt    draw_code_end-draw_ram_end
         error   "Generated kernel exceeds allocation"
         endc
-* SUBOPT-4: no private allocation may enter the guest intervals.
-        iflt    draw_ram-guest_lo_end
+* No persistent allocation may enter the guest interval
+* 90C0..9BFF.  Only the transient foreground pool may overlap it,
+* and only while a graphics/editor command runs.
+        ifgt    draw_ram_end-guest_lo_start
         error   "Drawing kernel overlaps guest program area"
         endc
-        ifgt    pf_ptr+2-$9900
+        ifgt    pf_ptr+2-$9d00
         error   "Direct-page state exceeds DP page"
         endc
-        iflt    gpattern-$9900
-        error   "Fast-rectangle state is not in private RAM"
-        endc
-        ifgt    fastsel+1-$9919
+        ifgt    fastsel+1-$9019
         error   "Fast-rectangle state exceeds its allocation"
-        endc
-        ifgt    fastsel+1-fifo
-        error   "Fast-rectangle state overlaps raw FIFO"
         endc
         ifgt    fifo+128-stack_guard
         error   "Raw FIFO overlaps stack guard"
         endc
-        ifgt    stack_top-guest_hi_start
-        error   "S stack overlaps guest state area"
-        endc
         iflt    pf_table-guest_hi_end
         error   "Persistent state overlaps guest state area"
         endc
-        ifgt    private_end-work_area
-        error   "Persistent state overlaps foreground workspace"
+        ifgt    private_end-fifo
+        error   "Persistent state overlaps raw FIFO"
         endc
-        ifgt    work_end-$9f60
-        error   "Foreground workspace overlaps trampoline interval"
+        ifgt    work_end-guest_hi_end
+        error   "Transient pool exceeds guest interval"
         endc
-        setdp   $98
+        setdp   $9c
 
 reset
         orcc    #$50
@@ -400,15 +395,16 @@ reset
         ifdef   NATIVE6309
         ldmd    #$01       * native mode, short FIRQ frame
         endc
-        lda     #$98
+        lda     #$9c
         tfr     a,dp
-* Clear only firmware-owned RAM; guest intervals stay untouched
-* even at reset, so ownership does not depend on boot order.
-        ldx     #draw_ram
+* Clear only firmware-owned RAM; the guest interval stays
+* untouched even at reset, so ownership does not depend on
+* boot order.  The transient pool needs no clearing.
+        ldx     #$9000
         ldd     #0
 reset_ram
         std     ,x++
-        cmpx    #guest_hi_start
+        cmpx    #guest_lo_start
         blo     reset_ram
         ldx     #guest_hi_end
 reset_ram2
