@@ -46,10 +46,15 @@ static int check6809(unsigned ch,bool timed,bool writing) {
         cpu->writePhysical(0x4000+j,writing?BYTE(j<256?0x73:0x84):0);
     cpu->writeCpu(ctl,writing?0x05:0x04);
     cpu->writeCpu(cmd,writing?0xb0:0x90);
-    if(timed)m.advanceTimeNanoseconds(500000000);
+    // DMA terminal count after two sectors does not end the FDC
+    // command: reads continue to the track end; writes abort at
+    // the next sector when the initial DRQ is unserved.
+    m.advanceTimeNanoseconds(3000000000ULL);
     if((cpu->readCpu(irq)&0x40)==0)return 1;
+    if(cpu->readCpu(cmd)!=(writing?0x04:0x14))return 6;
     if(cpu->readCpu(cnt)!=0 || cpu->readCpu(WORD(cnt+1))!=0)return 2;
-    if(cpu->readCpu(ch?0xfd32:0xfd1a)!=2)return 5;
+    if(cpu->readCpu(ch?0xfd32:0xfd1a)!=(writing?3:f->sectorsPerTrack(ch,0)+1))return 5;
+    if(writing && (ch?f->raw2hd():f->raw2d())[512]!=0xe5)return 7;
     for(unsigned j=0;j<512;++j) {
         const BYTE expect=writing?BYTE(j<256?0x73:0x84):
                                   BYTE(j<256?0x31:0x62);
@@ -90,7 +95,8 @@ static int check6809FastPio(unsigned ch,bool writing) {
                                         sectorNum==1?0x84:0x95));
             else if(cpu->readCpu(data)!=expected)return 1;
         }
-    if(cpu->readCpu(sector)!=count)return 2;
+    if(cpu->readCpu(sector)!=count+1)return 2;
+    if(cpu->readCpu(cmd)!=0x10)return 4; // RNF past the last ID
     if(writing) {
         const auto& raw=ch?f->raw2hd():f->raw2d();
         for(unsigned n=0;n<count;++n)
@@ -126,9 +132,12 @@ static int check8088(unsigned ch,bool timed,bool writing) {
     bus.writeIo(0x1b,BYTE((writing?0x48:0x44)+ch));
     bus.writeIo(0x1a,BYTE(ch));
     bus.writeIo(cmd,writing?0xb0:0x90);
-    if(timed)m.advanceTimeNanoseconds(500000000);
+    m.advanceTimeNanoseconds(3000000000ULL);
     if((bus.readIo(irq)&0x40)==0)return 1;
+    if(bus.readIo(cmd)!=(writing?0x04:0x14))return 5; // RNF + Lost Data
+    if(bus.readIo(ch?0xfd32:0xfd1a)!=(writing?3:f->sectorsPerTrack(ch,0)+1))return 6;
     if(bus.dmaChannel(ch).count!=0xffff)return 2;
+    if(writing && (ch?f->raw2hd():f->raw2d())[512]!=0xe5)return 7;
     for(unsigned j=0;j<512;++j) {
         const BYTE expect=writing?BYTE(j<256?0x73:0x84):
                                   BYTE(j<256?0x31:0x62);
@@ -161,20 +170,26 @@ static bool checkDmaEdge(unsigned ch,bool timed,unsigned count,bool writing,bool
     cpu->writeCpu(ctl,BYTE(4|(writing!=wrongDirection?1:0)));
     cpu->writeCpu(cmd,writing?0xa0:0x80);
     if(timed)m.advanceTimeNanoseconds(500000000);
-    const bool error=wrongDirection || (writing && count<256);
+    // DMA count and FDC end condition are separate: a short or
+    // wrong-direction DMA leaves DRQs unserviced (Lost Data). Write
+    // fields are zero-filled only after the first byte is supplied.
+    const bool error=wrongDirection || count<256;
+    const unsigned supplied=wrongDirection?0:count;
     const BYTE lines=cpu->readCpu(irq);
     const BYTE status=cpu->readCpu(cmd);
     const BYTE dma=cpu->readCpu(ctl);
     const unsigned left=(unsigned(cpu->readCpu(cnt))<<8)|cpu->readCpu(cnt+1);
     const unsigned next=(unsigned(cpu->readCpu(addr))<<8)|cpu->readCpu(addr+1);
     if(!(lines&0x40) || status!=(error?4:0) ||
-       (dma&0xc0)!=(error?0x40:0x80) ||
-       left!=(error?count:0) || next!=0x4000+(error?0:count))return false;
+       (dma&0xc0)!=(wrongDirection?0x40:0x80) ||
+       left!=(wrongDirection?count:0) ||
+       next!=0x4000+supplied)return false;
     const auto& raw=ch?f->raw2hd():f->raw2d();
     for(unsigned j=0;j<256;++j) {
-        if(raw[j]!=(!error && writing?0x73:0x31))return false;
-        if(cpu->readPhysical(0x4000+j)!=(!error && !writing && j<count?0x31:0x73))
-            return false;
+        const BYTE expectRaw=writing&&supplied?(j<supplied?0x73:0):0x31;
+        if(raw[j]!=expectRaw)return false;
+        if(cpu->readPhysical(0x4000+j)!=
+           (!writing && j<supplied?0x31:0x73))return false;
     }
     return true;
 }

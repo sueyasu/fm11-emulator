@@ -84,6 +84,8 @@ bool run6809(const Main6809Board::BootRomImage& rom,CpuType cpu,Image kind,
         else system.floppyDevice()->load2hd(disk(false,FloppyDevice::compact2hdSize),(~dip)&3);
     }
     machine->reset();
+    // ROM floppy deadlines are PTM-based; executeOne must advance time.
+    card->setCpuClockHz(2000000);
     machine->writeDisplayMemory(0xafe0,1);
     DisplayFixture display;
     for(unsigned n=0;n<2000000;++n) {
@@ -144,6 +146,7 @@ bool run8088(const Main8088Bus::Rom& rom,CpuType cpu,Image kind,
         else system.floppyDevice()->load2d(disk(true,40*2*16*256),(~dip)&3);
     }
     machine->reset();
+    machine->set8088ClockHz(5000000);
     machine->writeDisplayMemory(0xafe0,1);
     auto& core=static_cast<X86Core&>(card->cpu());
     DisplayFixture display;

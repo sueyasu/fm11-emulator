@@ -91,8 +91,8 @@ int main() {
             if(floppy.read(channel,0,d)!=BYTE((channel==0?0x10:0x20)+d))return 2;
             if(!floppy.beginSector(channel,0,0,1,d,true))return 3;
             const unsigned length=channel==0?256u:1024u;
-            for(unsigned n=0;n<length;++n)floppy.transferWrite(BYTE(0x80+d));
-            if(floppy.transferStatus()!=0 || floppy.read(channel,0,d)!=BYTE(0x80+d))
+            for(unsigned n=0;n<length;++n)floppy.transferWrite(channel,BYTE(0x80+d));
+            if(floppy.transferStatus(channel)!=0 || floppy.read(channel,0,d)!=BYTE(0x80+d))
                 return 4;
             if(lastChannel!=channel || lastDrive!=d || writes!=channel*4+d+1)return 5;
             for(unsigned other=0;other<4;++other) {
@@ -119,8 +119,8 @@ int main() {
         if(hostOffset!=0x2b0+7*(16+1024)+16)return 10;
         if(floppy.read(1,rawOffset,drive)!=1)return 11;
         if(!floppy.beginSector(1,0,0,1,drive,true))return 12;
-        for(unsigned n=0;n<1024;++n)floppy.transferWrite(BYTE(0xa0+drive));
-        if(floppy.transferStatus()!=0 || lastChannel!=1 ||
+        for(unsigned n=0;n<1024;++n)floppy.transferWrite(1,BYTE(0xa0+drive));
+        if(floppy.transferStatus(1)!=0 || lastChannel!=1 ||
            lastDrive!=drive)return 13;
         const auto updated=floppy.image2hd(drive);
         if(updated.size()!=d88.size() ||
@@ -150,22 +150,22 @@ int main() {
            floppy.sectorLength(1,0,1,1,drive)!=256 ||
            floppy.sectorLength(1,76,1,26,drive)!=256)return 19;
         if(!floppy.beginSector(1,0,0,26,drive,false) ||
-           floppy.transferLength()!=128 ||
-           floppy.transferRead()!=26)return 20;
+           floppy.transferLength(1)!=128 ||
+           floppy.transferRead(1)!=26)return 20;
         if(!floppy.beginSector(1,0,1,1,drive,false) ||
-           floppy.transferLength()!=256 ||
-           floppy.transferRead()!=2)return 21;
+           floppy.transferLength(1)!=256 ||
+           floppy.transferRead(1)!=2)return 21;
         const auto bootHost=floppy.hostImageOffset(1,bootOffset,drive);
         const auto regularHost=floppy.hostImageOffset(1,regularOffset,drive);
         if(bootHost!=0x2b0+25u*(16+128)+16 ||
            regularHost!=0x2b0+26u*(16+128)+16)return 22;
         if(!floppy.beginSector(1,0,0,26,drive,true))return 23;
-        for(unsigned i=0;i<128;++i)floppy.transferWrite(0x66);
-        if(floppy.transferStatus()!=0 || floppy.image2hd(drive)[bootHost]!=0x66 ||
+        for(unsigned i=0;i<128;++i)floppy.transferWrite(1,0x66);
+        if(floppy.transferStatus(1)!=0 || floppy.image2hd(drive)[bootHost]!=0x66 ||
            floppy.image2hd(drive)[bootHost+127]!=0x66)return 24;
         if(!floppy.beginSector(1,0,1,1,drive,true))return 25;
-        for(unsigned i=0;i<256;++i)floppy.transferWrite(0x77);
-        if(floppy.transferStatus()!=0 || floppy.image2hd(drive)[regularHost]!=0x77 ||
+        for(unsigned i=0;i<256;++i)floppy.transferWrite(1,0x77);
+        if(floppy.transferStatus(1)!=0 || floppy.image2hd(drive)[regularHost]!=0x77 ||
            floppy.image2hd(drive)[regularHost+255]!=0x77)return 26;
         // Only the 26 physical sector IDs are legal.
         if(floppy.sectorOffset(1,0,1,27,drive,regularOffset))return 27;

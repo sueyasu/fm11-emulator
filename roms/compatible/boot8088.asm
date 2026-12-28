@@ -434,12 +434,38 @@ boot_timer_start:
     dec dx
     mov al,0x20                 ; single shot, no IRQ, external clock
     out dx,al
+    mov ax,9599
+    jmp short timer3_load
+
+; FDC boot services use five 3-second intervals (15s total).
+; The boot display setup already configured T3. After IPL handoff,
+; T3 is in the default continuous external-clock mode, IRQ disabled.
+; A blocking public ROM API reserves T3 in that mode (16-bit,
+; external 19.2 kHz, no prescale/IRQ). It borrows only the T3 latch,
+; never CR1/CR2/CR3. No timer writes on the immediate non-FDC paths.
+fdc_timer_arm:
+    push ax
+    push dx
+    mov ax,57599
+    jmp short timer3_load
+fdc_timer_release:
+    push ax
+    push dx
+    mov ax,0xffff               ; restore IPL handoff latch and clear T3 flag
+timer3_load:
+    pushf
+    cli                         ; protect the shared PTM MSB latch
     mov dx,0xfd3e
-    mov al,0x25
+    xchg al,ah
     out dx,al
     inc dx
-    mov al,0x7f
-    out dx,al
+    mov al,ah
+    out dx,al                   ; reload T3
+    mov dl,0x39                 ; acknowledge stale timeout
+    in al,dx
+    mov dl,0x3e                 ; status then counter MSB clears flag
+    in al,dx
+    popf
     pop dx
     pop ax
     ret
@@ -452,6 +478,31 @@ boot_timer_expired:
     pop dx
     pop ax
     ret
+
+; Disk/bubble wait budget. CX counts hardware expiries (not polls).
+api_disk_wait_start:
+    mov cx,5
+    jmp short fdc_timer_arm
+api_disk_wait_pending:
+    call boot_timer_expired
+    jz .pending
+    dec cx
+    jz .expired
+    call fdc_timer_arm
+.pending:
+    clc
+    ret
+.expired:
+    stc
+    ret
+
+; Public string API runs after IPL handoff. Do not call boot_timer_start
+; here: it would reprogram CR2/CR3 instead of just borrowing the latch.
+api_string_timer_arm:
+    push ax
+    push dx
+    mov ax,9599                 ; 500 ms
+    jmp short timer3_load
 
 ; Restore the original compatible 8088 startup PTM configuration.
 ; Master reset removes the temporary timer and clears pending status.
@@ -616,28 +667,34 @@ fdc_restore:
     stc
     ret
 
-; Wait for the controller completion latch, then read command status.
-; DX is preserved, including on timeout. Both FDCs use bit 6 of INTRQ.
+; Wait for INTRQ (bit 6) using PTM T3, not CPU instructions.
+; Shared by the initial IPL and the public read/restore/seek API.
+; DX is preserved. Check completion before the hardware deadline.
 fdc_wait_intrq:
     push dx
     add dx,7
-    mov ah,10
-.outer:
-    mov cx,0xffff
+    mov ah,5
+    call fdc_timer_arm
 .wait:
     in al,dx
     test al,0x40
     jnz .done
-    loop .wait
+    call boot_timer_expired
+    jz .wait
     dec ah
-    jnz .outer
+    jz .timeout
+    call fdc_timer_arm
+    jmp short .wait
+.timeout:
     pop dx
     mov al,0xd0
     out dx,al
+    call fdc_timer_release
     stc
     ret
 .done:
     pop dx
+    call fdc_timer_release
     clc
     ret
 
@@ -797,6 +854,8 @@ boothdd:
     clc
     ret
 .error:
+    mov al,6
+    out DMA_MASK,al
     stc
     ret
 
@@ -815,14 +874,21 @@ hdd_wait:
     push cx
     push dx
     mov dx,0xFDC0
-    mov cx,0xFFFF
-.poll:
     in al,dx
     test al,0x40
     jnz .ready
-    loop .poll
+    call api_disk_wait_start
+.poll:
+    in al,dx
+    test al,0x40
+    jnz .wait_done
+    call api_disk_wait_pending
+    jnc .poll
+    call fdc_timer_release
     stc
     jmp .done
+.wait_done:
+    call fdc_timer_release
 .ready:
     mov dx,0xFDC1
     in al,dx
@@ -1121,27 +1187,41 @@ api_string:
 
 string_acquire:
     mov dx,0xfd05
-    mov cx,0xffff
-.ready:
     in al,dx
     test al,0x80
     jz .halt
-    loop .ready
+    call api_string_timer_arm
+.ready:
+    in al,dx
+    test al,0x80
+    jz .ready_done
+    call boot_timer_expired
+    jz .ready
+    call fdc_timer_release
     stc
     ret
+.ready_done:
+    call fdc_timer_release
 .halt:
     mov al,0x82
     out dx,al
-    mov cx,0xffff
-.wait:
     in al,dx
     test al,0x80
     jnz .ok
-    loop .wait
+    call api_string_timer_arm
+.wait:
+    in al,dx
+    test al,0x80
+    jnz .halt_done
+    call boot_timer_expired
+    jz .wait
+    call fdc_timer_release
     mov al,2
     out dx,al
     stc
     ret
+.halt_done:
+    call fdc_timer_release
 .ok:
     clc
     ret
@@ -1229,13 +1309,25 @@ bubble_read:
     mov al,0xc1
     out dx,al
     inc dx
-    mov cx,0xffff
-.wait:
     in al,dx
     test al,0x80
     jnz .done
-    loop .wait
+    call api_disk_wait_start
+.wait:
+    in al,dx
+    test al,0x80
+    jnz .wait_done
+    call api_disk_wait_pending
+    jnc .wait
+    call fdc_timer_release
+    mov al,7                    ; mask channel 3 before controller reset
+    out DMA_MASK,al
+    mov dx,0xfdd1
+    mov al,0x0f
+    out dx,al
     jmp short .error
+.wait_done:
+    call fdc_timer_release
 .done:
     test al,2
     jnz .error

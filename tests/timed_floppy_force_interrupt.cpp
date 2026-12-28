@@ -18,6 +18,7 @@ static int checkShared(unsigned ch) {
     if(f.typeIIReady() || f.forceInterruptPending(ch))return 3;
     if(!f.forceInterrupt(ch,0,0xd8) ||
        f.forceInterruptPending(ch) || f.takeForceInterrupt(ch))return 4;
+    f.forceInterrupt(ch,0,0xd0);
     // D4 waits for the NEXT index; the existing index pulse does not fire.
     if(f.forceInterrupt(ch,0,0xd4) || f.forceInterruptPending(ch))return 5;
     const auto rev=f.revolutionNanoseconds(ch);
@@ -25,10 +26,32 @@ static int checkShared(unsigned ch) {
     if(f.forceInterruptPending(ch))return 6;
     f.advanceSeekNanoseconds(1);
     if(!f.takeForceInterrupt(ch) || f.takeForceInterrupt(ch))return 7;
+    f.acknowledgeStatus(ch);
+    f.advanceSeekNanoseconds(rev);
+    if(!f.takeForceInterrupt(ch))return 9;
     f.forceInterrupt(ch,0,0xd4);
     f.cancelForceInterrupt(ch);
     f.advanceSeekNanoseconds(rev);
     if(f.forceInterruptPending(ch))return 8;
+    // Abort a read that has already reported Lost Data; retain that
+    // status class/flag, drop BUSY and DRQ, and never complete it later.
+    if(!f.beginTypeII(ch,0,0,0,1,0x80))return 10;
+    f.advanceSeekNanoseconds(f.nextTypeIIEventNanoseconds());
+    BYTE command=0;bool complete=false;
+    if(!f.takeTypeIIEvent(ch,command,complete) || complete ||
+       !f.beginSector(ch,0,0,1,0,false))return 11;
+    f.startTypeIIBytePacing(ch);
+    f.advanceSeekNanoseconds(100000);
+    if((f.typeIIBusyStatus(ch,0)&5)!=5)return 12;
+    f.forceInterrupt(ch,0,0xd0);
+    if(f.controllerBusy(ch) || f.typeIStatusMode(ch) ||
+       (f.registerValue(ch?0x30:0x18)&7)!=4 ||
+       f.interfaceStatus(ch)!=0)return 13;
+    f.advanceSeekNanoseconds(rev);
+    if(f.typeIIReady() || f.irqLevel(ch))return 14;
+    // An idle D0 now switches to Type I status (track zero).
+    f.forceInterrupt(ch,0,0xd0);
+    if(!f.typeIStatusMode(ch) || (f.typeIStatus(ch,0)&5)!=4)return 15;
     return 0;
 }
 static int check6809(unsigned ch) {
@@ -56,6 +79,7 @@ static int check6809(unsigned ch) {
     if(cpu->readCpu(irq)!=0)return 3;
     cpu->writeCpu(cmd,0xd8);
     if(cpu->readCpu(irq)!=0x40 || f->forceInterruptPending(ch))return 4;
+    cpu->writeCpu(cmd,0xd0);
     cpu->writeCpu(cmd,0xd4);
     if(cpu->readCpu(irq)!=0)return 5;
     machine.advanceTimeNanoseconds(f->revolutionNanoseconds(ch));
@@ -90,6 +114,7 @@ static int check8088(unsigned ch) {
     if(bus.readIo(irq)!=0)return 3;
     bus.writeIo(cmd,0xd8);
     if(bus.readIo(irq)!=0x40 || f->forceInterruptPending(ch))return 4;
+    bus.writeIo(cmd,0xd0);
     bus.writeIo(cmd,0xd4);
     if(bus.readIo(irq)!=0)return 5;
     machine.advanceTimeNanoseconds(f->revolutionNanoseconds(ch));
