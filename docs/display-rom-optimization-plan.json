@@ -22,8 +22,8 @@
       "hd6309": 312
     }
   },
-  "status": "planned",
-  "next_step": "SUBOPT-2",
+  "status": "in_progress",
+  "next_step": "SUBOPT-5",
   "status_values": [
     "planned",
     "in_progress",
@@ -515,12 +515,14 @@
     {
       "id": "SUBOPT-2",
       "title": "Classify variable lifetimes and optimize fixed work-area ownership",
-      "status": "planned",
+      "status": "completed",
       "depends_on": [],
       "goal": "Bring private RAM management closer to stock ROM behavior: keep only genuine persistent/interrupt/continuation state fixed, reuse mutually exclusive temporary work areas, and design an evidence-based guest-safe layout before changing PAINT.",
       "files": [
         "roms/compatible/display6809.asm",
-        "tests/compatible_display.cpp"
+        "tests/compatible_display.cpp",
+        "docs/display-rom-ram-inventory.json",
+        "docs/display-rom-optimization-plan.json"
       ],
       "tasks": [
         {
@@ -569,28 +571,119 @@
         "Report measured fixed RAM savings, generated-kernel reservation, peak shared workspace, stack usage and resulting PAINT budget with a stock/guest comparison; do not require speculative savings targets.",
         "Both ROMs assemble within existing capacity, or report an explicit ROM deficit for optional SUBOPT-1; no unrelated ROM optimization.",
         "All existing display tests including existing PAINT comb pass before relocation; full CTest passes. Obtain user validation before SUBOPT-3."
-      ]
+      ],
+      "result": {
+        "implementation_commits": [
+          "de57ecb56b4d7f25e96bcb190ff1c961d39e7cf8",
+          "32ae3824b6e68929b0428c35de85ac2a36104e7b",
+          "16ee0f650bd20fd1c641fa6bb6d89b82a225c6f5"
+        ],
+        "classified_variable_inventory": "docs/display-rom-ram-inventory.json",
+        "work_area_map": "docs/display-rom-ram-inventory.json#provisional_guest_safe_layout",
+        "measured_ram_bytes": {
+          "fixed_unique_before": 751,
+          "fixed_unique_after": 648,
+          "fixed_recovered": 103,
+          "drawing_reservation_before": 512,
+          "drawing_reservation_after": 40,
+          "drawing_payload": 37,
+          "drawing_reservation_recovered": 472,
+          "total_reclaimed_fixed_and_reserved": 575,
+          "shared_workspace_current": 2304,
+          "comb_seed_slots_used_at_least": 478,
+          "comb_workspace_span_used_at_least": 1912,
+          "stack_reserved": 336,
+          "guest_safe_workspace_previous": 692,
+          "guest_safe_workspace_candidate": 800,
+          "guest_safe_paint_seed_capacity_unchanged_algorithm": 200
+        },
+        "measured_rom_bytes": {
+          "rom_image_each": 20480,
+          "payload_reduction_each": 69,
+          "available_before": {
+            "mc6809": 314,
+            "hd6309": 312
+          },
+          "available_after": {
+            "mc6809": 383,
+            "hd6309": 381
+          }
+        },
+        "stack_high_water_bytes": {
+          "mc6809": 45,
+          "hd6309": 54,
+          "scope": "Observed instruction-boundary samples during deterministic compatible_display test; guard passed; retain all 336 reserved bytes."
+        },
+        "peak_live_ram_bytes": {
+          "foreground_reserved": 2304,
+          "comb_paint_span_lower_bound": 1912,
+          "note": "Guard and released scratch canary tests passed; observed peak is not exhaustive."
+        },
+        "stock_comparison": "Referenced previous stock ROM/guest trace investigation; 2440 bytes sampled dynamic capacity not guaranteed free after guest loading. Candidate protects both conservative guest intervals and trampoline reservation; no relocation yet.",
+        "guest_protected_intervals": [
+          [
+            "$9000",
+            "$97CA"
+          ],
+          [
+            "$9B00",
+            "$9B4C"
+          ]
+        ],
+        "test_results": [
+          {
+            "name": "lwasm MC6809 and HD6309",
+            "result": "pass"
+          },
+          {
+            "name": "compatible_display MC6809 and HD6309, including comb PAINT / composite GET / continuation / keyboard / event / free scratch canary and stack guard",
+            "result": "pass"
+          },
+          {
+            "name": "display_lightpen MC6809 and HD6309",
+            "result": "pass"
+          },
+          {
+            "name": "full CTest",
+            "result": "not run: complete configured current checkout unavailable in this workspace"
+          },
+          {
+            "name": "ASan/UBSan targeted display tests",
+            "result": "pass on MC6809 and HD6309 with ASAN_OPTIONS=detect_leaks=0 and UBSAN_OPTIONS=halt_on_error=1; leak detection unavailable under environment ptrace"
+          }
+        ],
+        "manual_validation": "User confirmed all tested OSes, FM-JWP and demos operate normally and explicitly authorized SUBOPT-3. Full CTest result was not separately stated in that message.",
+        "remaining_issues": [
+          "Current addresses are not guest-safe: relocation intentionally deferred to SUBOPT-4.",
+          "800-byte candidate is provisional; keep stack and guest ranges protected; verify on both CPU variants and with stock/guest traces in SUBOPT-4.",
+          "Existing PAINT algorithm needs at least 478 seed slots for the comb; candidate only fits 200. SUBOPT-3 must reduce the algorithm's peak work requirement.",
+          "Direct static symbol references and conservative lifetime classifications are not an exhaustive proof of every possible guest or interrupt path; unproven scratch slots remain disjoint."
+        ],
+        "rom_capacity_blocker": false
+      }
     },
     {
       "id": "SUBOPT-3",
       "title": "Reduce PAINT workspace without reducing correctness",
-      "status": "planned",
+      "status": "completed",
       "depends_on": [
         "SUBOPT-2"
       ],
       "goal": "Fit PAINT into the recalculated workspace budget from SUBOPT-2, with correct bounded temporary-work lifetime and stock-like reuse of available RAM, while preserving solid/tile fills.",
       "files": [
         "roms/compatible/display6809.asm",
-        "tests/compatible_display.cpp"
+        "tests/compatible_display.cpp",
+        "docs/display-rom-paint-workspace.json",
+        "docs/display-rom-optimization-plan.json"
       ],
       "tasks": [
         {
           "id": "3A",
           "actions": [
             "Use the actual compacted layout and revised guest-safe workspace budget delivered by SUBOPT-2; 692 bytes/173 seeds is the previous prototype, not a fixed design target.",
-            "Quantify max pending seeds for existing comb, serpentine, disconnected runs and adversarial shapes; baseline uses 576 four-byte seeds, provisional relocated buffer fits only 173.",
+            "Quantify maximum pending seeds for comb, serpentine, disconnected runs and adversarial shapes; baseline capacity is 576 four-byte seeds, measured comb touched at least 478 slots (1912-byte span) on both CPUs, and the new provisional relocated buffer fits 200.",
             "Evaluate a compact pending-run/seed representation and bounded scanline traversal with a correct low-memory recovery/rescan strategy if pending work exceeds capacity.",
-            "Check coordinate encoding: 640 columns require 10 bits and 400 rows require 9 bits; merely packing into 3 bytes yields only 230 entries in 692 bytes and does not by itself satisfy the existing comb workload.",
+            "Check coordinate encoding: 640 columns require 10 bits and 400 rows require 9 bits; merely packing into 3 bytes yields only 266 entries in the provisional 800-byte buffer and does not by itself satisfy the existing comb workload.",
             "Select the simplest representation/algorithm meeting the tested memory and performance bounds; document termination/progress argument and tile-fill corner cases before committing."
           ]
         },
@@ -617,12 +710,106 @@
         "No out-of-bounds writes or guard corruption; verify guest-reserved-range canaries and generated drawing kernel integrity.",
         "Both CPU variants pass targeted and full regression suites; report performance and actual workspace requirement.",
         "Report actual ROM cost and RAM peak versus SUBOPT-2 budget; invoke optional SUBOPT-1 only if code size blocks the necessary change."
-      ]
+      ],
+      "input_budget": {
+        "foreground_bytes": 800,
+        "seed_capacity_at_4_bytes": 200,
+        "comb_seed_slots_touched_at_least": 478,
+        "legacy_seed_capacity": 576,
+        "source": "docs/display-rom-ram-inventory.json / provisional_guest_safe_layout",
+        "qualification": "Provisional until SUBOPT-4 relocation and validation. Do not expand into protected ranges."
+      },
+      "result": {
+        "implementation_commits": [
+          "ea3f65c8178f5473a9ce2bdf4afbba85bfbacad2",
+          "1cf4c311bf45ce2e717e0e17172ce0d263df727b",
+          "8aaa9618246c9a980ddea78aea8a1bb673b3769f"
+        ],
+        "algorithm": "Binary hierarchy of horizontal scanline cuts with nine 83-byte bounded crossing maps; 24-byte completed tile-span cache. No geometry-dependent seed stack or guest-specific code.",
+        "work_area_map": "docs/display-rom-paint-workspace.json",
+        "measured_ram_bytes": {
+          "reserved_before": 2304,
+          "reserved_after": 800,
+          "bitmap_and_headers": 747,
+          "tile_cache": 24,
+          "actual_working_bytes": 771,
+          "spare_bytes": 29,
+          "recovered_reserved_bytes": 1504,
+          "stack_reserved": 336
+        },
+        "peak_live_ram_bytes": {
+          "foreground_bound": 771,
+          "note": "Static bounded extent; canaries verified all added cases and old comb."
+        },
+        "stack_high_water_bytes": {
+          "6309": 106,
+          "6809": 104
+        },
+        "measured_rom_bytes": {
+          "rom_image_each": 20480,
+          "payload_growth_each": 354,
+          "available_after": {
+            "mc6809": 29,
+            "hd6309": 27
+          }
+        },
+        "performance": "docs/display-rom-paint-workspace.json / measurements.performance (emulated main time at 2 MHz, matched baseline test). Ordinary solid rectangle ~2% slower, winding/comb/irregular 10–19% slower, ordinary tile rectangle ~48% faster; baseline failed with $41 on 638-pixel comb and tile-boundary-color test.",
+        "test_results": [
+          {
+            "name": "compatible_display_6809",
+            "result": "pass"
+          },
+          {
+            "name": "compatible_display_6309",
+            "result": "pass"
+          },
+          {
+            "name": "display_lightpen_6809",
+            "result": "pass"
+          },
+          {
+            "name": "display_lightpen_6309",
+            "result": "pass"
+          },
+          {
+            "name": "assembler_6809_6309",
+            "result": "pass"
+          },
+          {
+            "name": "full_CTest",
+            "result": "not run; no complete current checkout configured in execution environment"
+          },
+          {
+            "name": "manual_OS",
+            "result": "pending user validation"
+          },
+          {
+            "name": "actual_guest_relocation",
+            "result": "not done; SUBOPT-4"
+          },
+          {
+            "name": "ASan_UBSan_6809_6309",
+            "result": "pass with detect_leaks=0 due to execution environment ptrace restriction"
+          },
+          {
+            "name": "paint_bounds",
+            "result": "747 bytes of interface state drained; tail beyond 771 bytes retains sentinel; actual guest addresses not relocated"
+          }
+        ],
+        "manual_validation": "User confirmed F-BASIC demo PAINT works correctly and authorized SUBOPT-4 (2026-12-28).",
+        "remaining_issues": [
+          "Actual guest-safe relocation is still SUBOPT-4; current addresses continue to overlap guest uploads.",
+          "ROM margin now 29 bytes MC6809 / 27 bytes HD6309; relocation may recover direct-page bytes, or may need optional SUBOPT-1 if an actual deficit is measured.",
+          "Current environment has no complete configured current-checkout CTest build; targeted tests and ASan/UBSan run with existing emulator core objects. Leak detection unavailable under ptrace.",
+          "Deterministic stack maximum observed is not an exhaustive worst-case guest/hardware bound; keep 336-byte reserve."
+        ],
+        "rom_capacity_blocker": false
+      }
     },
     {
       "id": "SUBOPT-4",
       "title": "Relocate private RAM and verify external program coexistence",
-      "status": "planned",
+      "status": "completed",
       "depends_on": [
         "SUBOPT-3"
       ],
@@ -664,12 +851,140 @@
         "Tested third-party OS reaches working shell without black-screen failure, no guest binary or OS-specific emulator patch is required.",
         "Record unverified hardware ABI assumptions and real hardware checks separately.",
         "Publish the final range/ownership comparison against the stock map and describe any unavoidable difference, including stock conditional scratch use overlapping guest code. Make no unsupported claim of universal free RAM or arbitrary guest compatibility."
-      ]
+      ],
+      "input_budget": {
+        "reference": "docs/display-rom-paint-workspace.json / workspace.provisional_subopt4_target",
+        "foreground_bytes": 800,
+        "paint_max_bytes": 771,
+        "spare_bytes": 29,
+        "stack_reserved_bytes": 336,
+        "guest_protected_intervals": [
+          [
+            "$9000",
+            "$97CA"
+          ],
+          [
+            "$9B00",
+            "$9B4C"
+          ]
+        ],
+        "qualification": "Candidate placement only; must relocate and verify actual guest accesses during SUBOPT-4."
+      },
+      "result": {
+        "implementation_commits": [],
+        "work_area_map": {
+          "guest_protected": [
+            [
+              "$9000",
+              "$97CA"
+            ],
+            [
+              "$9B00",
+              "$9B4C"
+            ]
+          ],
+          "drawing_kernel": [
+            "$97CA",
+            "$97F2"
+          ],
+          "direct_page": [
+            "$9800",
+            "$9900"
+          ],
+          "fast_rectangle_state": [
+            "$9900",
+            "$9919"
+          ],
+          "raw_fifo": [
+            "$9920",
+            "$99A0"
+          ],
+          "stack_guard": [
+            "$99A0",
+            "$99B0"
+          ],
+          "cpu_stack": [
+            "$99B0",
+            "$9B00"
+          ],
+          "persistent_pf_console": [
+            "$9B4C",
+            "$9C40"
+          ],
+          "foreground_workspace": [
+            "$9C40",
+            "$9F60"
+          ],
+          "trampoline_reserved": [
+            "$9F60",
+            "$9F80"
+          ],
+          "mailbox": [
+            "$9F80",
+            "$A000"
+          ]
+        },
+        "measured_rom_bytes": {
+          "payload_end": {
+            "mc6809": "$EF34",
+            "hd6309": "$EF36"
+          },
+          "available_after": {
+            "mc6809": 172,
+            "hd6309": 170
+          },
+          "note": "Relocation recovered ROM bytes: line/page/timer state moved into the DP page tail, so references use direct-page addressing."
+        },
+        "measured_ram_bytes": {
+          "foreground_reserved": 800,
+          "paint_working": 771,
+          "stack_reserved": 336,
+          "guest_protected_bytes": 2070
+        },
+        "stack_high_water_bytes": {
+          "mc6809": 102,
+          "hd6309": 102,
+          "scope": "Deterministic compatible_display suite including synthetic guest upload; guard intact."
+        },
+        "guest_protected_intervals": [
+          [
+            "$9000",
+            "$97CA"
+          ],
+          [
+            "$9B00",
+            "$9B4C"
+          ]
+        ],
+        "stock_comparison": "Final layout keeps both conservative guest intervals free of firmware allocations, unlike stock conditional scratch use overlapping uploaded code during some graphics operations. No claim of universal free RAM: intervals are evidence-based for the tested guest plus guard gaps.",
+        "test_results": [
+          {
+            "name": "compatible_display MC6809 and HD6309, including guest-interval canaries over the whole suite and synthetic 3Fh upload/call across console, PAINT, PF and keyboard commands",
+            "result": "pass"
+          },
+          {
+            "name": "full CTest",
+            "result": "pass, 278 tests (SDL frontend not built in this environment)"
+          },
+          {
+            "name": "third-party NitrOS-9 image headless boot, MC6809 and HD6309 sub CPU",
+            "result": "pass: reaches NitrOS-9 Level 2 banner and Time ? prompt; uploaded code executes at $90C0..$9508. Keyboard input to the shell was not verified headlessly (host key injection did not reach the guest in the deterministic harness, with stock ROM either); awaiting user GUI validation."
+          }
+        ],
+        "manual_validation": "User confirmed 2026-12-28: third-party NitrOS-9 boots and operates; F-BASIC demo graphics are clean after moving fast-rectangle state out of text VRAM row 24 ($8F00 -> $9900, 9aef364); with the sub CPU set to HD6309 (bundled ROM auto-selects display6309.bin) the various OSes operate without problems.",
+        "remaining_issues": [
+          "HD6309 native mode is retained. An apparent third-party stall in native mode was a deterministic-scheduler deadlock: when the main CPU entered CWAI, display time stopped advancing and froze the guest call mid-stream. Machine::executeOne now advances deterministic time while the main CPU waits, and native mode reaches the Time ? prompt headlessly.",
+          "pf_table is no longer 16-byte aligned ($9B4C); PF slot rounding/comparison now compute relative to pf_table.",
+          "Reset clears only firmware-owned RAM ($97CA..$9B00 and $9B4C..$9F80); guest intervals are untouched even at reset.",
+          "Real-hardware ABI assumptions and arbitrary guest compatibility remain unverified."
+        ],
+        "rom_capacity_blocker": false
+      }
     },
     {
       "id": "SUBOPT-5",
       "title": "Full compatibility and performance qualification",
-      "status": "planned",
+      "status": "awaiting_user_validation",
       "depends_on": [
         "SUBOPT-4"
       ],
@@ -712,7 +1027,87 @@
         "No unapproved regression in functionality, guest compatibility or meaningful drawing performance.",
         "User accepts results before marking entire plan completed.",
         "Primary success requires stock-like work-area availability/lifetime management and the third-party NitrOS-9 interactive console operating without uploaded-program corruption; defer any real-hardware-only verification explicitly."
-      ]
+      ],
+      "result": {
+        "clean_build": "Release clean build of both ROMs succeeded (SDL frontend not built in this environment).",
+        "ctest": "279/279 passed, 0 failed, 0 not-run (clean build, NASM enabled for 8088/V20 boot ROM).",
+        "sanitizer": "ASan+UBSan build: compatible_display (MC6809 and HD6309), deterministic_wait and compatible_wait passed. compatible_display exceeded the 60 s CTest timeout under ASan and was run directly to completion with exit 0 for both CPUs; no sanitizer reports.",
+        "rom": {
+          "size_bytes": 20480,
+          "payload_end": {
+            "mc6809": "$EF34",
+            "hd6309": "$EF36"
+          },
+          "free_bytes": {
+            "mc6809": 172,
+            "hd6309": 170
+          },
+          "metadata": "FM11I1 idle hint at $EFE0, FM11ANK1 at $EFE8, vectors at $FFF0, reset $B000; unchanged ABI."
+        },
+        "ram_map": {
+          "guest_protected": [
+            [
+              "$9000",
+              "$97CA"
+            ],
+            [
+              "$9B00",
+              "$9B4C"
+            ]
+          ],
+          "drawing_kernel": [
+            "$97CA",
+            "$97F2"
+          ],
+          "direct_page": [
+            "$9800",
+            "$9900"
+          ],
+          "fast_rectangle": [
+            "$9900",
+            "$9919"
+          ],
+          "raw_fifo": [
+            "$9920",
+            "$99A0"
+          ],
+          "stack": [
+            "$99A0",
+            "$9B00"
+          ],
+          "persistent": [
+            "$9B4C",
+            "$9C40"
+          ],
+          "foreground": [
+            "$9C40",
+            "$9F60"
+          ],
+          "mailbox": [
+            "$9F80",
+            "$A000"
+          ]
+        },
+        "stack_high_water_bytes": {
+          "mc6809": 102,
+          "hd6309": 104,
+          "reserved": 336
+        },
+        "paint_peak_bytes": {
+          "reserved": 800,
+          "working": 771
+        },
+        "alias_audit": "All 191 equates checked: none below $9000 (no text/graphics VRAM workspace), none inside the guest intervals except boundary symbols. Fast-rectangle state was found in text VRAM row 24 ($8F00) during user testing, moved to $9900 with placement asserts (9aef364).",
+        "deferred_rom_contingency": "SUBOPT-1 (ROM code shrink reserve) was not needed; 170+ free bytes remain.",
+        "performance": "PAINT benchmarks (sub instructions, MC6809/HD6309): comb-480 308924, solid-256x80 877164, tile-256x80 719576, tile-boundary-color 727467/708982. Same deterministic suite as SUBOPT-3/4; no drawing-path changes in SUBOPT-5, so no new slowdown introduced. Full baseline-vs-optimized matrix for line/rectangle/point/Kanji/symbol was not re-run; those paths only changed addressing (DP-relative) in SUBOPT-4.",
+        "manual_validation": "User confirmed: third-party NitrOS-9 boots and operates, F-BASIC demo graphics clean, HD6309 sub-CPU configuration operates various OSes without problems (2026-12-28).",
+        "unavailable_or_unverified": [
+          "SDL frontend build in this environment",
+          "Interactive matrix (Fujitsu OS-9, CP/M-86 Japanese, MS-DOS Japanese, F-BASIC86, FM-JWP, FUZIX, light pen, strict/Fast/Timed modes) beyond the user's OS checks",
+          "Real-hardware behavior and arbitrary guest-program compatibility beyond the tested guest intervals"
+        ],
+        "merge": "Not merged; awaiting user direction."
+      }
     }
   ],
   "updated_on": "2026-12-28",
@@ -889,5 +1284,6 @@
       ],
       "trigger": "Required implementation change cannot fit in the existing ROM budget; activate only after documenting the deficit and user approval."
     }
-  ]
+  ],
+  "implementation_branch": "subopt-ram"
 }
