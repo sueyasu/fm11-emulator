@@ -86,6 +86,21 @@ int main(int argc,char** argv) {
         };
         wait();
         if(native && !(m.systemBoard().displayCpu().registers().md&1))return 40;
+        // SUBOPT-2: poison every newly vacant fixed-state byte.
+        // All foreground commands, continuations and interrupt tests
+        // below must leave these locations untouched.
+        const std::array<std::pair<unsigned,unsigned>,3> freed{{
+            {0x90cc,0x9100},{0x91a5,0x91a9},{0x91ac,0x91dc}}};
+        for(auto [lo,hi]:freed)
+            for(unsigned a=lo;a<hi;++a)
+                m.systemBoard().displaySubsystem().writeMemory(a,0x5a);
+        unsigned lowestS=0x9f60;
+        m.setSubInstructionObserver([&](std::uint16_t){
+            unsigned sp=m.systemBoard().displayCpu().registers().s;
+            // Test guest machine-code calls may temporarily set S outside
+            // the firmware stack; only measure in the private RAM range.
+            if(sp>=0x9000 && sp<=0x9f60 && sp<lowestS)lowestS=sp;
+        });
         auto call=[&](BYTE cmd,BYTE arg=0,BYTE low=0,BYTE aux=0) {
             wait();
             main->writeCpu(0xfd05,0x80);
@@ -1911,6 +1926,13 @@ int main(int argc,char** argv) {
                     if(bus.readPhysicalVram(p*0x10000+y*80+x)!=expected)
                         return 458;
                 }
+        unsigned touchedSeeds=0;
+        for(unsigned i=0;i<576;++i)
+            for(unsigned j=0;j<4;++j)
+                if(bus.readMemory(0x9500+i*4+j)!=0xa5)
+                    touchedSeeds=std::max(touchedSeeds,i+1);
+        std::cout<<"SUBOPT-2 comb PAINT touched at least "<<touchedSeeds
+                 <<" seed slots\n";
         // Seed index 232 was unreachable in the old allocation.
         if(bus.readMemory(0x9500+232*4)==0xa5 &&
            bus.readMemory(0x9500+232*4+1)==0xa5)return 459;
@@ -3888,6 +3910,18 @@ int main(int argc,char** argv) {
            d.textCursor().offset!=2)return 38;
         call(0x55);
         if(m.displaySharedByte(0)!=0x46)return 13;
+        for(auto [lo,hi]:freed)
+            for(unsigned a=lo;a<hi;++a)
+                if(bus.readMemory(a)!=0x5a) {
+                    std::cerr<<"SUBOPT-2 free scratch modified: "<<std::hex<<a<<'\n';
+                    return 700;
+                }
+        for(unsigned i=0;i<16;++i)
+            if(bus.readMemory(0x9e00+i)!=(i&1?0x5a:0xa5))return 701;
+        if(lowestS<0x9e10)return 702;
+        std::cout<<"SUBOPT-2 observed stack high-water: "<<(0x9f60-lowestS)
+                 <<" bytes\n";
+        m.setSubInstructionObserver({});
         // Exercise the actual realtime worker, not deterministic stepping.
         // READY waiting and the legacy ACK-polling marker must work
         // for both assembled personalities.
