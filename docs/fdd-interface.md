@@ -74,8 +74,21 @@ the application applies the configuration at machine creation.
   sector geometry: compact native 2HD C0/H0 is FM, other tracks MFM.
   Padded RAW images with no 128-byte-sector information retain the existing
   256-byte-sector interpretation.
-- WRITE TRACK enforces the known serializable layouts (native 2HD boot
-  track FM, data tracks MFM) and checks the selected density. The provisional
+- Media geometry is per track: D88 images may mix sector counts and
+  sizes (128/256/512/1024 bytes; N>=4 is rejected), sparse or
+  unformatted tracks, ID C/H fields that differ from the physical
+  position, and mixed density. The standard FM-11 2HD format (FM
+  26x128 boot track, MFM 8x1024 elsewhere) mounts and boots. Only
+  tracks exceeding physical media capacity are rejected. The ID
+  search matches R within the physical track under the head
+  (first physical match on duplicate R), READ ADDRESS/READ TRACK
+  report the recorded ID fields, and multi-sector commands end
+  with Record Not Found past the last present ID. RAW images keep
+  their known fixed layouts.
+- WRITE TRACK parses the streamed FE/data fields generically and
+  reformats a track to any geometry that fits the track at the
+  selected density (D88 media; raw media keep their fixed layout).
+  The provisional
   formatter byte budget is 5450 for standard FM and 10900 for standard MFM
   (6400 for mini MFM); these retain the historical formatter approximation,
   not a flux-level model of CRC insertion or index termination.
@@ -88,8 +101,8 @@ The mini-FD read and restore services do not use this density parameter.
 
 The motor startup interval, common motor behavior across the mini drive
 selects, standard FDC clock and detailed WRITE TRACK timing still need
-real-hardware verification. Arbitrary mixed-density/nonstandard formats
-remain outside the supported geometry.
+real-hardware verification. Mixed-density and nonstandard formats
+are accepted as recorded; see the geometry note above.
 
 ## FDD-1 guest compatibility and remaining hardware verification
 
@@ -415,10 +428,10 @@ by FD34, mini MFM by the fixed DDEN wiring.
 This is a sector-image model, not a flux or raw-bitstream emulator:
 READ TRACK synthesizes gaps and CRC bytes; exact original
 rotational ID placement, gap lengths, missing clock bits, weak bits,
-arbitrary/duplicate IDs, partial physical write-gate effects and
-nonstandard formats cannot be preserved by RAW/D88. WRITE TRACK
-requires a complete supported FM-11 CHRN layout and commits it
-atomically; in strict/timed operation the logical TR must match
+exact rotational placement of duplicate IDs and partial physical
+write-gate effects cannot be preserved by RAW/D88. WRITE TRACK
+commits the streamed layout atomically if it fits the track;
+in strict/timed operation the logical TR must match
 the physical cylinder. F7 in a sector payload cannot be represented;
 MFM F5/F6 payload bytes become A1/C2. The initial WRITE TRACK DRQ is
 modeled at the start of the write interval. The real standard FDC

@@ -114,7 +114,8 @@ int main() {
         floppy.loadD882hd(d88,drive);
         if(floppy.image2hd(drive)!=d88)return 9;
         // CHS 0/0/1 is the last physical record in the first D88 track.
-        const auto rawOffset=std::size_t(0);
+        std::size_t rawOffset=0;
+        if(!floppy.sectorOffset(1,0,0,1,drive,rawOffset))return 10;
         const auto hostOffset=floppy.hostImageOffset(1,rawOffset,drive);
         if(hostOffset!=0x2b0+7*(16+1024)+16)return 10;
         if(floppy.read(1,rawOffset,drive)!=1)return 11;
