@@ -296,7 +296,7 @@
         ]
       }
     },
-    "scope_note": "External program transfer uses the existing sub-CPU execution/transfer protocol. Confirm exact ranges by tracing command $3F, transferred program writes and calls on the supplied supplied disk image; do not infer all RAM usage from the initial upload alone.",
+    "scope_note": "External program transfer uses the existing sub-CPU execution/transfer protocol. Confirm exact ranges by tracing command $3F, transferred program writes and calls on the supplied disk image; do not infer all RAM usage from the initial upload alone.",
     "stock_display_rom": {
       "source": {
         "type": "authorized local stock ROM binary",
@@ -395,7 +395,7 @@
     "guest_work_area": {
       "source": {
         "type": "user-supplied local disk image",
-        "filename": "supplied disk image",
+        "filename": "supplied image (not in repository)",
         "sha256": "de9b0dd915338353a5db643967b49ce3de281274d6e6b9f5ad35535784c62ed9",
         "redistribution": false
       },
@@ -841,7 +841,7 @@
           "actions": [
             "Update implementation-address-dependent tests via shared layout constants or symbols; do not weaken functional coverage.",
             "Add a redistributable synthetic guest-upload test that installs and executes a small sub-CPU routine, checks data sentinels across representative ROM calls/interrupts and verifies execution remains correct.",
-            "Use supplied supplied disk image locally to confirm boot reaches interactive shell, accepts input, displays output and scrolls, and survives repeated guest sub-CPU calls; test both MC6809 and HD6309 sub-CPU configurations."
+            "Use the supplied image locally to confirm boot reaches interactive shell, accepts input, displays output and scrolls, and survives repeated guest sub-CPU calls; test both MC6809 and HD6309 sub-CPU configurations."
           ]
         }
       ],
