@@ -212,11 +212,14 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
                     card->bus().writeIo(0xfd3e,0x7a);card->bus().writeIo(0xfd3f,0x55);
                 }
                 unsigned controlWrites=0,armWrites=0,lastArm=0,expiries=0;
-                bool stalled=false;
+                bool stalled=false,t3Acked=false;
                 card->bus().setIoAccessObserver([&](WORD port,bool write,BYTE) {
-                    if(!write)return;
+                    if(!write) {
+                        if(port==0xfd3e)t3Acked=true;
+                        return;
+                    }
                     if(port==0xfd38 || port==0xfd39)++controlWrites;
-                    if(port==0xfd3f)++armWrites;
+                    if(port==0xfd3f){++armWrites;t3Acked=false;}
                 });
                 const auto timerOkay=[&] {
                     const auto& t3=ptm->channels[2];
@@ -268,7 +271,7 @@ bool boot(const Main8088Bus::Rom& rom,CpuType cpuType,unsigned dipsw,
                         stalled=true;
                     }
                     const auto& t3=ptm->channels[2];
-                    if(stalled && t3.latch==57599 && t3.loaded==57599 &&
+                    if(stalled && t3Acked && t3.latch==57599 && t3.loaded==57599 &&
                        armWrites!=lastArm) {
                         lastArm=armWrites;
                         if(!f->controllerBusy(media) || ++expiries>5)return false;
@@ -333,7 +336,11 @@ bool floppyTimeout(const Main8088Bus::Rom& rom,bool stallRead,bool hd) {
     f->enableHardwareControl(true);f->enableSeekTiming(true);
     m.writeDisplayMemory(0xafe0,1);
     auto& cpu=static_cast<Main8088Board::Core&>(card->cpu());
-    bool wasHalted=false,stalled=false;unsigned expiries=0;
+    bool wasHalted=false,stalled=false,t3Acked=false;unsigned expiries=0;
+    card->bus().setIoAccessObserver([&](WORD port,bool write,BYTE) {
+        if(write && port==0xfd3f)t3Acked=false;
+        else if(!write && port==0xfd3e)t3Acked=true;
+    });
     for(unsigned i=0;i<2000000;++i) {
         m.executeOne();
         const bool h=m.displayHalted();
@@ -343,8 +350,9 @@ bool floppyTimeout(const Main8088Bus::Rom& rom,bool stallRead,bool hd) {
             m.startRealtimeDisks(1.0,1.0,true);stalled=true;
         }
         const auto& t3=m.systemBoard().ptmDevice()->channels[2];
-        if(stalled && t3.control==0x20 && t3.latch==57599 &&
+        if(stalled && t3Acked && t3.control==0x20 && t3.latch==57599 &&
            t3.loaded==57599 && t3.running && !t3.shotDone && t3.counter>57590) {
+            t3Acked=false; // advance only after the ROM acknowledges the reload
             if(!f->controllerBusy(ch) || ++expiries>5)return false;
             m.systemBoard().advanceTimeNanoseconds(3000000000ULL);
         }

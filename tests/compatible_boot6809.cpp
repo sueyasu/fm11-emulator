@@ -128,6 +128,11 @@ bool legacyFloppy(const Main6809Board::BootRomImage& rom,bool hd,bool timed,bool
     const unsigned ch=hd?1:0;
     auto f=machine.systemBoard().floppyDevice();
     auto ptm=machine.systemBoard().ptmDevice();
+    bool t3Acked=false;
+    card->setIoAccessObserver([&](WORD port,bool write,BYTE) {
+        if(write && port==0xfd3f)t3Acked=false;
+        else if(!write && port==0xfd3e)t3Acked=true;
+    });
     for(unsigned i=0;i<(clockHz>2000000?12000000u:1500000u);++i) {
         machine.executeOne();
         const bool halted=machine.displayHalted();
@@ -152,7 +157,7 @@ bool legacyFloppy(const Main6809Board::BootRomImage& rom,bool hd,bool timed,bool
             stalled=true;
         }
         const auto& t3=ptm->channels[2];
-        if(stalled && t3.latch==57599 && t3.loaded==57599 &&
+        if(stalled && t3Acked && t3.latch==57599 && t3.loaded==57599 &&
            card->ioWriteCount(0x3f)!=lastArm) {
             lastArm=card->ioWriteCount(0x3f);
             if(!f->controllerBusy(ch) || ++expiries>5)return false;
@@ -379,7 +384,11 @@ bool floppyTimeout(const Main6809Board::BootRomImage& rom,bool stallRead,bool hd
     m.reset();card->setCpuClockHz(2000000);
     f->enableHardwareControl(true);f->enableSeekTiming(true);
     m.writeDisplayMemory(0xafe0,1);
-    bool wasHalted=false,stalled=false;unsigned expiries=0;
+    bool wasHalted=false,stalled=false,t3Acked=false;unsigned expiries=0;
+    card->setIoAccessObserver([&](WORD port,bool write,BYTE) {
+        if(write && port==0xfd3f)t3Acked=false;
+        else if(!write && port==0xfd3e)t3Acked=true;
+    });
     for(unsigned i=0;i<1500000;++i) {
         m.executeOne();
         const bool h=m.displayHalted();
@@ -389,8 +398,9 @@ bool floppyTimeout(const Main6809Board::BootRomImage& rom,bool stallRead,bool hd
             m.startRealtimeDisks(1.0,1.0,true);stalled=true;
         }
         const auto& t3=m.systemBoard().ptmDevice()->channels[2];
-        if(stalled && t3.control==0x20 && t3.latch==57599 &&
+        if(stalled && t3Acked && t3.control==0x20 && t3.latch==57599 &&
            t3.loaded==57599 && t3.running && !t3.shotDone && t3.counter>57590) {
+            t3Acked=false; // advance only after the ROM acknowledges the reload
             if(!f->controllerBusy(ch) || ++expiries>5)return false;
             m.systemBoard().advanceTimeNanoseconds(3000000000ULL);
         }

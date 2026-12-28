@@ -460,7 +460,11 @@ timer3_load:
     out dx,al
     inc dx
     mov al,ah
-    out dx,al                   ; reload T3 and clear prior timeout
+    out dx,al                   ; reload T3
+    mov dl,0x39                 ; acknowledge stale timeout
+    in al,dx
+    mov dl,0x3e                 ; status then counter MSB clears flag
+    in al,dx
     popf
     pop dx
     pop ax

@@ -22,6 +22,7 @@ struct Fixture {
     Main8088Board* c8=nullptr;
     bool x86;
     bool wasHalted=false;
+    bool pendingT3Ack=false;
     unsigned arms=0,release=0,controlWrites=0;
     std::vector<unsigned> latches;
     Fixture(bool is86,const char* rom,bool enhanced,bool hdd=false):x86(is86) {
@@ -67,14 +68,23 @@ struct Fixture {
     }
     void watch(std::function<void(WORD,BYTE)> extra={}) {
         auto fn=[this,extra](WORD port,bool write,BYTE value) {
-            if(!write)return;
-            if(port==0xfd38 || port==0xfd39)++controlWrites;
-            if(port==0xfd3f) {
+            if(write) {
+                if(port==0xfd38 || port==0xfd39)++controlWrites;
+                if(port==0xfd3f && !ptm()->heldReset()) {
+                    // Model a legacy PTM that leaves the previous timeout set
+                    // after writing the latch. The guest must acknowledge it.
+                    ptm()->status|=4;
+                    pendingT3Ack=true;
+                }
+                if(extra)extra(port,value);
+            } else if(port==0xfd3e && pendingT3Ack) {
+                check(!(ptm()->status&4),"stale T3 timeout not acknowledged");
+                pendingT3Ack=false;
                 const unsigned latch=ptm()->channels[2].latch;
+                // Start the test's injected elapsed time only after ACK.
                 if(latch==9599 || latch==57599){++arms;latches.push_back(latch);}
                 if(latch==0xffff)++release;
             }
-            if(extra)extra(port,value);
         };
         if(x86)c8->bus().setIoAccessObserver(fn);else c9->setIoAccessObserver(fn);
     }
@@ -110,7 +120,7 @@ void hddBoot(bool x86,const char* rom,bool enhanced,bool stall) {
         if(stall && h->busy() && !paused) {
             f.m.startRealtimeDisks(1.0,1.0,true);paused=true;
         }
-        if(h->busy() && f.arms!=arms && f.ptm()->channels[2].latch==57599) {
+        if(h->busy() && !f.pendingT3Ack && f.arms!=arms && f.ptm()->channels[2].latch==57599) {
             arms=f.arms;
             ++mediaArms;
             if(stall) {
