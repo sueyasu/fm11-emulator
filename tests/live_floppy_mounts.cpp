@@ -110,6 +110,50 @@ bool containerRoundTrips(const std::filesystem::path& base) {
     }
     return sync.shutdown();
 }
+// Variable-size containers can coincide with an implicit RAW size.
+bool sameSizeContainerRoundTrips(const std::filesystem::path& base) {
+    auto f=std::make_shared<FloppyDevice>();
+    HostImageSync sync;
+    auto mounts=std::make_shared<LiveFloppyMounts>(f,sync);
+    mounts->installWriters();
+    for(unsigned ch=0;ch<2;++ch) {
+        const std::size_t rawSize=ch?77u*2*8*1024:327680;
+        for(const char* ext:{".D77",".d88",".img"}) {
+            const auto path=(base/(std::string("same-")+std::to_string(ch)+ext)).string();
+            std::vector<BYTE> img(rawSize,0xa5);
+            std::fill_n(img.begin(),0x2b0+16,0);
+            auto put32=[&](unsigned off,std::uint32_t n) {
+                for(unsigned i=0;i<4;++i)img[off+i]=BYTE(n>>(8*i));
+            };
+            img[0x1b]=ch?0x20:0;
+            put32(0x1c,std::uint32_t(rawSize));put32(0x20,0x2b0);
+            img[0x2b0+2]=9;img[0x2b0+4]=1;img[0x2b0+14]=128;
+            writeContainer(path,img);
+            mounts->exchange(ch,0,path);
+            if(!f->sectorPresent(ch,0,0,9,0) || f->sectorPresent(ch,0,0,1,0) ||
+               f->sectorLength(ch,0,0,9,0)!=128)return false;
+            // Reject a recognized but invalid container without changing
+            // the current medium, even when it has a known RAW size.
+            const auto invalid=(base/(std::string("invalid-")+std::to_string(ch)+ext)).string();
+            put32(0x24,0x2b0);writeContainer(invalid,img);
+            try {mounts->exchange(ch,0,invalid);return false;}
+            catch(const std::invalid_argument&) {}
+            if(mounts->path(ch,0)!=path || !f->sectorPresent(ch,0,0,9,0))return false;
+            // Keep the payload length identical, but replace the ID.
+            std::vector<BYTE> fmt={0xfe,0,0,7,0,0xf7,0xfb};
+            fmt.insert(fmt.end(),128,0x44);fmt.push_back(0xf7);
+            if(!f->formatTrack(ch,0,0,0,fmt) ||
+               readContainer(path).size()!=rawSize)return false;
+            mounts->exchange(ch,0,{});
+            mounts->exchange(ch,0,path);
+            std::size_t offset=0;
+            if(!f->sectorOffset(ch,0,0,7,0,offset) ||
+               f->sectorPresent(ch,0,0,9,0) || f->read(ch,offset)!=0x44)return false;
+            mounts->exchange(ch,0,{});
+        }
+    }
+    return sync.shutdown();
+}
 BYTE firstByte(const std::string& path) {
     std::ifstream in(path,std::ios::binary);
     return BYTE(in.get());
@@ -236,6 +280,7 @@ int main() {
     if(fdc->raw2d(0)[0]!=0x99 || fdc->raw2d(0)[256]!=0x11)return 35;
     if(!sync.shutdown())return 20;
     if(!containerRoundTrips(base))return 36;
+    if(!sameSizeContainerRoundTrips(base))return 37;
     std::filesystem::remove_all(base);
     return 0;
 }
