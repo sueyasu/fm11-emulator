@@ -23,7 +23,7 @@
     }
   },
   "status": "in_progress",
-  "next_step": "SUBOPT-2",
+  "next_step": "SUBOPT-3",
   "status_values": [
     "planned",
     "in_progress",
@@ -515,7 +515,7 @@
     {
       "id": "SUBOPT-2",
       "title": "Classify variable lifetimes and optimize fixed work-area ownership",
-      "status": "awaiting_user_validation",
+      "status": "completed",
       "depends_on": [],
       "goal": "Bring private RAM management closer to stock ROM behavior: keep only genuine persistent/interrupt/continuation state fixed, reuse mutually exclusive temporary work areas, and design an evidence-based guest-safe layout before changing PAINT.",
       "files": [
@@ -652,7 +652,7 @@
             "result": "pass on MC6809 and HD6309 with ASAN_OPTIONS=detect_leaks=0 and UBSAN_OPTIONS=halt_on_error=1; leak detection unavailable under environment ptrace"
           }
         ],
-        "manual_validation": "Pending user full CTest and OS smoke test; do not start SUBOPT-3 until user validation.",
+        "manual_validation": "User confirmed all tested OSes, FM-JWP and demos operate normally and explicitly authorized SUBOPT-3. Full CTest result was not separately stated in that message.",
         "remaining_issues": [
           "Current addresses are not guest-safe: relocation intentionally deferred to SUBOPT-4.",
           "800-byte candidate is provisional; keep stack and guest ranges protected; verify on both CPU variants and with stock/guest traces in SUBOPT-4.",
@@ -665,14 +665,16 @@
     {
       "id": "SUBOPT-3",
       "title": "Reduce PAINT workspace without reducing correctness",
-      "status": "planned",
+      "status": "awaiting_user_validation",
       "depends_on": [
         "SUBOPT-2"
       ],
       "goal": "Fit PAINT into the recalculated workspace budget from SUBOPT-2, with correct bounded temporary-work lifetime and stock-like reuse of available RAM, while preserving solid/tile fills.",
       "files": [
         "roms/compatible/display6809.asm",
-        "tests/compatible_display.cpp"
+        "tests/compatible_display.cpp",
+        "docs/display-rom-paint-workspace.json",
+        "docs/display-rom-optimization-plan.json"
       ],
       "tasks": [
         {
@@ -716,6 +718,92 @@
         "legacy_seed_capacity": 576,
         "source": "docs/display-rom-ram-inventory.json / provisional_guest_safe_layout",
         "qualification": "Provisional until SUBOPT-4 relocation and validation. Do not expand into protected ranges."
+      },
+      "result": {
+        "implementation_commits": [
+          "ea3f65c8178f5473a9ce2bdf4afbba85bfbacad2",
+          "1cf4c311bf45ce2e717e0e17172ce0d263df727b",
+          "8aaa9618246c9a980ddea78aea8a1bb673b3769f"
+        ],
+        "algorithm": "Binary hierarchy of horizontal scanline cuts with nine 83-byte bounded crossing maps; 24-byte completed tile-span cache. No geometry-dependent seed stack or guest-specific code.",
+        "work_area_map": "docs/display-rom-paint-workspace.json",
+        "measured_ram_bytes": {
+          "reserved_before": 2304,
+          "reserved_after": 800,
+          "bitmap_and_headers": 747,
+          "tile_cache": 24,
+          "actual_working_bytes": 771,
+          "spare_bytes": 29,
+          "recovered_reserved_bytes": 1504,
+          "stack_reserved": 336
+        },
+        "peak_live_ram_bytes": {
+          "foreground_bound": 771,
+          "note": "Static bounded extent; canaries verified all added cases and old comb."
+        },
+        "stack_high_water_bytes": {
+          "6309": 106,
+          "6809": 104
+        },
+        "measured_rom_bytes": {
+          "rom_image_each": 20480,
+          "payload_growth_each": 354,
+          "available_after": {
+            "mc6809": 29,
+            "hd6309": 27
+          }
+        },
+        "performance": "docs/display-rom-paint-workspace.json / measurements.performance (emulated main time at 2 MHz, matched baseline test). Ordinary solid rectangle ~2% slower, winding/comb/irregular 10–19% slower, ordinary tile rectangle ~48% faster; baseline failed with $41 on 638-pixel comb and tile-boundary-color test.",
+        "test_results": [
+          {
+            "name": "compatible_display_6809",
+            "result": "pass"
+          },
+          {
+            "name": "compatible_display_6309",
+            "result": "pass"
+          },
+          {
+            "name": "display_lightpen_6809",
+            "result": "pass"
+          },
+          {
+            "name": "display_lightpen_6309",
+            "result": "pass"
+          },
+          {
+            "name": "assembler_6809_6309",
+            "result": "pass"
+          },
+          {
+            "name": "full_CTest",
+            "result": "not run; no complete current checkout configured in execution environment"
+          },
+          {
+            "name": "manual_OS",
+            "result": "pending user validation"
+          },
+          {
+            "name": "actual_guest_relocation",
+            "result": "not done; SUBOPT-4"
+          },
+          {
+            "name": "ASan_UBSan_6809_6309",
+            "result": "pass with detect_leaks=0 due to execution environment ptrace restriction"
+          },
+          {
+            "name": "paint_bounds",
+            "result": "747 bytes of interface state drained; tail beyond 771 bytes retains sentinel; actual guest addresses not relocated"
+          }
+        ],
+        "manual_validation": "Await full CTest and independent OS/demos including solid/tile PAINT on compatible ROM. Do not advance to SUBOPT-4 until user validation.",
+        "remaining_issues": [
+          "Actual guest-safe relocation is still SUBOPT-4; current addresses continue to overlap tenk-a guest uploads.",
+          "ROM margin now 29 bytes MC6809 / 27 bytes HD6309; relocation may recover direct-page bytes, or may need optional SUBOPT-1 if an actual deficit is measured.",
+          "Current environment has no complete configured current-checkout CTest build; targeted tests and ASan/UBSan run with existing emulator core objects. Leak detection unavailable under ptrace.",
+          "Deterministic stack maximum observed is not an exhaustive worst-case guest/hardware bound; keep 336-byte reserve."
+        ],
+        "rom_capacity_blocker": false
       }
     },
     {
@@ -763,7 +851,25 @@
         "Tested tenk-a OS reaches working shell without black-screen failure, no guest binary or OS-specific emulator patch is required.",
         "Record unverified hardware ABI assumptions and real hardware checks separately.",
         "Publish the final range/ownership comparison against the stock map and describe any unavoidable difference, including stock conditional scratch use overlapping guest code. Make no unsupported claim of universal free RAM or arbitrary guest compatibility."
-      ]
+      ],
+      "input_budget": {
+        "reference": "docs/display-rom-paint-workspace.json / workspace.provisional_subopt4_target",
+        "foreground_bytes": 800,
+        "paint_max_bytes": 771,
+        "spare_bytes": 29,
+        "stack_reserved_bytes": 336,
+        "guest_protected_intervals": [
+          [
+            "$9000",
+            "$97CA"
+          ],
+          [
+            "$9B00",
+            "$9B4C"
+          ]
+        ],
+        "qualification": "Candidate placement only; must relocate and verify actual guest accesses during SUBOPT-4."
+      }
     },
     {
       "id": "SUBOPT-5",
