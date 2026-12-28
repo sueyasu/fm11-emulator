@@ -82,7 +82,7 @@ int main(int argc,char** argv) {
         auto wait=[&](int limit=500000) {
             for(int i=0;i<limit;++i) {
                 if(main->readCpu(0xfd05)==0)return;
-                m.executeOne();
+                                m.executeOne();
                 deterministicMainCycles+=m.lastExecutionCycles();
             }
             std::cerr<<"timeout cmd="<<std::hex<<unsigned(m.displaySharedByte(2))
@@ -100,24 +100,24 @@ int main(int argc,char** argv) {
         // untouched, except the synthetic upload range checked
         // separately near the end of the suite.
         const std::array<std::pair<unsigned,unsigned>,3> freed{{
-            {0x97f2,0x9800},{0x98ff,0x9900},{0x9919,0x9920}}};
+            {0x9019,0x9020},{0x9048,0x90c0},{0x9cff,0x9d00}}};
         const std::array<std::pair<unsigned,unsigned>,4> guestCanary{{
-            {0x9000,0x9100},{0x9200,0x97ca},
-            {0x9b00,0x9b10},{0x9b20,0x9b4c}}};
+            {0x90c0,0x9100},{0x910c,0x92c3},
+            {0x95e3,0x9b10},{0x9b12,0x9c00}}};
         for(auto [lo,hi]:guestCanary)
             for(unsigned a=lo;a<hi;++a)
                 m.systemBoard().displaySubsystem().writeMemory(a,0x5a);
         for(auto [lo,hi]:freed)
             for(unsigned a=lo;a<hi;++a)
                 m.systemBoard().displaySubsystem().writeMemory(a,0x5a);
-        unsigned lowestS=0x9b00;
+        unsigned lowestS=0x9f60;
         std::uint64_t deterministicInstructions=0;
         m.setSubInstructionObserver([&](std::uint16_t){
             ++deterministicInstructions;
             unsigned sp=m.systemBoard().displayCpu().registers().s;
             // Test guest machine-code calls may temporarily set S outside
             // the firmware stack; only measure in the private RAM range.
-            if(sp>=0x99b0 && sp<=0x9b00 && sp<lowestS)lowestS=sp;
+            if(sp>=0x9e90 && sp<=0x9f60 && sp<lowestS)lowestS=sp;
         });
         auto call=[&](BYTE cmd,BYTE arg=0,BYTE low=0,BYTE aux=0) {
             wait();
@@ -914,8 +914,8 @@ int main(int argc,char** argv) {
         // Define and read the last PF slot, including all 15 bytes.
         graphicsCall(0x2a,{10,15,'a','b','c','d','e','f','g','h',
                            'i','j','k','l','m','n','o'});
-        if(m.displaySharedByte(0)!=0 || bus.readMemory(0x9bdc)!=15 ||
-           bus.readMemory(0x9beb)!='o')return 434;
+        if(m.displaySharedByte(0)!=0 || bus.readMemory(0x9d90)!=15 ||
+           bus.readMemory(0x9d9f)!='o')return 434;
         graphicsCall(0x2b,{10});
         if(m.displaySharedByte(0)!=0 || m.displaySharedByte(3)!=15 ||
            m.displaySharedByte(4)!='a' || m.displaySharedByte(18)!='o')return 435;
@@ -924,12 +924,12 @@ int main(int argc,char** argv) {
         graphicsCall(0x2a,{10,0});
         if(m.displaySharedByte(0)!=0)return 438;
         for(unsigned i=0;i<16;++i)
-            if(bus.readMemory(0x9bdc+i)!=0)return 439;
+            if(bus.readMemory(0x9d90+i)!=0)return 439;
         // All previous drawing, PAINT, input and interrupt regressions
         // must leave the S guard and the unused generated-code tail alone.
         for(unsigned i=0;i<16;++i)
-            if(bus.readMemory(0x99a0+i)!=(i&1?0x5a:0xa5))return 436;
-        for(unsigned i=0x97ef;i<0x97f2;++i)
+            if(bus.readMemory(0x9e80+i)!=(i&1?0x5a:0xa5))return 436;
+        for(unsigned i=0x9045;i<0x9048;++i)
             if(bus.readMemory(i)!=0)return 437;
         // RAM-3: verify the generated kernel for all plane/color/mode
         // combinations against an independent pixel model. A sparse
@@ -983,26 +983,26 @@ int main(int argc,char** argv) {
             0x86,0x7a,0xb7,0xaf,0xe1,0x1f,0x98,0x43,0xa4,0x84,0xa7,0x84,
             0x86,0xbc,0xb7,0xaf,0xe1,0x1f,0x98,0xaa,0x84,0xa7,0x84,0x39};
         for(unsigned i=0;i<sizeof(kernel);++i)
-            if(bus.readMemory(0x97ca+i)!=kernel[i])return 442;
+            if(bus.readMemory(0x9020+i)!=kernel[i])return 442;
         // A repeated call with identical key uses the cached kernel,
         // even if X/Y and pattern change. Check actual reuse with a
         // RAM-write observer unavailable for private RAM: the cache
         // validity byte and key must remain consistent.
         graphicsCall(0x15,{5,0,0,41,0,13,0,59,0,13,3,0x96,0x21});
-        if(bus.readMemory(0x98d4)!=1 || bus.readMemory(0x98d5)!=7 ||
-           bus.readMemory(0x98d6)!=5 || bus.readMemory(0x98d7)!=0)return 443;
+        if(bus.readMemory(0x9cd4)!=1 || bus.readMemory(0x9cd5)!=7 ||
+           bus.readMemory(0x9cd6)!=5 || bus.readMemory(0x9cd7)!=0)return 443;
         for(unsigned i=0;i<sizeof(kernel);++i)
-            if(bus.readMemory(0x97ca+i)!=kernel[i])return 444;
+            if(bus.readMemory(0x9020+i)!=kernel[i])return 444;
         // Zero affected planes generate only RTS, including when
         // the first kernel after reset has a zero-valued key.
         call(0x21,0);
         graphicsCall(0x15,{0,0,0,32,0,12,0,47,0,12,3,0x88,0x88});
-        if(bus.readMemory(0x97ca)!=0x39)return 445;
+        if(bus.readMemory(0x9020)!=0x39)return 445;
         call(0x21,7);call(0x25,0);
-        for(unsigned i=0x97ef;i<0x97f2;++i)
+        for(unsigned i=0x9045;i<0x9048;++i)
             if(bus.readMemory(i)!=0)return 446;
         for(unsigned i=0;i<16;++i)
-            if(bus.readMemory(0x99a0+i)!=(i&1?0x5a:0xa5))return 447;
+            if(bus.readMemory(0x9e80+i)!=(i&1?0x5a:0xa5))return 447;
         // RAM-4: long periodic and alternating styles, including
         // odd/even interior lengths and partial edges, all logical modes.
         for(unsigned pattern:{0x8888u,0xaaaau,0x9621u,0xffffu,0x0101u})
@@ -1134,7 +1134,7 @@ int main(int argc,char** argv) {
         graphicsCall(0x3d,{0x1f,0x0f,23,59,59,49,0,0,0,0,
                             0,0,0,1,0,0,0,8});
         // Wait until at least one 20 ms virtual-time NMI completed.
-        for(unsigned i=0;i<200000 && bus.readMemory(0x98e4)==23;++i)
+        for(unsigned i=0;i<200000 && bus.readMemory(0x9ce4)==23;++i)
             m.executeOne();
         call(0x3e);
         if(m.displaySharedByte(5)!=0 || m.displaySharedByte(6)!=0 ||
@@ -1151,10 +1151,10 @@ int main(int argc,char** argv) {
         // New alarm and timer expiration while previous event is unacked.
         graphicsCall(0x3d,{0x1f,3,12,34,56,0,12,34,56,1,
                             0,0,0,1,0,0,0,0});
-        for(unsigned i=0;i<200000 && (bus.readMemory(0x98f6)&0x30)!=0x30;++i)
+        for(unsigned i=0;i<200000 && (bus.readMemory(0x9cf6)&0x30)!=0x30;++i)
             m.executeOne();
         if(main->readCpu(0xfd20)!=0x70 ||
-           (bus.readMemory(0x98f6)&0x30)!=0x30)return 338;
+           (bus.readMemory(0x9cf6)&0x30)!=0x30)return 338;
         (void)main->readCpu(0xfd04);
         main->writeCpu(0xfd04,0);
         // FD20 is written before the ROM asserts ATTENTION via AFE7.
@@ -1187,7 +1187,7 @@ int main(int argc,char** argv) {
         if(m.displaySharedByte(3)!=7 || m.displaySharedByte(4)!=3)return 341;
         call(0x40,0);
         graphicsCall(0x3d,{2,0,1,2,3,49});
-        for(unsigned i=0;i<200000 && bus.readMemory(0x98e6)==3;++i)
+        for(unsigned i=0;i<200000 && bus.readMemory(0x9ce6)==3;++i)
             m.executeOne();
         for(unsigned i=0;i<1000;++i)m.executeOne();
         for(unsigned i=0;i<8;++i)
@@ -1224,13 +1224,13 @@ int main(int argc,char** argv) {
         if(!clockUpdated) {
             std::cerr<<"Clock while 04h BUSY: text='"<<clockText()
                      <<"' expected='"<<nextClock<<"' time="
-                     <<unsigned(bus.readMemory(0x98e4))<<':'
-                     <<unsigned(bus.readMemory(0x98e5))<<':'
-                     <<unsigned(bus.readMemory(0x98e6))<<'.'
-                     <<unsigned(bus.readMemory(0x98e7))
-                     <<" flags="<<unsigned(bus.readMemory(0x98f7))
-                     <<" lock="<<unsigned(bus.readMemory(0x98f4))
-                     <<" pending="<<unsigned(bus.readMemory(0x98f5))
+                     <<unsigned(bus.readMemory(0x9ce4))<<':'
+                     <<unsigned(bus.readMemory(0x9ce5))<<':'
+                     <<unsigned(bus.readMemory(0x9ce6))<<'.'
+                     <<unsigned(bus.readMemory(0x9ce7))
+                     <<" flags="<<unsigned(bus.readMemory(0x9cf7))
+                     <<" lock="<<unsigned(bus.readMemory(0x9cf4))
+                     <<" pending="<<unsigned(bus.readMemory(0x9cf5))
                      <<" FD05="<<std::hex<<unsigned(m.mainFd05Status())
                      <<" subPC="<<m.displayCpuPc()<<'\n';
             return 344;
@@ -1916,8 +1916,8 @@ int main(int argc,char** argv) {
         if(m.displaySharedByte(0)!=0)return 456;
         std::array<BYTE,37> savedKernel{};
         for(unsigned i=0;i<savedKernel.size();++i)
-            savedKernel[i]=bus.readMemory(0x97ca+i);
-        for(unsigned i=0x9c40;i<0x9b00;++i)bus.writeMemory(i,0xa5);
+            savedKernel[i]=bus.readMemory(0x9020+i);
+        for(unsigned i=0x92c3;i<0x92c3+800;++i)bus.writeMemory(i,0xa5);
         // All three planes have the same boundary bits. Outside
         // the 480-pixel comb is closed on every side.
         bus.writeMemory(0xafe1,7);
@@ -1951,16 +1951,16 @@ int main(int argc,char** argv) {
                 }
         // All nine bitmaps and nonempty-byte counters must be
         // empty, and the tail of the shared buffer untouched.
-        for(unsigned a=0x9c40;a<0x9c40+747;++a)
+        for(unsigned a=0x92c3;a<0x92c3+747;++a)
             if(bus.readMemory(a)!=0)return 459;
-        for(unsigned a=0x9c40+771;a<0x9b00;++a)
+        for(unsigned a=0x92c3+771;a<0x92c3+800;++a)
             if(bus.readMemory(a)!=0xa5)return 459;
         for(unsigned i=0;i<savedKernel.size();++i)
-            if(bus.readMemory(0x97ca+i)!=savedKernel[i])return 461;
-        for(unsigned i=0x97ef;i<0x97f2;++i)
+            if(bus.readMemory(0x9020+i)!=savedKernel[i])return 461;
+        for(unsigned i=0x9045;i<0x9048;++i)
             if(bus.readMemory(i)!=0)return 462;
         for(unsigned i=0;i<16;++i)
-            if(bus.readMemory(0x99a0+i)!=(i&1?0x5a:0xa5))return 463;
+            if(bus.readMemory(0x9e80+i)!=(i&1?0x5a:0xa5))return 463;
         // The same workspace is now overwritten by another
         // foreground command. No stale PAINT/GET state survives.
         graphicsCall(0x1b,{0,0,0,101,0,7,0,101,1,2});
@@ -2015,7 +2015,7 @@ int main(int argc,char** argv) {
                     }
             }
             // The working area and released tail must be disjoint.
-            for(unsigned a=0x9c40;a<0x9b00;++a)bus.writeMemory(a,0xa5);
+            for(unsigned a=0x92c3;a<0x92c3+800;++a)bus.writeMemory(a,0xa5);
             auto hi=[](unsigned v){return BYTE(v>>8);};
             auto lo=[](unsigned v){return BYTE(v);};
             const auto start=deterministicInstructions;
@@ -2049,10 +2049,10 @@ int main(int argc,char** argv) {
                         }
             };
             check();
-            for(unsigned a=0x9c40+771;a<0x9b00;++a)
+            for(unsigned a=0x92c3+771;a<0x92c3+800;++a)
                 if(bus.readMemory(a)!=0xa5)
                     throw std::runtime_error("PAINT exceeds 771-byte workspace");
-            for(unsigned a=0x9c40;a<0x9c40+747;++a)
+            for(unsigned a=0x92c3;a<0x92c3+747;++a)
                 if(bus.readMemory(a)!=0)
                     throw std::runtime_error("PAINT interface bitmap not drained");
             if(tiled) {
@@ -2066,7 +2066,7 @@ int main(int argc,char** argv) {
                 check();
             }
             for(unsigned i=0;i<16;++i)
-                if(bus.readMemory(0x99a0+i)!=(i&1?0x5a:0xa5))
+                if(bus.readMemory(0x9e80+i)!=(i&1?0x5a:0xa5))
                     throw std::runtime_error("PAINT stack guard overwritten");
         };
         for(unsigned height:{200u,400u}) {
@@ -3300,10 +3300,10 @@ int main(int argc,char** argv) {
                      <<" cursor="<<d.textCursor().offset
                      <<" subPC="<<std::hex<<m.displayCpuPc()
                      <<" mailbox command="<<unsigned(m.displaySharedByte(2))
-                     <<" parser="<<unsigned(m.displayMemory(0x9803))
-                     <<" col="<<unsigned(m.displayMemory(0x9800))
-                     <<" row="<<unsigned(m.displayMemory(0x9801))
-                     <<" shadow="<<unsigned(m.displayMemory(0x980b))<<"\n";
+                     <<" parser="<<unsigned(m.displayMemory(0x9c03))
+                     <<" col="<<unsigned(m.displayMemory(0x9c00))
+                     <<" row="<<unsigned(m.displayMemory(0x9c01))
+                     <<" shadow="<<unsigned(m.displayMemory(0x9c0b))<<"\n";
             return 8;
         }
         call(0x2d);
@@ -3319,8 +3319,8 @@ int main(int argc,char** argv) {
                      <<unsigned(m.displaySharedByte(3))<<":"
                      <<unsigned(m.displaySharedByte(4))
                      <<" subPC="<<m.displayCpuPc()<<" FIFO head="
-                     <<unsigned(m.displayMemory(0x9809))<<" tail="
-                     <<unsigned(m.displayMemory(0x980a))<<"\n";
+                     <<unsigned(m.displayMemory(0x9c09))<<" tail="
+                     <<unsigned(m.displayMemory(0x9c0a))<<"\n";
             return 10;
         }
         call(0x2d);
@@ -3428,11 +3428,11 @@ int main(int argc,char** argv) {
         call(0x37,0xff,0,0);
         // Synchronize with the firmware FIFO, not an assumed number
         // of scheduler iterations. PAINT coverage changes timer phase.
-        const BYTE sjHead=bus.readMemory(0x9809);
+        const BYTE sjHead=bus.readMemory(0x9c09);
         m.enqueueDisplayKeyCode(0x80);
         for(unsigned i=0;i<500000 &&
-            bus.readMemory(0x980a)==sjHead;++i)m.executeOne();
-        if(bus.readMemory(0x980a)==sjHead) {
+            bus.readMemory(0x9c0a)==sjHead;++i)m.executeOne();
+        if(bus.readMemory(0x9c0a)==sjHead) {
             std::cerr<<"29h SJIS: raw key delivery timeout\n";
             return 526;
         }
@@ -3443,13 +3443,13 @@ int main(int argc,char** argv) {
                      <<unsigned(m.displaySharedByte(0))
                      <<" count="<<((unsigned(m.displaySharedByte(3))<<8) |
                                     unsigned(m.displaySharedByte(4)))
-                     <<" head="<<unsigned(bus.readMemory(0x9809))
-                     <<" tail="<<unsigned(bus.readMemory(0x980a))
-                     <<" sjmode="<<unsigned(bus.readMemory(0x981a))
+                     <<" head="<<unsigned(bus.readMemory(0x9c09))
+                     <<" tail="<<unsigned(bus.readMemory(0x9c0a))
+                     <<" sjmode="<<unsigned(bus.readMemory(0x9c1a))
                      <<" sjaux="<<unsigned(bus.readMemory(0x9c2f))
                      <<" pending="<<unsigned(bus.readMemory(0x9c30))
-                     <<" raw="<<unsigned(bus.readMemory(0x9920+2*sjHead))
-                     <<':'<<unsigned(bus.readMemory(0x9921+2*sjHead))<<'\n';
+                     <<" raw="<<unsigned(bus.readMemory(0x9e00+2*sjHead))
+                     <<':'<<unsigned(bus.readMemory(0x9e01+2*sjHead))<<'\n';
             return 526;
         }
         if(!expectCooked(4,0x81) || !expectCooked(6,0x81) ||
@@ -4101,7 +4101,7 @@ int main(int argc,char** argv) {
         bus.writeMemory(0x9b10,0);bus.writeMemory(0x9b11,0x55);
         graphicsCall(0x3f,{
             0,0,0,0,0,0,0,0,
-            0x91,0x9f,0xa0,0x91,0x00,0,11,
+            0x91,0x9f,0xa0,0x91,0x00,0,12,
             0x93,0x91,0x00,
             0x90,0,0,0,0,0,0,0,0,0,0,
             0x7c,0x9b,0x10,0xb6,0x9b,0x11,0x8b,0x11,
@@ -4138,9 +4138,9 @@ int main(int argc,char** argv) {
                     return 700;
                 }
         for(unsigned i=0;i<16;++i)
-            if(bus.readMemory(0x99a0+i)!=(i&1?0x5a:0xa5))return 701;
-        if(lowestS<0x99b0)return 702;
-        std::cout<<"SUBOPT-4 observed stack high-water: "<<(0x9b00-lowestS)
+            if(bus.readMemory(0x9e80+i)!=(i&1?0x5a:0xa5))return 701;
+        if(lowestS<0x9e90)return 702;
+        std::cout<<"SUBOPT-4 observed stack high-water: "<<(0x9f60-lowestS)
                  <<" bytes\n";
         m.setSubInstructionObserver({});
         // Exercise the actual realtime worker, not deterministic stepping.
@@ -4243,10 +4243,10 @@ int main(int argc,char** argv) {
                      <<" startup="<<startupKey
                      <<" PC="<<m.displayCpuPc()
                      <<" CC="<<unsigned(m.systemBoard().displayCpu().registers().cc)
-                     <<" head="<<unsigned(m.displayMemory(0x9809))
-                     <<" tail="<<unsigned(m.displayMemory(0x980a))
-                     <<" eventbusy="<<unsigned(m.displayMemory(0x9830))
-                     <<" conflags="<<unsigned(m.displayMemory(0x982c))
+                     <<" head="<<unsigned(m.displayMemory(0x9c09))
+                     <<" tail="<<unsigned(m.displayMemory(0x9c0a))
+                     <<" eventbusy="<<unsigned(m.displayMemory(0x9c30))
+                     <<" conflags="<<unsigned(m.displayMemory(0x9c2c))
                      <<std::dec<<"\n";
             throw std::runtime_error("realtime first key event");
         }
@@ -4289,10 +4289,10 @@ int main(int argc,char** argv) {
             // Allow graphics initialization to complete and the NMI
             // countdown to start. In the error case READY may be immediate.
             for(unsigned i=0;i<100 && !readyNow() &&
-                m.displayMemory(0x9c2e)==0;++i)
+                m.displayMemory(0x9de2)==0;++i)
                 m.advanceTimeNanoseconds(10000000);
             if(error==0xff) {
-                require(!readyNow() && m.displayMemory(0x9c2e)>0,
+                require(!readyNow() && m.displayMemory(0x9de2)>0,
                         "missing keyboard did not enter timed wait");
                 m.advanceTimeNanoseconds(1000000000);
                 require(!readyNow(),"keyboard timeout occurred before one second");
