@@ -2,6 +2,7 @@
 #include "Main6809Board.h"
 #include <iostream>
 #include <initializer_list>
+#include <functional>
 #include <array>
 #include <algorithm>
 #include <memory>
@@ -110,14 +111,28 @@ int main(int argc,char** argv) {
         for(auto [lo,hi]:freed)
             for(unsigned a=lo;a<hi;++a)
                 m.systemBoard().displaySubsystem().writeMemory(a,0x5a);
-        unsigned lowestS=0x9f60;
+        constexpr unsigned stackBottom=0x9e90, stackTop=0x9f60;
+        unsigned lowestS=stackTop, lowestPc=0, lowestCmd=0;
         std::uint64_t deterministicInstructions=0;
-        m.setSubInstructionObserver([&](std::uint16_t){
+        // The synthetic guest routines in this suite preserve the
+        // firmware S stack. Check both bounds at every instruction
+        // boundary; filtering by the valid range would hide overflows.
+        std::function<void(std::uint16_t,unsigned)> stackStress;
+        m.setSubInstructionObserver([&](std::uint16_t pc){
             ++deterministicInstructions;
             unsigned sp=m.systemBoard().displayCpu().registers().s;
-            // Test guest machine-code calls may temporarily set S outside
-            // the firmware stack; only measure in the private RAM range.
-            if(sp>=0x9e90 && sp<=0x9f60 && sp<lowestS)lowestS=sp;
+            if(sp<stackBottom || sp>stackTop) {
+                std::cerr<<"Display stack outside bounds: S="<<std::hex<<sp
+                         <<" PC="<<pc<<" command="<<unsigned(m.displaySharedByte(2))
+                         <<std::dec<<'\n';
+                throw std::runtime_error("Display stack outside bounds");
+            }
+            if(sp<lowestS) {
+                lowestS=sp;
+                lowestPc=pc;
+                lowestCmd=m.displaySharedByte(2);
+            }
+            if(stackStress)stackStress(pc,sp);
         });
         auto call=[&](BYTE cmd,BYTE arg=0,BYTE low=0,BYTE aux=0) {
             wait();
@@ -4108,7 +4123,19 @@ int main(int argc,char** argv) {
             0xb7,0x9b,0x11,0x39});
         if(m.displaySharedByte(0)!=0 || bus.readMemory(0x9b10)!=1 ||
            bus.readMemory(0x9b11)!=0x66)return 703;
+        // Even the conditional workspace can contain uploaded code
+        // during ordinary console, keyboard and periodic NMI activity.
+        // Check it only across those operations, not PAINT/editor/GET.
+        for(unsigned a=0x92c3;a<0x95e3;++a)bus.writeMemory(a,0x5a);
         out(0x0c);out('G');out(0x0d);
+        m.enqueueDisplayKeyCode(0x0041);
+        for(unsigned i=0;i<200000;++i)m.executeOne();
+        call(0x2d);
+        if(m.displaySharedByte(0)!=0 || m.displaySharedByte(4)!='A')
+            return 705;
+        for(unsigned a=0x92c3;a<0x95e3;++a)
+            if(bus.readMemory(a)!=0x5a)
+                throw std::runtime_error("Console/key activity modified conditional workspace");
         call(0x21,7);call(0x22,0x47);call(0x25,0);
         graphicsCall(0x15,{7,0,0,8,0,8,0,40,0,24,1});
         graphicsCall(0x18,{0,16,0,16,2,1,7});
@@ -4116,11 +4143,6 @@ int main(int argc,char** argv) {
         graphicsCall(0x2b,{1});
         if(m.displaySharedByte(0)!=0 || m.displaySharedByte(3)!=3 ||
            m.displaySharedByte(4)!='x')return 704;
-        m.enqueueDisplayKeyCode(0x0041);
-        for(unsigned i=0;i<200000;++i)m.executeOne();
-        call(0x2d);
-        if(m.displaySharedByte(0)!=0 || m.displaySharedByte(4)!='A')
-            return 705;
         graphicsCall(0x3f,{0,0,0,0,0,0,0,0,0x93,0x91,0x00,0x90});
         if(m.displaySharedByte(0)!=0 || bus.readMemory(0x9b10)!=2 ||
            bus.readMemory(0x9b11)!=0x77)return 706;
@@ -4139,9 +4161,81 @@ int main(int argc,char** argv) {
                 }
         for(unsigned i=0;i<16;++i)
             if(bus.readMemory(0x9e80+i)!=(i&1?0x5a:0xa5))return 701;
-        if(lowestS<0x9e90)return 702;
-        std::cout<<"SUBOPT-4 observed stack high-water: "<<(0x9f60-lowestS)
-                 <<" bytes\n";
+        std::cout<<"SUBOPT-5 ordinary stack high-water: "<<(stackTop-lowestS)
+                 <<" bytes at S="<<std::hex<<lowestS<<" PC="<<lowestPc
+                 <<" command="<<lowestCmd<<std::dec<<'\n';
+
+        // Force a real light-pen FIRQ during deep PAINT recursion,
+        // then deliver a clock-drawing NMI inside its handler. Use
+        // the hardware vectors and stack depth rather than ROM PCs
+        // so harmless code relocation cannot break the test.
+        call(0x0f,11);
+        graphicsCall(0x40,{1,5,10,2});
+        graphicsCall(0x3d,{0x1f,0,12,34,55,0,0,0,0,0,
+                            0,0,0,0,0,0,0,0});
+        const auto vectorAt=[&](unsigned a) {
+            return (unsigned(bus.readMemory(a))<<8)|bus.readMemory(a+1);
+        };
+        const unsigned firqVector=vectorAt(0xfff6), nmiVector=vectorAt(0xfffc);
+        bool penInjected=false, firqEntered=false, nmiInjected=false, nmiEntered=false;
+        unsigned foregroundS=stackTop, firqS=stackTop, nmiRequestS=stackTop;
+        stackStress=[&](std::uint16_t pc,unsigned sp) {
+            if(m.displaySharedByte(2)!=0x18)return;
+            auto& sub=m.systemBoard().displayCpu();
+            if(!penInjected && stackTop-sp>=72 && !(sub.registers().cc&0x40)) {
+                foregroundS=sp;
+                bus.setLightPen(false);
+                if(!bus.setLightPen(true,79,24))
+                    throw std::runtime_error("Could not latch test light pen");
+                penInjected=true;
+            } else if(penInjected && !firqEntered && pc==firqVector) {
+                firqS=sp;
+                firqEntered=true;
+            } else if(firqEntered && !nmiInjected &&
+                      (pc==nmiVector || sp>=foregroundS)) {
+                throw std::runtime_error("FIRQ nesting window missed");
+            } else if(firqEntered && !nmiInjected && sp<=foregroundS-15 &&
+                      sp<firqS) {
+                // The pen coordinate routine is now using its local
+                // stack frame. Arrange a seconds carry at the NMI.
+                bus.writeMemory(0x9ce7,49);
+                nmiRequestS=sp;
+                sub.advanceNmiTime(20000000);
+                nmiInjected=true;
+            } else if(nmiInjected && !nmiEntered && pc==nmiVector) {
+                if(sp>=nmiRequestS)
+                    throw std::runtime_error("NMI did not nest on FIRQ stack");
+                nmiEntered=true;
+            }
+        };
+        std::vector<BYTE> stressPixels(640*400,7);
+        for(unsigned y=0;y<400;++y) {
+            if(!(y&1)) {
+                for(unsigned x=0;x<48;++x)stressPixels[y*640+x]=0;
+            } else stressPixels[y*640+((y&2)?0:47)]=0;
+        }
+        paintCase("stack-nested-interrupts",400,stressPixels,0,0,false,7);
+        stackStress={};
+        if(!penInjected || !firqEntered || !nmiInjected || !nmiEntered)
+            throw std::runtime_error("Nested PAINT/FIRQ/NMI test did not exercise all paths");
+        const unsigned stressClockOffset=(d.textStartAddress()+
+            2*(2*unsigned(bus.readMemory(0x9c3c))+10))&0xfff;
+        const std::string stressClockPrefix="12:34:";
+        for(unsigned i=0;i<stressClockPrefix.size();++i)
+            if(bus.readMemory(0x8000+((stressClockOffset+2*i)&0xfff))!=
+               static_cast<BYTE>(stressClockPrefix[i]))
+                throw std::runtime_error("Nested interrupt clock was not drawn");
+        for(unsigned i=0;i<16;++i)
+            if(bus.readMemory(0x9e80+i)!=(i&1?0x5a:0xa5))
+                throw std::runtime_error("Nested interrupts damaged stack guard");
+        for(auto [lo,hi]:guestCanary)
+            for(unsigned a=lo;a<hi;++a)
+                if(bus.readMemory(a)!=0x5a)
+                    throw std::runtime_error("Nested interrupts damaged guest area");
+        std::cout<<"SUBOPT-5 nested interrupt stack high-water: "<<(stackTop-lowestS)
+                 <<" bytes at S="<<std::hex<<lowestS<<" PC="<<lowestPc
+                 <<" command="<<lowestCmd<<std::dec<<'\n';
+        // The realtime section below begins with a full reset.
         m.setSubInstructionObserver({});
         // Exercise the actual realtime worker, not deterministic stepping.
         // READY waiting and the legacy ACK-polling marker must work
