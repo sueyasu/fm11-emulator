@@ -649,7 +649,7 @@
           },
           {
             "name": "ASan/UBSan targeted display tests",
-            "result": "rerunning with detect_leaks=0; LeakSanitizer not supported under execution environment ptrace"
+            "result": "pass on MC6809 and HD6309 with ASAN_OPTIONS=detect_leaks=0 and UBSAN_OPTIONS=halt_on_error=1; leak detection unavailable under environment ptrace"
           }
         ],
         "manual_validation": "Pending user full CTest and OS smoke test; do not start SUBOPT-3 until user validation.",
