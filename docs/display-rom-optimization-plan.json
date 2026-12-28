@@ -984,7 +984,7 @@
     {
       "id": "SUBOPT-5",
       "title": "Full compatibility and performance qualification",
-      "status": "planned",
+      "status": "awaiting_user_validation",
       "depends_on": [
         "SUBOPT-4"
       ],
@@ -1027,7 +1027,87 @@
         "No unapproved regression in functionality, guest compatibility or meaningful drawing performance.",
         "User accepts results before marking entire plan completed.",
         "Primary success requires stock-like work-area availability/lifetime management and the third-party NitrOS-9 interactive console operating without uploaded-program corruption; defer any real-hardware-only verification explicitly."
-      ]
+      ],
+      "result": {
+        "clean_build": "Release clean build of both ROMs succeeded (SDL frontend not built in this environment).",
+        "ctest": "279/279 passed, 0 failed, 0 not-run (clean build, NASM enabled for 8088/V20 boot ROM).",
+        "sanitizer": "ASan+UBSan build: compatible_display (MC6809 and HD6309), deterministic_wait and compatible_wait passed. compatible_display exceeded the 60 s CTest timeout under ASan and was run directly to completion with exit 0 for both CPUs; no sanitizer reports.",
+        "rom": {
+          "size_bytes": 20480,
+          "payload_end": {
+            "mc6809": "$EF34",
+            "hd6309": "$EF36"
+          },
+          "free_bytes": {
+            "mc6809": 172,
+            "hd6309": 170
+          },
+          "metadata": "FM11I1 idle hint at $EFE0, FM11ANK1 at $EFE8, vectors at $FFF0, reset $B000; unchanged ABI."
+        },
+        "ram_map": {
+          "guest_protected": [
+            [
+              "$9000",
+              "$97CA"
+            ],
+            [
+              "$9B00",
+              "$9B4C"
+            ]
+          ],
+          "drawing_kernel": [
+            "$97CA",
+            "$97F2"
+          ],
+          "direct_page": [
+            "$9800",
+            "$9900"
+          ],
+          "fast_rectangle": [
+            "$9900",
+            "$9919"
+          ],
+          "raw_fifo": [
+            "$9920",
+            "$99A0"
+          ],
+          "stack": [
+            "$99A0",
+            "$9B00"
+          ],
+          "persistent": [
+            "$9B4C",
+            "$9C40"
+          ],
+          "foreground": [
+            "$9C40",
+            "$9F60"
+          ],
+          "mailbox": [
+            "$9F80",
+            "$A000"
+          ]
+        },
+        "stack_high_water_bytes": {
+          "mc6809": 102,
+          "hd6309": 104,
+          "reserved": 336
+        },
+        "paint_peak_bytes": {
+          "reserved": 800,
+          "working": 771
+        },
+        "alias_audit": "All 191 equates checked: none below $9000 (no text/graphics VRAM workspace), none inside the guest intervals except boundary symbols. Fast-rectangle state was found in text VRAM row 24 ($8F00) during user testing, moved to $9900 with placement asserts (9aef364).",
+        "deferred_rom_contingency": "SUBOPT-1 (ROM code shrink reserve) was not needed; 170+ free bytes remain.",
+        "performance": "PAINT benchmarks (sub instructions, MC6809/HD6309): comb-480 308924, solid-256x80 877164, tile-256x80 719576, tile-boundary-color 727467/708982. Same deterministic suite as SUBOPT-3/4; no drawing-path changes in SUBOPT-5, so no new slowdown introduced. Full baseline-vs-optimized matrix for line/rectangle/point/Kanji/symbol was not re-run; those paths only changed addressing (DP-relative) in SUBOPT-4.",
+        "manual_validation": "User confirmed: third-party NitrOS-9 boots and operates, F-BASIC demo graphics clean, HD6309 sub-CPU configuration operates various OSes without problems (2026-12-28).",
+        "unavailable_or_unverified": [
+          "SDL frontend build in this environment",
+          "Interactive matrix (Fujitsu OS-9, CP/M-86 Japanese, MS-DOS Japanese, F-BASIC86, FM-JWP, FUZIX, light pen, strict/Fast/Timed modes) beyond the user's OS checks",
+          "Real-hardware behavior and arbitrary guest-program compatibility beyond the tested guest intervals"
+        ],
+        "merge": "Not merged; awaiting user direction."
+      }
     }
   ],
   "updated_on": "2026-12-28",
