@@ -1,7 +1,7 @@
 # Floppy mixed-geometry design
 
 Status: mixed geometry implemented 2026-12-28; GEOM-1 persistence
-qualification added 2026-12-29. N>=4 rejected.
+qualification and GEOM-2 controller search added 2026-12-29. N>=4 rejected.
 
 ## Problem
 
@@ -47,7 +47,7 @@ Keep the flat padded-slot storage, generalize the geometry:
   the list of sector IDs present, in physical (D88 record) order.
   Add per-sector ID fields `idC`, `idH`, `idR`, `idN` so READ
   ADDRESS and READ TRACK report what is actually recorded, and the
-  Type II ID search matches on `idR` (and side-compare on `idH`)
+  Type II ID search matches on `idC` and `idR` (and optional side-compare on `idH`)
   within the physical track under the head, like the real FDC.
 - A sector slot is addressed by (physical track, position in the
   track's ID list), not by sector number. All existing
@@ -73,8 +73,8 @@ Accept a D88 image for a channel when:
   different C/H is physically possible but ambiguous for search;
   reject duplicates to keep behavior deterministic, or keep the
   first match in physical order like the real search would find.
-  Decision: keep physical order and match the first, do not
-  reject).
+  Decision: retain physical order and match the first eligible
+  ID encountered, do not reject).
 - C/H in ID fields may differ from the physical track position.
 - Density byte is per sector as today (bit 6 = FM). Mixed density
   within a track is accepted in the image; with hardware control,
@@ -103,10 +103,9 @@ limitation, not a policy restriction.
   field (C/H/R/N) and following data field, whatever the sector
   size (128/256/512/1024) and count, instead of requiring the
   current uniform geometry.
-- Validate: unique R within the track (first-match rule above
-  applies to search, but a format stream with duplicate R is
-  accepted and recorded as-is), total capacity fits the track at
-  the current DDEN density, data field lengths match N.
+- Validate: total capacity fits the track at the current DDEN
+  density, data field lengths match N. Duplicate IDs can be stored
+  in D77/D88 and are searched in physical order.
 - Replace the physical track's sector list with the formatted set;
   replace only those records in the D88 container and adjust the
   track table and cached sector offsets (GEOM-1).
@@ -122,7 +121,7 @@ limitation, not a policy restriction.
   track's physical ID list divided by the track's sector count,
   replacing `sector-1 / sectorsPerTrack`.
 - Bitrate from the sector's recorded density (hardware mode) as
-  today; legacy mode derives it from density instead of the
+  today; legacy mode derives it from recorded density instead of the
   track-0 special case.
 - Multi-sector continuation: next sector is R+1 searched on the
   same track; continuation ends when R+1 is absent (Record Not
@@ -134,7 +133,8 @@ limitation, not a policy restriction.
 
 - Existing uniform images (2D, native 2HD 26x256 with FM boot
   track, 8x1024 2HD, compact raw) load into the same model with
-  one geometry per track; behavior and timing are unchanged.
+  one geometry per track. Padded 26x256 RAW uses MFM timing even
+  on the boot side; compact RAW retains the FM boot side.
 - D88 write-back preserves record order, IDs, density, deleted
   marks and status bytes per sector as today.
 - Save/restore of medium state, if any, must include per-track
@@ -143,9 +143,10 @@ limitation, not a policy restriction.
 ## Risks / open points
 
 - Padded raw storage grows (max ~9.6 MB/drive). Acceptable.
-- Duplicate R on one track: first physical match wins; WRITE
-  SECTOR updates that record only. Real hardware behaves the
-  same way (search stops at the first matching ID).
+- Duplicate R on one track: the first eligible record encountered
+  wins; timed search uses rotational phase and initial Fast sector
+  commands use file order.
+  WRITE SECTOR updates that physical record only.
 - Sector sizes above 1024 (N>=4) exist on some systems but not
   FM-11 media; the MB8877A could transfer them. Accepting N=4
   (2048) is possible with slotSize 2048; capacity check will
@@ -212,3 +213,44 @@ behavior separately.
   tracks in unsorted file order; preservation of opaque metadata and
   padding, relocated subsequent sector writes and failed writer
   rollback; D77/D88 mounting and remounting at an exact RAW size.
+
+## GEOM-2: controller search and density
+
+- Type II searches the physical head position in strict/timed mode,
+  matching the ID C byte to the Track Register and R to the Sector
+  Register. The side latch selects the physical surface, while the
+  command's optional side compare checks the recorded H. Legacy Fast
+  retains the requested cylinder as the head position. Missing or
+  CRC-invalid ID fields and incompatible density are skipped; a later
+  eligible duplicate can match. ID CRC in search failure is derived
+  from individual readable-density slots rather than the density of R=1.
+- Timed searches choose by physical slot phase and retain the chosen
+  slot through the data phase (length, CRC, address mark, data and write
+  offset). Initial Fast sector commands choose the first eligible slot
+  in file order; existing clocked multi-record continuation uses phase.
+  READ ADDRESS walks eligible physical slots in Timed and strict Fast,
+  including duplicates; legacy Fast retains its non-advancing spindle.
+  It returns actual CHRN and density-specific computed CRC (MFM A1 sync
+  bytes included even in legacy mode), and copies ID C to the Sector
+  Register. Type I VERIFY compares recorded C to the Track Register.
+- READ TRACK uses each slot's own metadata, not an R lookup. The
+  synthetic track uses the selected density (legacy standard-FDC mode
+  uses the first recorded slot's density), and shortens optional
+  synthesized gaps/index field as necessary to fit a revolution,
+  without truncating ID or data fields. Gap timing remains synthetic;
+  D77/D88 does not store original flux or gap lengths.
+- Capacity uses MFM byte-time equivalents (FM consumes twice the
+  time per decoded byte), including minimum modeled ID/data overhead
+  of 62 MFM or 47 FM bytes per sector. This is a conservative estimate,
+  not flux-level validation. DDEN selects the new density for WRITE
+  TRACK independently of the old D77/D88 IDs; RAW retains its fixed
+  geometry/density constraints. Legacy mode uses the existing track
+  density, defaulting to MFM for an empty track.
+- 6809 Fast DMA on the Mini-FDC now uses the matched slot's actual
+  data length instead of a fixed 256 bytes. Standard-FDC Fast DMA
+  also uses the selected slot's length and completion status.
+  The 8088 and timed adapters use the shared FIFO search.
+- Tests cover duplicate IDs with different C/H/N/density, READ
+  ADDRESS/READ TRACK, timed selection and FIFO consistency, density
+  specific CRC failure, mixed-density capacity and changing D88
+  density, and 128/512-byte DMA on both CPU adapters in Fast/Timed.
