@@ -17,6 +17,12 @@ head    equ     $9009
 tail    equ     $900a
 shadow  equ     $900b
 fifo    equ     $9100
+* Foreground-only overlays: PAINT, block/editor, SYMBOL.
+* A non-64h request abandons block continuation before reusing slots.
+* Composite GET uses ANK/font temporaries during a live block transfer.
+* Reserve the five shared SYMBOL fields above the block range.
+* Font and common graphics temporaries may be nested; keep separate.
+fore_scratch equ $9062
 gpattern equ    $9180      * rotating line mask, zero bits transparent
 gstyled equ     $9182      * 15h shape 3/4
 fastleft equ    $9183
@@ -44,28 +50,28 @@ line_cache_valid equ $91a1 * generated draw kernel is initialized
 line_cache_mask equ $91a2  * active planes (page independent)
 line_cache_color equ $91a3
 line_cache_mode equ $91a4
-blk_tailn equ $91a5       * number of valid bits in last row byte
-blk_resn equ $91a6        * reservoir bit count (0..15)
-blk_unitn equ $91a7       * current row unit width
-blk_predn equ $91a8       * selected-color predicate count
+blk_tailn equ fore_scratch+$2c       * number of valid bits in last row byte
+blk_resn equ fore_scratch+$2d        * reservoir bit count (0..15)
+blk_unitn equ fore_scratch+$2e       * current row unit width
+blk_predn equ fore_scratch+$2f       * selected-color predicate count
 lineydelta equ  $91a9
 gline2 equ      $91ab      * 36h inclusive connected radial line
-paintrowkey equ $91ac
-paintrowbase equ $91ae
-paintpredend equ $91b0
-paintpred equ   $91b2      * up to eight triples, ends at 91c9
-painttilebase equ $91ca
-painttileend equ $91cc
-painttilemask equ $91ce
-painttileold equ $91cf
-symfast equ     $91d0
-symshift equ    $91d1
-symtail equ     $91d2
-symaddr equ     $91d3
-symrows equ     $91d5
-symrun equ      $91d7
-symlimit equ    $91d9
-symfastend equ  $91db
+paintrowkey equ fore_scratch+$1e
+paintrowbase equ fore_scratch+$20
+paintpredend equ fore_scratch+$22
+paintpred equ   fore_scratch+$24      * up to eight triples, 24 bytes
+painttilebase equ fore_scratch+$3c
+painttileend equ fore_scratch+$3e
+painttilemask equ fore_scratch+$40
+painttileold equ fore_scratch+$41
+symfast equ     fore_scratch+$2b
+symshift equ    fore_scratch+$2c
+symtail equ     fore_scratch+$2d
+symaddr equ     fore_scratch+$2e
+symrows equ     fore_scratch+$30
+symrun equ      fore_scratch+$32
+symlimit equ    fore_scratch+$34
+symfastend equ  fore_scratch+$36
 page_starts equ $91dc      * four 16-bit graphics origins, reset to zero
 timer_state equ $91e4      * 17-byte stock 3Dh/3Eh state layout
 timer_lock equ $91f5       * FF during foreground snapshot/update
@@ -204,87 +210,88 @@ paintindex equ  $907b
 painttile_ptr equ $907c
 paintwrite equ  $907e     * solid write control / tile edge mask
 painttile_changed equ $907f
-blk_kind equ    $9080       * 1 GET, 2 PUT, 0 idle
-blk_mask equ    $9081
-blk_plane equ   $9082
-blk_select equ  $9083
-blk_width equ   $9084
-blk_cols equ    $9085
-blk_height equ  $9086
-blk_rows equ    $9088
-blk_base equ    $908a
-blk_row equ     $908c
-blk_addr equ    $908e
-blk_ptr equ     $9090
-blk_count equ   $9092
-blk_mode equ    $9093
-blk_data equ    $9094
-blk_shift equ   $9095
-blk_tail equ    $9096
-blk_valid equ   $9097
-blk_bits equ    $9098
-blk_temp equ    $9099
-blk_old equ     $909a
-blk_part equ    $909b
-blk_keep equ    $909c
-blk_format equ  $909d       * 0 planar, 1 color-selection bitmap
-blk_colors equ  $909e       * GET color-set bitmap / PUT color
-blk_op equ      $909f       * original mask PUT operation
-blk_source equ  $90a0
-blk_p0 equ      $90a1
-blk_p1 equ      $90a2
-blk_p2 equ      $90a3
-blk_match equ   $90a4
-blk_result equ  $90a5
-blk_index equ   $90a6
-blk_resword equ $90a7     * independent two-byte stream reservoir
-blk_rowbyte equ $90a9
-blk_rown equ    $90aa
-blk_wire equ    $90ab
-blk_wiren equ   $90ac
-symptr equ      $90ad
-symcount equ    $90af
-symx equ        $90b0
-symy equ        $90b2
-symrow equ      $90b4
-symglyph equ    $90b6
-symbitn equ     $90b8
-symtype equ     $90b9
-symwidth equ    $90ba
-symheight equ   $90bb
-symfont equ     $90bc
-symstep equ     $90be
-symflags equ    $90bf
-symsx equ       $90c0
-symsy equ       $90c1
-symdx equ       $90c2
-symdy equ       $90c4
-symrx equ       $90c6
-symry equ       $90c8
-sympx equ       $90ca
-sympy equ       $90cc
-symrepX equ     $90ce
-symrepY equ     $90cf
-symrowidx equ   $90d0
-symadvx equ     $90d2
-symadvy equ     $90d4
-symrowbyte equ  $90d6
-symdouble equ   $90d7
-extflag equ     $90d8
-extptr equ      $90d9
-extsave equ     $90db       * AFE1,AFE3,AFE8,AFE9
-extbuf equ      $90df       * 32 bytes, ends at 90fe
+blk_kind equ    $90a4       * 1 GET, 2 PUT, 0 idle
+blk_mask equ    fore_scratch+$00
+blk_plane equ   fore_scratch+$01
+blk_select equ  fore_scratch+$02
+blk_width equ   fore_scratch+$03
+blk_cols equ    fore_scratch+$04
+blk_height equ  fore_scratch+$05
+blk_rows equ    fore_scratch+$07
+blk_base equ    fore_scratch+$09
+blk_row equ     fore_scratch+$0b
+blk_addr equ    fore_scratch+$0d
+blk_ptr equ     fore_scratch+$0f
+blk_count equ   fore_scratch+$11
+blk_mode equ    fore_scratch+$12
+blk_data equ    fore_scratch+$13
+blk_shift equ   fore_scratch+$14
+blk_tail equ    fore_scratch+$15
+blk_valid equ   fore_scratch+$16
+blk_bits equ    fore_scratch+$17
+blk_temp equ    fore_scratch+$18
+blk_old equ     fore_scratch+$19
+blk_part equ    fore_scratch+$1a
+blk_keep equ    fore_scratch+$1b
+blk_format equ  fore_scratch+$1c       * 0 planar, 1 color-selection bitmap
+blk_colors equ  fore_scratch+$1d       * GET color-set bitmap / PUT color
+blk_op equ      fore_scratch+$1e       * original mask PUT operation
+blk_source equ  fore_scratch+$1f
+blk_p0 equ      fore_scratch+$20
+blk_p1 equ      fore_scratch+$21
+blk_p2 equ      fore_scratch+$22
+blk_match equ   fore_scratch+$23
+blk_result equ  fore_scratch+$24
+blk_index equ   fore_scratch+$25
+blk_resword equ fore_scratch+$26     * independent two-byte stream reservoir
+blk_rowbyte equ fore_scratch+$28
+blk_rown equ    fore_scratch+$29
+blk_wire equ    fore_scratch+$2a
+blk_wiren equ   fore_scratch+$2b
+symptr equ      fore_scratch+$00
+symcount equ    fore_scratch+$02
+symx equ        fore_scratch+$03
+symy equ        fore_scratch+$05
+symrow equ      fore_scratch+$37
+symglyph equ    fore_scratch+$39
+symbitn equ     fore_scratch+$0b
+symtype equ     fore_scratch+$0c
+symwidth equ    fore_scratch+$0d
+symheight equ   fore_scratch+$0e
+symfont equ     fore_scratch+$3b
+symstep equ     fore_scratch+$3d
+symflags equ    fore_scratch+$3e
+symsx equ       fore_scratch+$13
+symsy equ       fore_scratch+$14
+symdx equ       fore_scratch+$15
+symdy equ       fore_scratch+$17
+symrx equ       fore_scratch+$19
+symry equ       fore_scratch+$1b
+sympx equ       fore_scratch+$1d
+sympy equ       fore_scratch+$1f
+symrepX equ     fore_scratch+$21
+symrepY equ     fore_scratch+$22
+symrowidx equ   fore_scratch+$23
+symadvx equ     fore_scratch+$25
+symadvy equ     fore_scratch+$27
+symrowbyte equ  fore_scratch+$29
+symdouble equ   fore_scratch+$2a
+extflag equ     $90a5
+extptr equ      $90a6
+extsave equ     $90a8       * AFE1,AFE3,AFE8,AFE9
+extbuf equ      $90ac       * 32 bytes, ends at 90cb
 * RAM-5 private RAM layout. All limits are exclusive.
-* 9000..91FF DP, raw FIFO, graphics/timer scratch
-* 9200..92E1 persistent PF / console state
-* 92E2..92FF free
-* 9300..94FF executable drawing workspace (persistent kernel cache)
+* 9000..91FF DP, raw FIFO, graphics/timer scratch (sparse)
+* 90CC..90FF, 91A5..91A8, 91AC..91DB free
+* 9200..92F3 persistent PF / console state; 92F4..92FF free
+* 9300..9327 executable drawing workspace (37 bytes + 3-byte pad)
+* 9328..94FF unassigned; retain current shared workspace until SUBOPT-3
 * 9500..9DFF shared foreground workspace (2304 bytes)
 * 9E00..9E0F S-stack guard, 9E10..9F5F descending S stack
 * 9F60..9F7F reserved; 9F80..9FFF shared mailbox
 draw_ram equ    $9300
-draw_ram_end equ $9500
-* Three 12-byte plane fragments plus RTS; rest reserved.
+draw_ram_end equ draw_ram+40
+* Three 12-byte plane fragments plus RTS; three-byte alignment pad.
 draw_code_end equ draw_ram+37
 * Mutually exclusive foreground users. Dispatch abandons pending
 * block state on a non-64h command. Neither interrupt handler
@@ -309,6 +316,32 @@ stack_guard equ $9e00
 stack_bottom equ $9e10
 stack_top equ   $9f60
 stack_guard_word equ $a55a
+* The largest overlay is PAINT (66 bytes).  Keep the discriminator
+* outside it, even when an unrelated command is dispatched.
+        ifne    painttileold+1-fore_scratch-66
+        error   "PAINT overlay size"
+        endc
+        ifgt    blk_predn+1-blk_kind
+        error   "Block overlay exceeds foreground scratch"
+        endc
+        ifgt    blk_predn+1-symrow
+        error   "Composite GET must not alias its ANK font fields"
+        endc
+        ifgt    symflags+1-blk_kind
+        error   "Composite font fields exceed foreground scratch"
+        endc
+        ifgt    symfastend+1-blk_kind
+        error   "SYMBOL overlay exceeds foreground scratch"
+        endc
+        ifne    blk_kind-fore_scratch-66
+        error   "Continuation discriminator must not alias scratch"
+        endc
+        ifgt    extbuf+32-$90cc
+        error   "Font scratch overlaps free DP"
+        endc
+        ifgt    draw_code_end-draw_ram_end
+        error   "Generated kernel exceeds allocation"
+        endc
         setdp   $90
 
 reset
