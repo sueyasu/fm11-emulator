@@ -809,7 +809,7 @@
     {
       "id": "SUBOPT-4",
       "title": "Relocate private RAM and verify external program coexistence",
-      "status": "awaiting_user_validation",
+      "status": "completed",
       "depends_on": [
         "SUBOPT-3"
       ],
@@ -971,7 +971,7 @@
             "result": "pass: reaches NitrOS-9 Level 2 banner and Time ? prompt; uploaded code executes at $90C0..$9508. Keyboard input to the shell was not verified headlessly (host key injection did not reach the guest in the deterministic harness, with stock ROM either); awaiting user GUI validation."
           }
         ],
-        "manual_validation": "Await user validation: third-party interactive shell input/scrolling and repeated guest calls in the GUI, plus OS/demo regression. Do not advance to SUBOPT-5 until user validation.",
+        "manual_validation": "User confirmed 2026-12-28: third-party NitrOS-9 boots and operates; F-BASIC demo graphics are clean after moving fast-rectangle state out of text VRAM row 24 ($8F00 -> $9900, 9aef364); with the sub CPU set to HD6309 (bundled ROM auto-selects display6309.bin) the various OSes operate without problems.",
         "remaining_issues": [
           "HD6309 native mode is retained. An apparent third-party stall in native mode was a deterministic-scheduler deadlock: when the main CPU entered CWAI, display time stopped advancing and froze the guest call mid-stream. Machine::executeOne now advances deterministic time while the main CPU waits, and native mode reaches the Time ? prompt headlessly.",
           "pf_table is no longer 16-byte aligned ($9B4C); PF slot rounding/comparison now compute relative to pf_table.",
