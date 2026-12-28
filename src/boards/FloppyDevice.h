@@ -1145,8 +1145,8 @@ public:
                 rec.status=disk.sectorStatus[idx];
                 rec.d88Offset=disk.offsets[idx];
                 const std::size_t pos=idx*disk.slotSize;
-                rec.data.assign(disk.raw.begin()+pos,
-                                disk.raw.begin()+pos+rec.length);
+                rec.data.resize(rec.length);
+                std::copy_n(disk.raw.begin()+pos,rec.length,rec.data.begin());
                 perTrack[t].push_back(std::move(rec));
             }
         return perTrack;
@@ -1213,8 +1213,8 @@ public:
                 if(rec.length>d88.size()-cursor)
                     throw std::invalid_argument("D88 sector data is truncated");
                 rec.d88Offset=cursor;
-                rec.data.assign(d88.begin()+cursor,
-                                d88.begin()+cursor+rec.length);
+                rec.data.resize(rec.length);
+                std::copy_n(d88.begin()+cursor,rec.length,rec.data.begin());
                 cursor+=rec.length;
                 perTrack[trackIndex].push_back(std::move(rec));
             }
@@ -1275,8 +1275,8 @@ public:
             rec.c=c;rec.h=h;rec.r=r;rec.n=n;rec.length=size;
             rec.mfm=formatMfm;
             rec.deleted=stream[mark]!=0xfb;
-            rec.data.assign(stream.begin()+mark+1,
-                            stream.begin()+mark+1+size);
+            rec.data.resize(size);
+            std::copy_n(stream.begin()+mark+1,size,rec.data.begin());
             if(hardwareControl_) {
                 bool bad=false;
                 for(auto& byte:rec.data) {
@@ -1302,7 +1302,8 @@ public:
         if(!disk.d88.empty()) {
             // Regenerate the whole container from per-track records:
             // reformatting may change sizes and all track offsets.
-            newD88.assign(disk.d88.begin(),disk.d88.begin()+0x2b0);
+            newD88.resize(0x2b0);
+            std::copy_n(disk.d88.begin(),0x2b0,newD88.begin());
             auto put16=[&](std::size_t off,unsigned val) {
                 newD88[off]=BYTE(val);newD88[off+1]=BYTE(val>>8);
             };
