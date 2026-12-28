@@ -282,7 +282,7 @@ void Main8088Bus::floppyCommand(BYTE command,unsigned channel)
                     floppy_->transferError(channel,0x04);
             } else {
                 floppy_->transferError(channel,BYTE(0x04 |
-                    (address?floppy_->transferResultStatus(channel):readTrack?0:floppy_->sectorReadStatus(channel,track,side,sector,drive))));
+                    floppy_->transferResultStatus(channel)));
             }
         }
         accumulated|=BYTE(floppy_->transferStatus(channel)&0x04);
