@@ -22,8 +22,8 @@
       "hd6309": 312
     }
   },
-  "status": "in_progress",
-  "next_step": "SUBOPT-5",
+  "status": "completed",
+  "next_step": "none",
   "status_values": [
     "planned",
     "in_progress",
@@ -984,7 +984,7 @@
     {
       "id": "SUBOPT-5",
       "title": "Full compatibility and performance qualification",
-      "status": "awaiting_user_validation",
+      "status": "completed",
       "depends_on": [
         "SUBOPT-4"
       ],
@@ -1106,7 +1106,7 @@
           "Interactive matrix (Fujitsu OS-9, CP/M-86 Japanese, MS-DOS Japanese, F-BASIC86, FM-JWP, FUZIX, light pen, strict/Fast/Timed modes) beyond the user's OS checks",
           "Real-hardware behavior and arbitrary guest-program compatibility beyond the tested guest intervals"
         ],
-        "merge": "Not merged; awaiting user direction."
+        "merge": "Merged to main via PR #3, merge commit 7d2cbfd (2026-12-28, user directed)."
       }
     }
   ],
