@@ -6,7 +6,7 @@
 ;                 bit 7=0 enables MDC HDD, bit 4=0 enables bubble, bit 3=0 enables ROM.
 ; Priority: HDD -> 2HD -> 2D -> bubble -> ROM. ROM8 executes at F000:0000.
 ; 2D IPL: T0/H0/S1..S2 (2 x 256 bytes), physical 07C00h.
-; 2HD IPL: T0/H0/S1..S4 (4 x 128 bytes), physical 07C00h.
+; 2HD IPL: T0/H0/S1..S4 (FM or MFM, actual sector lengths), physical 07C00h.
 ; HDD IPL: LBA0..1 (2 x 256 bytes), physical 07C00h.
 ; Disk IPLs enter at CS:IP = 07C0:0000.
 ; No destructive RAM test; clear detected RAM at boot.
@@ -237,9 +237,10 @@ enter_2d:
     mov byte [0x0f82],2
     mov word [0x0f88],0x0009
     mov word [0x0f8c],0x0006
+    mov word [0x0fc2],512
+    mov byte [0x0fcb],0
 floppy_vectors:
     mov byte [0x0f83],10
-    mov word [0x0fc2],512
     mov word [0x0fc4],BOOT_SEG
     mov al,[0x0f82]
     mov [0x0fc7],al
@@ -751,7 +752,8 @@ boot2d:
     stc
     ret
 
-; Selected 2HD drive special boot track: four 128-byte FM sectors.
+; Selected 2HD drive: start in FM, retry in MFM on a density-related
+; read error. Four sectors are loaded at consecutive actual DMA addresses.
 boot2hd:
     mov dx,0xFD36
     in al,dx
@@ -766,6 +768,7 @@ boot2hd:
     xor al,al
     mov dx,0xFD34
     out dx,al
+    mov [0x0fcb],al              ; density of the IPL parameter block
     mov dx,0xFD30
     call fdc_restore
     jc .error
@@ -774,7 +777,7 @@ boot2hd:
 .next:
     mov dx,DMA_ADDR+2
     mov ax,1                     ; channel 1
-    mov cx,128
+    mov cx,128                   ; floppy DMA setup uses FFFFh, not CX
     call dma_read_setup
     mov dx,0xFD32
     mov ax,bp
@@ -782,17 +785,46 @@ boot2hd:
     mov dx,0xFD30
     mov al,0x80
     out dx,al
-    call fdc_read_wait
-    mov al,5                     ; mask the selected channel on return
+    call fdc_wait_intrq
+    jc .abort                    ; timeout: do not retry
+    in al,dx
+    mov ah,al
+    mov al,5
     out DMA_MASK,al
-    jc .error
-    ; The count is FFFFh minus bytes transferred, not terminal count.
-    add bx,128
+    test ah,ah
+    jnz .read_error
+    ; The masked DMA address points immediately after the data received.
+    out DMA_FF,al
+    mov dx,DMA_ADDR+2
+    in al,dx
+    mov ah,al
+    in al,dx
+    xchg al,ah
+    cmp ax,bx
+    jbe .error                   ; reject a zero-length or wrapped transfer
+    mov bx,ax
     inc bp
     cmp bp,5
     jb .next
+    sub bx,BOOT_ADDR
+    mov [0x0fc2],bx              ; actual total IPL length
     clc
     ret
+.read_error:
+    test ah,0x84                 ; not ready / lost data
+    jnz .abort
+    test ah,0x18                 ; RNF / CRC: try the alternate density
+    jz .abort
+    cmp byte [0x0fcb],0
+    jne .abort
+    mov byte [0x0fcb],1
+    mov dx,0xfd34
+    mov al,0x40
+    out dx,al
+    jmp .next
+.abort:
+    mov al,5
+    out DMA_MASK,al
 .error:
     stc
     ret

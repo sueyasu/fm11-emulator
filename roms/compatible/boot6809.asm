@@ -1,7 +1,7 @@
 * FM-11 MC6809 / HD6309 compatible reset ROM, independent MIT implementation.
 * ROM $5000-$5FFF; final word is copied to reset vector $FFFE.
 * Boot DIP FD23 active low: HDD (7), 2HD (6), 2D (5), bubble (4), ROM (3), drive (1:0).
-* Load 512-byte disk/ROM IPL or 1024-byte bubble IPL to $0400.
+* Load disk/ROM/bubble IPL to $0400; 2HD reads four variable-size sectors.
 * No destructive memory test.
         org     $5000
 * Stable stock-ROM entry addresses, not copies of stock ROM code.
@@ -512,7 +512,7 @@ hd_presence_test
 read_2hd
         clr     >$FD51
         stx     >$FD44
-        ldd     #128
+        ldd     #1024          * maximum transfer; FDC ends at sector boundary
         std     >$FD46
         lda     #4
         sta     >$FD51
@@ -520,34 +520,39 @@ read_2hd
         sta     ,y
         lbsr    boot_fdc_timer_start
 wait_2hd
-        lda     >$FD51
-        bita    #$40
-        bne     fail_2hd
-        bita    #$80
-        bne     done_2hd
+* A short sector leaves the 6844 B/R flag set, not an error.
         lda     ,y
-        bita    #$9C
-        bne     fail_2hd
-        lbsr    boot_fdc_timer_poll
-        bcc     wait_2hd
-        bra     fail_2hd
-done_2hd
-* DMA TC precedes FDC command completion in rotational timing mode.
-finish_2hd
-        lda     ,y
-        bita    #$9C
-        bne     fail_2hd
         bita    #1
         beq     complete_2hd
         lbsr    boot_fdc_timer_poll
-        bcc     finish_2hd
+        bcc     wait_2hd
         bra     fail_2hd
 complete_2hd
+        bita    #$9C
+        bne     retry_2hd
         clr     >$FD51
-        leax    128,x
-        cmpx    #$0600
+        ldd     #1024
+        subd    >$FD46         * advance by actual bytes, not a fixed size
+        beq     fail_2hd
+        leax    d,x
+        lda     >$FD32
+        cmpa    #4
         beq     ok_2hd
         inc     >$FD32
+        bra     read_2hd
+retry_2hd
+* A missing ID or CRC error may be the wrong recording density. Retry
+* that sector in MFM once; keep MFM for subsequent reads. Do not extend
+* the hardware timeout or retry a not-ready/lost-data failure.
+        bita    #$84
+        bne     fail_2hd
+        bita    #$18
+        beq     fail_2hd
+        lda     >$FD34
+        bita    #$40
+        bne     fail_2hd
+        ora     #$40
+        sta     >$FD34
         bra     read_2hd
 ok_2hd
         lbsr    floppy_dma_handoff

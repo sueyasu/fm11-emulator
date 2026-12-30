@@ -26,29 +26,31 @@ Bytes make2d() {
     for(unsigned i=2;i<512;++i)bytes[i]=BYTE(i^0x5a);
     return bytes;
 }
-Bytes make2hdD88() {
-    // Native FM-11 boot track: 26*128 FM; subsequent tracks 26*256 MFM.
+Bytes make2hdD88(unsigned iplSectorSize=128) {
+    // Native mixed FM/MFM format, or a uniform MFM disk of the selected size.
+    const unsigned dataSize=iplSectorSize==128?256:iplSectorSize;
+    const unsigned sectors=dataSize==1024?8:dataSize==512?15:26;
     Bytes out(0x2b0);
     out[0x1b]=0x20;
     unsigned cursor=0x2b0;
     for(unsigned t=0;t<77*2;++t) {
         le32(out,0x20+t*4,cursor);
-        for(unsigned sec=1;sec<=26;++sec) {
-            const unsigned n=t==0?0:1;
-            const unsigned len=t==0?128:256;
+        for(unsigned sec=1;sec<=sectors;++sec) {
+            const unsigned len=t==0?iplSectorSize:dataSize;
+            const unsigned n=len==128?0:len==256?1:len==512?2:3;
             out.resize(cursor+16+len);
             out[cursor]=BYTE(t/2);
             out[cursor+1]=BYTE(t%2);
             out[cursor+2]=BYTE(sec);
             out[cursor+3]=BYTE(n);
-            le16(out,cursor+4,26);
-            out[cursor+6]=BYTE(t==0?0x40:0); // D88 FM/MFM flag
+            le16(out,cursor+4,sectors);
+            out[cursor+6]=BYTE(t==0 && iplSectorSize==128?0x40:0); // D88 FM/MFM flag
             le16(out,cursor+14,len);
             if(t==0 && sec<=4) {
                 for(unsigned i=0;i<len;++i) {
-                    const unsigned offset=(sec-1)*128+i;
+                    const unsigned offset=(sec-1)*len+i;
                     out[cursor+16+i]=offset==0?0x20:
-                        offset==1?0xfe:BYTE(offset^0x3c);
+                        offset==1?0xfe:BYTE(offset^0x3c^(iplSectorSize==128?0:offset>>8));
                 }
             }
             cursor+=16+len;
@@ -197,7 +199,8 @@ bool legacyFloppy(const Main6809Board::BootRomImage& rom,bool hd,bool timed,bool
     return false;
 }
 bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
-          unsigned media,unsigned caseNumber,unsigned installed=0,bool timed=false,bool strict=false,unsigned clockHz=2000000) {
+          unsigned media,unsigned caseNumber,unsigned installed=0,bool timed=false,bool strict=false,unsigned clockHz=2000000,
+          unsigned iplSectorSize=128) {
     Machine machine;
     auto board=std::make_unique<Main6809Board>(cpuType);
     auto* card=board.get();
@@ -208,7 +211,7 @@ bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
     if(!installed)installed=1u<<media;
     const unsigned drive=(~dipsw)&3u;
     if(installed&1)machine.systemBoard().floppyDevice()->load2d(make2d(),drive);
-    if(installed&2)machine.systemBoard().floppyDevice()->loadD882hd(make2hdD88(),drive);
+    if(installed&2)machine.systemBoard().floppyDevice()->loadD882hd(make2hdD88(iplSectorSize),drive);
     if(installed&4)machine.systemBoard().hddDevice()->load(makeHdd(drive),drive);
     // Mount competing HDDs with distinct IPL contents; never alias unit 0.
     if(installed&8)for(unsigned u=0;u<4;++u)
@@ -290,9 +293,10 @@ bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
             if(card->readCpu(0x0400)!=0x20 ||
                card->readCpu(0x0401)!=0xfe)break;
             bool payloadOkay=true;
-            for(unsigned j=2;j<512;++j) {
+            const unsigned iplBytes=media==1?4*iplSectorSize:512;
+            for(unsigned j=2;j<iplBytes;++j) {
                 const BYTE expected=media==0?BYTE(j^0x5a):
-                    media==1?BYTE(j^0x3c):BYTE(j^0xa5^drive);
+                    media==1?BYTE(j^0x3c^(iplSectorSize==128?0:j>>8)):BYTE(j^0xa5^drive);
                 if(card->readCpu(0x0400+j)!=expected) {
                     payloadOkay=false;break;
                 }
@@ -309,6 +313,10 @@ bool boot(const Main6809Board::BootRomImage& rom,CpuType cpuType,unsigned dipsw,
                    machine.systemBoard().ptmDevice()->channels[2].latch!=0xffff ||
                    !handoff || chars!=expectedChars.size() || machine.systemBoard().displayControl()!=0xf3) {
                     std::cerr<<"Boot IPL reached without stock FDA0=F3h display setup\n";
+                    return false;
+                }
+                if(media==1 && strict && bool(card->readCpu(0xfd34)&0x40)!=(iplSectorSize!=128)) {
+                    std::cerr<<"Incorrect IPL recording density\n";
                     return false;
                 }
                 if(media<2 && !floppyDmaHandoff(*card)) {
@@ -457,6 +465,9 @@ int main(int argc,char** argv) {
         // the old FFFF-loop timed out before the 300ms motor spin-up.
         if(!boot(rom,cpu,0xdf,0,++count,1,true,true,16000000))return 10+count;
         if(!boot(rom,cpu,0xbe,1,++count,2,true,true,16000000))return 10+count;
+        for(bool timed:{false,true})for(unsigned size:{256u,512u,1024u}) {
+            if(!boot(rom,cpu,0xbf,1,++count,2,timed,true,2000000,size))return 10+count;
+        }
         for(BYTE dip:{BYTE(0xdf),BYTE(0xbf),BYTE(0x7f),BYTE(0x1c),BYTE(0xff)})
             if(!failedBootWait(rom,cpu,dip))return 7;
         if(!boot(rom,cpu,0xdf,0,++count))return 10+count; // 2D only
