@@ -694,7 +694,7 @@ int main(int argc,char** argv) {
                 throw std::invalid_argument(
                     "DIPSW.serial_mode=sync is unsupported on physical termios ports");
             serial=std::make_unique<SerialBackend>(
-                config.serial0,config.dipSerialBaudSwitches,false,
+                config.serial0,config.dipSerialBaudSwitches,
                 config.serialRtsCts,
                 config.dipSerialCd==MachineConfig::SerialCd::CdAndDsr);
             if(serial->enabled())

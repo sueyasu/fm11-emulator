@@ -1,6 +1,7 @@
 #include "Machine.h"
 #include "Main6809Board.h"
 #include "Main8088Board.h"
+#include "Fm11SerialClock.h"
 #include <cstdint>
 #include <memory>
 #include <chrono>
@@ -79,6 +80,23 @@ static int run(CpuType cpuType)
     if(!uart->rxReady() || uart->readData()!='S')return 11;
     machine.reset();
     if(uart->baudRate()!=1000 || uart->rxReady())return 12;
+    // DIP=4 selects a 307200 Hz external clock. Verify the same board
+    // clock survives machine reset and mode-dependent Rx IRQ timing.
+    uart->setExternalClockHz(Fm11SerialClock::asyncClockHz(4));
+    machine.reset();
+    if(uart->externalClockHz()!=307200)return 15;
+    for(const unsigned mode:{0x4eu,0x4fu}) {
+        const auto frameNs=mode==0x4e?520834u:2083334u;
+        uart->writeCommand(mode);
+        uart->writeCommand(0x04);
+        uart->receive('D');
+        machine.advanceTimeNanoseconds(frameNs-1);
+        if(uart->rxReady() || uart->irqRequest())return 16;
+        machine.advanceTimeNanoseconds(1);
+        if(!uart->rxReady() || !uart->irqRequest() ||
+           uart->readData()!='D')return 17;
+        uart->writeCommand(0x40);
+    }
     machine.setSerialClockBaud(0);
     if(uart->baudRate()!=0)return 13;
     uart->writeCommand(0x4e);

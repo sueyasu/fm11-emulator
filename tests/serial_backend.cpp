@@ -135,12 +135,14 @@ int main() {
         try {(void)SerialBackend::lineControlFlags(mode);return 23;}
         catch(const std::runtime_error&) {}
     }
-    // Verify all defined asynchronous DIP baud rates through a PTY. Only
-    // baud and 8-bit stop flags are asserted using tcgetattr() here.
-    struct BaudCase {unsigned dip;speed_t speed;};
+    // Verify both 8251 divider columns through the physical TTY path.
+    // The initial mode is x16; a guest internal reset and mode word
+    // must reconfigure both termios speeds, without changing DIP.
+    struct BaudCase {unsigned dip;speed_t speed64,speed16;};
     for(const BaudCase rate:std::initializer_list<BaudCase>{
-        {8u,B75},{9u,B150},{0u,B300},{1u,B600},{2u,B1200},
-        {3u,B2400},{4u,B4800},{5u,B9600}
+        {8u,B75,B300},{9u,B150,B600},{0u,B300,B1200},{1u,B600,B2400},
+        {2u,B1200,B4800},{3u,B2400,B9600},{4u,B4800,B19200},
+        {5u,B9600,B38400} // x16 is derived, not a documented switch rate
     }) {
         const int m=posix_openpt(O_RDWR|O_NOCTTY|O_NONBLOCK);
         if(m<0 || grantpt(m)!=0 || unlockpt(m)!=0)return 24;
@@ -148,42 +150,26 @@ int main() {
         if(!path)return 25;
         {
             SerialBackend backend(path,rate.dip);
-            termios t{};
             const int fd=open(path,O_RDWR|O_NOCTTY|O_NONBLOCK);
             if(fd<0)return 26;
-            const bool valid=tcgetattr(fd,&t)==0 &&
-                             cfgetispeed(&t)==rate.speed &&
-                             cfgetospeed(&t)==rate.speed;
+            auto valid=[&](speed_t speed) {
+                termios t{};
+                return tcgetattr(fd,&t)==0 &&
+                       cfgetispeed(&t)==speed && cfgetospeed(&t)==speed;
+            };
+            if(!valid(rate.speed16))return 27;
+            Usart8251 guest;
+            guest.reset();guest.writeCommand(0x4f);guest.writeCommand(0x05);
+            backend.synchronize(guest);
+            if(!valid(rate.speed64))return 35;
+            guest.writeCommand(0x40);
+            guest.writeCommand(0x4e);guest.writeCommand(0x05);
+            backend.synchronize(guest);
+            if(!valid(rate.speed16))return 36;
             close(fd);
-            if(!valid)return 27;
         }
         close(m);
     }
-    // With SW4..8=4, the oscillator is 76800Hz. x16 -> 4800 and
-    // x64 -> 1200; POSIX baud tracks the guest's 8251 mode word.
-    const int divisorMaster=posix_openpt(O_RDWR|O_NOCTTY|O_NONBLOCK);
-    if(divisorMaster<0 || grantpt(divisorMaster)!=0 ||
-       unlockpt(divisorMaster)!=0)return 32;
-    const char* divisorSlave=ptsname(divisorMaster);
-    if(!divisorSlave)return 33;
-    {
-        SerialBackend physical(divisorSlave,4);
-        const int verify=open(divisorSlave,O_RDWR|O_NOCTTY|O_NONBLOCK);
-        if(verify<0)return 34;
-        Usart8251 guest;
-        guest.reset();guest.writeCommand(0x4f);guest.writeCommand(0x05);
-        physical.synchronize(guest);
-        termios actual{};
-        if(tcgetattr(verify,&actual)!=0 || cfgetospeed(&actual)!=B1200)
-            return 35;
-        guest.writeCommand(0x40);
-        guest.writeCommand(0x4e);guest.writeCommand(0x05);
-        physical.synchronize(guest);
-        if(tcgetattr(verify,&actual)!=0 || cfgetospeed(&actual)!=B4800)
-            return 36;
-        close(verify);
-    }
-    close(divisorMaster);
     // Exercise the /dev/... branch against a PTY slave (no USB device).
     const int master=posix_openpt(O_RDWR|O_NOCTTY|O_NONBLOCK);
     if(master<0 || grantpt(master)!=0 || unlockpt(master)!=0)return 10;
@@ -196,14 +182,14 @@ int main() {
         const int verify=open(slaveName.c_str(),O_RDWR|O_NOCTTY|O_NONBLOCK);
         if(verify<0)return 13;
         termios actual{};
-        if(tcgetattr(verify,&actual)!=0 || cfgetospeed(&actual)!=B4800 ||
+        if(tcgetattr(verify,&actual)!=0 || cfgetospeed(&actual)!=B19200 ||
            (actual.c_cflag&CSIZE)!=CS8 || (actual.c_cflag&CSTOPB))return 14;
         Usart8251 guest;
         guest.reset();
         guest.writeCommand(0xce); // asynchronous 8N2
         guest.writeCommand(0x27);
         physical.synchronize(guest);
-        if(tcgetattr(verify,&actual)!=0 || cfgetospeed(&actual)!=B4800 ||
+        if(tcgetattr(verify,&actual)!=0 || cfgetospeed(&actual)!=B19200 ||
            !(actual.c_cflag&CSTOPB))return 15;
         guest.writeCommand(0x40);
         guest.writeCommand(0x4e); // reset then asynchronous 8N1

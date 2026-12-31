@@ -15,7 +15,8 @@ serial0 = pty
   preserving NitrOS-9 and CP/M-86 interactive console behavior.
 - `/dev/ttyUSB0`: Linux character-device TTY opened nonblocking, no
   controlling terminal. Guest MODE commands configure host word length,
-  parity and stop bits. The DIP SW4..8 selector determines the host baud.
+  parity and stop bits. The DIP SW4..8 selector and guest 8251 clock
+  divisor determine the host baud.
   Unsupported/undefined speed and framing fail rather than guess.
 - `none`: no external serial endpoint; the guest 8251A still exists.
 
@@ -68,8 +69,8 @@ Linux POSIX represents 1.5 stop bits only with CS5+CSTOPB. The Intel
 word length; unsupported host combinations are now rejected instead of
 silently changing the framing. The serial_backend regression creates
 an extra PTY master/slave pair and opens the slave through the physical
-/dev/ path. It verifies 4800 baud, 8N1/8N2 reconfiguration and both
-byte directions without requiring a USB adapter.
+/dev/ path. It verifies 19200 baud (SW4..8=4, x16), 8N1/8N2
+reconfiguration and both byte directions without requiring a USB adapter.
 
 Physical modem input changes now re-publish 6809 serial IRQ state even
 without FD06/FD07 guest access. Queued physical host bytes are withheld
@@ -84,9 +85,10 @@ timing = clocked
 ```
 
 `timing = immediate` is the default and retains the fast NitrOS-9 and
-CP/M-86 PTY console. `clocked` uses the asynchronous DIP SW4..8 baud
-table, then advances the shared 8251A once per *main CPU instruction*
-using the instruction cycle count and selected CPU clock. The same
+CP/M-86 PTY console. `clocked` uses the external clock selected by
+DIP SW4..8 and the guest mode divisor, then advances the shared 8251A
+once per *main CPU instruction* using the instruction cycle count and
+selected CPU clock. The same
 clock applies to 6809/6309, Z80, 8088, and V20. Fractional nanoseconds
 are retained across instructions; CPU clock changes reset the fractional
 converter. The serial clock is independent of the MC6840 PTM worker,
@@ -97,21 +99,24 @@ a physical TTY uses host UART framing and rejects `clocked` to avoid
 double pacing. Undefined DIP baud or synchronous DIP mode also fail
 explicitly. The 8251A's asynchronous mode word still determines the
 character length and stop/parity overhead; the external DIP determines
-the line baud. Host PTY bulk input is not hardware-clock synchronous,
-so clocked mode may intentionally report receive overrun.
+the input clock (see [DIP switches](stage2-dipsw.md)); the guest mode
+word divides it by 1, 16 or 64. Host PTY bulk input is not hardware-clock
+synchronous, so clocked mode may intentionally report receive overrun.
 
 A separate deterministic test `machine_serial_timing` verifies both
 6809 and 8088 instruction-time progression and serial IRQ publication.
 
 ## Stage 2-A completion criteria and scope
 
-Confirmed on external physical 4800-baud connections: NitrOS-9 /T1
+Before SERIAL-0, confirmed on external physical 4800-baud connections: NitrOS-9 /T1
 interactive shell and CP/M-86 interactive console, including bidirectional
 commands and output. Starting picocom before launching the guest shell
 eliminated the reported one-time startup garbling; cause is not proven.
 
-Automated regression verifies 75, 150, 300, 600, 1200, 2400, 4800 and
-9600 baud mappings through Linux PTYs; it tests 8N1/8N2 configuration
+Automated regression verifies both x64 and x16 rates for all eight
+supported DIP settings through Linux PTYs, including 19200 baud
+(SW4..8=4, x16) and the derived, undocumented 38400 combination
+(SW4..8=5, x16); it tests 8N1/8N2 configuration
 and 7E1, 7O1, 8E1, and CS5/1.5-stop mode translation independent of the
 TTY driver. PTY drivers can silently normalize data bits/parity, so this
 is **not** a physical adapter parity test. CTS/DSR/DCD and DTR/RTS
@@ -128,8 +133,8 @@ On Linux, connect a USB serial adapter to the host, with TX/RX crossed
 and a shared GND to the terminal. Use a real RS-232 level converter when
 connecting to an RS-232 terminal (never connect TTL UART pins directly).
 Set `[serial] serial0 = /dev/ttyUSB0`, `flow_control = none`, and
-`[DIPSW] serial_baud_sw4_8 = 4` for 4800 baud. Keep `timing = immediate`
-(the physical UART already performs bit timing).
+`[DIPSW] serial_baud_sw4_8 = 2` for 4800 baud with an x16 guest mode.
+Keep `timing = immediate` (the physical UART already performs bit timing).
 
 On the terminal select 4800 baud, 8N1, and no hardware/software flow
 control. Start `fm11-sdl --config PATH` or `fm11-headless --config PATH`

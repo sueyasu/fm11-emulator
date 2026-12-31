@@ -6,7 +6,7 @@
 // Switch bit 4 is SW4 (x=1), bit 0 is SW8. Entries that the manual leaves
 // undefined must not be inferred from the divider alone.
 namespace Fm11SerialClock {
-struct Setting { unsigned divider, asyncBaud, fastBaud; };
+struct Setting { unsigned divider, baud64, baud16; };
 constexpr std::array<Setting,32> settings{{
     {256,300,1200}, {128,600,2400}, {64,1200,4800}, {32,2400,9600},
     {16,4800,19200}, {8,9600,0}, {0,0,0}, {0,0,0},
@@ -20,9 +20,12 @@ constexpr std::array<Setting,32> settings{{
 constexpr Setting lookup(unsigned sw4to8) {
     return sw4to8<settings.size()?settings[sw4to8]:Setting{0,0,0};
 }
-// The defined asynchronous DIP rates are for the conventional 8251 x16.
+// The first two rate columns are 8251 clock divisors x64 and x16,
+// not asynchronous and synchronous rates. For example SW4..8=00100
+// supplies 307200 Hz: 4800 baud at x64 or 19200 baud at x16.
+// Retain the existing restriction to the eight asynchronous settings.
 constexpr unsigned asyncClockHz(unsigned sw4to8) {
-    return lookup(sw4to8).asyncBaud*16u;
+    return lookup(sw4to8).baud64*64u;
 }
 constexpr unsigned asyncDivider(unsigned mode) {
     switch(mode&3u) {

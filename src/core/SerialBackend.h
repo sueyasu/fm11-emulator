@@ -22,12 +22,10 @@
 class SerialBackend {
 public:
     explicit SerialBackend(const std::string& endpoint,unsigned baudDip=0,
-                           bool fast=false,bool rtscts=false,
+                           bool rtscts=false,
                            bool requireCarrierAndDsr=false):endpoint_(endpoint),
-                           fast_(fast),baudDip_(baudDip),
+                           baudDip_(baudDip),
                            rtscts_(rtscts),requireCarrierAndDsr_(requireCarrierAndDsr) {
-        const auto rate=Fm11SerialClock::lookup(baudDip);
-        baud_=fast?rate.fastBaud:rate.asyncBaud;
         if(endpoint_=="none")return;
         if(endpoint_=="pty") {
             fd_=posix_openpt(O_RDWR|O_NOCTTY|O_NONBLOCK);
@@ -45,6 +43,8 @@ public:
                     throw std::runtime_error(error("cannot set PTY raw mode"));
             }
         } else {
+            if(!Fm11SerialClock::asyncClockHz(baudDip_))
+                throw std::runtime_error("undefined DIP baud for physical serial port");
             struct stat st{};
             if(stat(endpoint_.c_str(),&st)!=0 || !S_ISCHR(st.st_mode))
                 throw std::runtime_error("serial device is not a character device: "+endpoint_);
@@ -239,7 +239,6 @@ private:
     }
     void configure(unsigned mode) {
         if(!physical())return;
-        if(!baud_)throw std::runtime_error("undefined DIP baud for physical serial port");
         const tcflag_t lineFlags=lineControlFlags(mode);
         termios t{};
         if(tcgetattr(fd_,&t)!=0)throw std::runtime_error(error("tcgetattr failed"));
@@ -248,8 +247,7 @@ private:
         t.c_cflag|=lineFlags;
         t.c_cflag|=CLOCAL|CREAD;
         t.c_cc[VMIN]=0;t.c_cc[VTIME]=0;
-        const unsigned lineBaud=fast_?baud_:
-            Fm11SerialClock::asyncLineBaud(baudDip_,mode);
+        const unsigned lineBaud=Fm11SerialClock::asyncLineBaud(baudDip_,mode);
         if(!lineBaud)throw std::runtime_error("undefined DIP/8251 async baud");
         const auto speed=termiosBaud(lineBaud);
         if(cfsetispeed(&t,speed)!=0 || cfsetospeed(&t,speed)!=0 ||
@@ -258,8 +256,6 @@ private:
         lastMode_=static_cast<int>(mode);
     }
     std::string endpoint_,label_;
-    unsigned baud_=0;
-    bool fast_=false;
     unsigned baudDip_=0;
     int fd_=-1,peer_=-1,lastMode_=-1;
     bool savedTermios_=false;

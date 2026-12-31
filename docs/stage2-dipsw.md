@@ -30,7 +30,7 @@ rom_boot = false
 HDD = false
 serial_cd = ignore
 serial_mode = async
-serial_baud_sw4_8 = 4   # 00100 (SW4..SW8, ooxoo): ASYNC 4800 baud
+serial_baud_sw4_8 = 2   # 00010 (SW4..SW8, oooxo): 4800 baud at x16
 display_lines = 400
 main_cpu = 6809
 ```
@@ -76,16 +76,40 @@ ctest --test-dir build -R 'machine_config|machine_dipsw_config' --output-on-fail
 
 ## Stage 2-C: serial clock and 8251 divider
 
-For asynchronous SW3 settings, SW4..8 selects the conventional x16
-baud-rate column. The input clock supplied to the USART is that table
-value multiplied by 16; the guest's 8251 mode word selects x1, x16,
-or x64. This applies to virtual `serial.timing=clocked` and to the
-physical port's `termios` speed. An internal USART reset and new mode
-word can thus change line speed without changing the DIP switches.
+The reference FM-11 switch table specifies 8251 **x64** and **x16**
+divisor columns, not separate asynchronous and synchronous baud rates.
+The DIP switches select the external clock, and the guest's 8251 mode
+word selects its divisor. SERIAL-0 corrects the previous fourfold
+underestimate of the clock.
 
-The separate synchronous/fast baud column remains in the reference
-table, but the actual synchronous clock wiring is not verified.
-Physical POSIX termios synchronous operation is rejected rather
-than masquerading as async. Virtual synchronous mode still has the
-existing 8251 register-level approximation; synchronous bitstream
-generation and SYNDET timing are not yet implemented.
+| SW4..8 (decimal) | External clock (Hz) | x64 (baud) | x16 (baud) |
+| ---: | ---: | ---: | ---: |
+| 8 | 4800 | 75 | 300 |
+| 9 | 9600 | 150 | 600 |
+| 0 | 19200 | 300 | 1200 |
+| 1 | 38400 | 600 | 2400 |
+| 2 | 76800 | 1200 | 4800 |
+| 3 | 153600 | 2400 | 9600 |
+| 4 | 307200 | 4800 | 19200 |
+| 5 | 614400 | 9600 | — |
+
+The external clock is also consistent with the original emulator's
+calculation in NamedPipe.cpp:
+`19200 * 2^(SW4..8 & 7) / 4^((SW4..8 >> 3) & 3)`.
+The dash is an undocumented combination: the model derives 38400 baud
+at x16, but this is not a claim of actual FM-11 operation at that speed.
+
+The corrected clock applies to virtual `serial.timing=clocked`
+and the physical port's termios speed. An internal USART reset and new
+mode word can change line speed without changing the DIP switches.
+For existing x16 physical or clocked configurations, use SW4..8=2
+instead of 4 for 4800 baud, or 3 instead of 5 for 9600 baud.
+Immediate PTY transport remains byte-complete, independent of line rate.
+
+The eight asynchronous switch settings above remain the supported set.
+The reference table's x1-only settings (24–29), external ST2 clock (31),
+and synchronous bitstream generation are outside SERIAL-0.
+For the eight supported settings, the virtual USART can still derive
+an x1 rate from the external clock. Physical ports reject rates that
+cannot be represented by the existing termios implementation; synchronous
+line modes are not supported.

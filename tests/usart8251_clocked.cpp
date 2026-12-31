@@ -4,36 +4,58 @@
 
 int main() {
     using namespace Fm11SerialClock;
-    if(lookup(0).asyncBaud!=300 || lookup(4).asyncBaud!=4800 ||
-       lookup(5).asyncBaud!=9600 || lookup(4).fastBaud!=19200 ||
-       lookup(8).asyncBaud!=75 || lookup(9).asyncBaud!=150 ||
-       lookup(6).divider!=0 || lookup(31).asyncBaud!=0 ||
-       lookup(32).divider!=0 || lookup(26).divider!=4096)return 1;
-    if(asyncClockHz(4)!=76800 || asyncLineBaud(4,0x4d)!=76800 ||
-       asyncLineBaud(4,0x4e)!=4800 || asyncLineBaud(4,0x4f)!=1200 ||
-       asyncLineBaud(4,0x4c)!=0 || asyncClockHz(6)!=0)return 18;
+    // Independent expectations from the reference switch table. The
+    // unlisted x16 rate for DIP=5 follows from the fixed oscillator.
+    struct Rate {unsigned dip,baud64,baud16,clock;};
+    constexpr Rate rates[]={
+        {8,75,300,4800}, {9,150,600,9600},
+        {0,300,1200,19200}, {1,600,2400,38400},
+        {2,1200,4800,76800}, {3,2400,9600,153600},
+        {4,4800,19200,307200}, {5,9600,0,614400}
+    };
+    for(const auto& r:rates) {
+        if(lookup(r.dip).baud64!=r.baud64 ||
+           lookup(r.dip).baud16!=r.baud16 ||
+           asyncClockHz(r.dip)!=r.clock ||
+           asyncLineBaud(r.dip,0x4d)!=r.clock ||
+           asyncLineBaud(r.dip,0x4e)!=(r.baud16?r.baud16:38400) ||
+           asyncLineBaud(r.dip,0x4f)!=r.baud64 ||
+           asyncLineBaud(r.dip,0x4c)!=0)return 1;
+    }
+    for(unsigned dip=0;dip<=32;++dip) {
+        if(dip<=5 || dip==8 || dip==9)continue;
+        if(asyncClockHz(dip)!=0 || asyncLineBaud(dip,0x4e)!=0)return 18;
+    }
     // External oscillator stays fixed across internal resets / mode changes.
     Usart8251 oscillator;
     oscillator.reset();
     oscillator.setExternalClockHz(asyncClockHz(4));
     oscillator.writeCommand(0x4e);oscillator.writeCommand(0x05);
-    if(oscillator.baudRate()!=4800)return 19;
+    if(oscillator.baudRate()!=19200)return 19;
     oscillator.writeData('1');
-    oscillator.advanceNanoseconds(2083334);
+    oscillator.receive('A');
+    oscillator.advanceNanoseconds(520833);
     BYTE paced=0;
-    if(!oscillator.takeOutput(paced) || paced!='1')return 20;
+    if(oscillator.takeOutput(paced) || oscillator.rxReady())return 20;
+    oscillator.advanceNanoseconds(1);
+    if(!oscillator.takeOutput(paced) || paced!='1' ||
+       !oscillator.rxReady() || !(oscillator.publishedIrqSources()&4) ||
+       oscillator.readData()!='A')return 35;
     oscillator.writeCommand(0x40);
     oscillator.writeCommand(0x4f);oscillator.writeCommand(0x05);
-    if(oscillator.baudRate()!=1200 ||
-       oscillator.externalClockHz()!=76800)return 21;
+    if(oscillator.baudRate()!=4800 ||
+       oscillator.externalClockHz()!=307200)return 21;
     oscillator.writeData('2');
-    oscillator.advanceNanoseconds(8333332);
-    if(oscillator.takeOutput(paced))return 22;
-    oscillator.advanceNanoseconds(2);
-    if(!oscillator.takeOutput(paced) || paced!='2')return 23;
+    oscillator.receive('B');
+    oscillator.advanceNanoseconds(2083333);
+    if(oscillator.takeOutput(paced) || oscillator.rxReady())return 22;
+    oscillator.advanceNanoseconds(1);
+    if(!oscillator.takeOutput(paced) || paced!='2' ||
+       !oscillator.rxReady() || !(oscillator.publishedIrqSources()&4) ||
+       oscillator.readData()!='B')return 23;
     oscillator.writeCommand(0x40);
     oscillator.writeCommand(0x4d);oscillator.writeCommand(0x05);
-    if(oscillator.baudRate()!=76800)return 24;
+    if(oscillator.baudRate()!=307200)return 24;
     // SW2 gating is also effective after the timed shift register fills.
     Usart8251 gated;
     gated.reset();gated.requireCarrierAndDsr(true);
