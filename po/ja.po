@@ -322,11 +322,11 @@ msgstr "コードROMから起動"
 msgid "Require CD/DSR"
 msgstr "CD/DSR を要求"
 
-msgid "Synchronous serial DIP"
-msgstr "同期通信 DIP スイッチ"
+msgid "Synchronous serial"
+msgstr "同期通信"
 
-msgid "Serial DIP baud (8251 x16)"
-msgstr "通信速度 DIP (8251 ×16)"
+msgid "Serial baud (8251 x16)"
+msgstr "通信速度 (8251 x16)"
 
 msgid "derived"
 msgstr "計算値"
@@ -334,11 +334,11 @@ msgstr "計算値"
 msgid "unsupported"
 msgstr "未対応"
 
-msgid "DIP 200 display lines"
-msgstr "DIP 200 ライン"
+msgid "200-line display"
+msgstr "200ライン表示"
 
-msgid "DIP 400 display lines"
-msgstr "DIP 400 ライン"
+msgid "400-line display"
+msgstr "400ライン表示"
 
 msgid "Timed FDD operations"
 msgstr "FDD の時間制御"

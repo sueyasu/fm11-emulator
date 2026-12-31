@@ -501,7 +501,7 @@ private:
         if(ImGui::Checkbox(fm11::i18n::translate("Require CD/DSR"),&cd))
             edited_.dipSerialCd=cd?MachineConfig::SerialCd::CdAndDsr:MachineConfig::SerialCd::Ignore;
         bool sync=edited_.dipSerialMode==MachineConfig::SerialMode::Sync;
-        if(ImGui::Checkbox(fm11::i18n::translate("Synchronous serial DIP"),&sync))
+        if(ImGui::Checkbox(fm11::i18n::translate("Synchronous serial"),&sync))
             edited_.dipSerialMode=sync?MachineConfig::SerialMode::Sync:MachineConfig::SerialMode::Async;
         const auto caption=[](unsigned dip) {
             return fm11::serialDipBaudCaption(dip,
@@ -509,7 +509,7 @@ private:
                 fm11::i18n::translate("unsupported"));
         };
         const auto current=caption(edited_.dipSerialBaudSwitches);
-        if(ImGui::BeginCombo(fm11::i18n::translate("Serial DIP baud (8251 x16)"),current.c_str())) {
+        if(ImGui::BeginCombo(fm11::i18n::translate("Serial baud (8251 x16)"),current.c_str())) {
             bool separated=false;
             for(const auto dip:fm11::serialDipBaudMenuOrder()) {
                 if(!separated && !Fm11SerialClock::asyncClockHz(dip)) {
@@ -523,10 +523,10 @@ private:
             }
             ImGui::EndCombo();
         }
-        if(ImGui::RadioButton(fm11::i18n::translate("DIP 200 display lines"),edited_.dipSystemDisplayLines==200))
+        if(ImGui::RadioButton(fm11::i18n::translate("200-line display"),edited_.dipSystemDisplayLines==200))
             edited_.dipSystemDisplayLines=200;
         ImGui::SameLine();
-        if(ImGui::RadioButton(fm11::i18n::translate("DIP 400 display lines"),edited_.dipSystemDisplayLines==400))
+        if(ImGui::RadioButton(fm11::i18n::translate("400-line display"),edited_.dipSystemDisplayLines==400))
             edited_.dipSystemDisplayLines=400;
     }
     void timing() {
