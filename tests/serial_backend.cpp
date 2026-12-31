@@ -170,6 +170,76 @@ int main() {
         }
         close(m);
     }
+    // Apply + Reset opens the replacement BEFORE destroying the old
+    // endpoint. Linux termios is shared by both descriptors.
+    // Reproduce 19200 -> 9600 -> 4800 -> 19200 on a single device.
+    // Also verify rollback and eventual restoration of the original
+    // settings, not the previous emulator baud rate.
+    {
+        const int m=posix_openpt(O_RDWR|O_NOCTTY|O_NONBLOCK);
+        if(m<0 || grantpt(m)!=0 || unlockpt(m)!=0)return 45;
+        const char* path=ptsname(m);
+        if(!path)return 46;
+        const std::string device=path;
+        const int fd=open(device.c_str(),O_RDWR|O_NOCTTY|O_NONBLOCK);
+        if(fd<0)return 47;
+        termios baseline{};
+        if(tcgetattr(fd,&baseline)!=0)return 48;
+        baseline.c_lflag|=ICANON|ECHO;
+        if(cfsetispeed(&baseline,B2400)!=0 ||
+           cfsetospeed(&baseline,B2400)!=0 ||
+           tcsetattr(fd,TCSANOW,&baseline)!=0 ||
+           tcgetattr(fd,&baseline)!=0)return 49;
+        auto speedIs=[&](speed_t speed) {
+            termios actual{};
+            return tcgetattr(fd,&actual)==0 &&
+                   cfgetispeed(&actual)==speed && cfgetospeed(&actual)==speed;
+        };
+        auto active=std::make_unique<SerialBackend>(device,4);
+        if(!speedIs(B19200))return 50;
+        // A configuration that is not committed restores the active
+        // settings when the replacement is destroyed.
+        {
+            SerialBackend rejected(device,3);
+            if(!speedIs(B9600))return 51;
+        }
+        if(!speedIs(B19200))return 52;
+        for(const BaudCase rate:std::initializer_list<BaudCase>{
+            {3,B2400,B9600},{2,B1200,B4800},{4,B4800,B19200}
+        }) {
+            // Alternate spelling of the same device must also transfer
+            // ownership (not just a string comparison of the endpoint).
+            const auto endpoint=rate.dip==2?
+                std::string("/dev/pts/../pts/")+device.substr(device.rfind('/')+1):device;
+            auto replacement=std::make_unique<SerialBackend>(endpoint,rate.dip);
+            if(!speedIs(rate.speed16))return 53;
+            replacement->inheritTermiosRestoreFrom(*active);
+            active.reset(); // old destructor must not change the baud
+            if(!speedIs(rate.speed16))return 54;
+            // A guest reset to its initial x16 mode must leave it correct.
+            Usart8251 guest;
+            guest.reset();guest.writeCommand(0x4e);guest.writeCommand(0x05);
+            replacement->synchronize(guest);
+            if(!speedIs(rate.speed16))return 55;
+            active=std::move(replacement);
+        }
+        // A different TTY must not inherit this device's baseline.
+        {
+            SerialBackend other(pty.label(),2);
+            other.inheritTermiosRestoreFrom(*active);
+            active.reset();
+            if(!speedIs(B2400))return 56;
+        }
+        termios actual{};
+        if(tcgetattr(fd,&actual)!=0 ||
+           actual.c_iflag!=baseline.c_iflag ||
+           actual.c_oflag!=baseline.c_oflag ||
+           actual.c_cflag!=baseline.c_cflag ||
+           actual.c_lflag!=baseline.c_lflag ||
+           std::memcmp(actual.c_cc,baseline.c_cc,sizeof(actual.c_cc))!=0)
+            return 57;
+        close(fd);close(m);
+    }
     // Exercise the /dev/... branch against a PTY slave (no USB device).
     const int master=posix_openpt(O_RDWR|O_NOCTTY|O_NONBLOCK);
     if(master<0 || grantpt(master)!=0 || unlockpt(master)!=0)return 10;

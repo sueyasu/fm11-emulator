@@ -1094,7 +1094,11 @@ int main(int argc,char** argv) {
                         configureMachine(false);
                         if(config.cmtEnabled && oldConfig.cmtEnabled && !config.cmtImage.empty() && config.cmtImage==oldConfig.cmtImage)
                             machine->systemBoard().seekCassette(oldTapePosition);
-                        if(apply)configureSerial();
+                        if(apply) {
+                            configureSerial();
+                            if(serial && oldSerial)
+                                serial->inheritTermiosRestoreFrom(*oldSerial);
+                        }
                         // Without a configuration change preserve the host
                         // serial endpoint (in particular the existing PTY).
                         else serial=std::move(oldSerial);

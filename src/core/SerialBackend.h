@@ -68,6 +68,23 @@ public:
     const std::string& label() const {return label_;}
     bool enabled() const {return fd_>=0;}
     bool physical() const {return endpoint_!="pty" && endpoint_!="none";}
+    // Apply/Reset constructs a replacement before destroying the previous
+    // backend so a failed configuration can roll back. termios belongs
+    // to the TTY, not its FD: if both FDs refer to the same device, the
+    // old destructor must not undo the new mode. Preserve the baseline
+    // from the first open for eventual restoration on the final close.
+    // Call only after the replacement has been successfully configured,
+    // as the last step of the configuration transaction.
+    void inheritTermiosRestoreFrom(SerialBackend& previous) {
+        if(this==&previous || !savedTermios_ || !previous.savedTermios_)return;
+        struct stat current{},old{};
+        if(fstat(fd_,&current)!=0 || fstat(previous.fd_,&old)!=0)
+            throw std::runtime_error(error("cannot identify serial device during replacement"));
+        // Compare device identity, not the path (e.g. /dev/serial/by-id).
+        if(current.st_rdev!=old.st_rdev)return;
+        original_=previous.original_;
+        previous.savedTermios_=false;
+    }
     void startReadiness(std::function<void()> wake) {
         if(enabled() && !readiness_) {
             readiness_=std::make_unique<SerialReadiness>(fd_,std::move(wake));

@@ -146,6 +146,13 @@ For a wired RTS/CTS terminal select `flow_control = rtscts` and configure
 appropriate handshaking at the terminal. The terminal-side baud/framing
 must match the guest mode and DIP setting.
 
+After changing communication DIP switches or the physical endpoint in
+Settings, select Apply and then Reset. When the same TTY is reopened,
+the replacement inherits the original (pre-emulator) termios restore
+state, so closing the old backend cannot overwrite the newly configured
+baud/framing. Cancelled/failed replacements retain the active settings;
+switching to a different device restores the old TTY independently.
+
 Only one process can safely operate the serial port at a time. Stop
 ModemManager and other port clients if they claim it, and make sure the
 user has permissions (usually the `dialout` group). Automated PTY tests
