@@ -325,8 +325,14 @@ msgstr "CD/DSR を要求"
 msgid "Synchronous serial DIP"
 msgstr "同期通信 DIP スイッチ"
 
-msgid "Serial DIP baud bits (0..31)"
-msgstr "通信速度 DIP (0..31)"
+msgid "Serial DIP baud (8251 x16)"
+msgstr "通信速度 DIP (8251 ×16)"
+
+msgid "derived"
+msgstr "計算値"
+
+msgid "unsupported"
+msgstr "未対応"
 
 msgid "DIP 200 display lines"
 msgstr "DIP 200 ライン"

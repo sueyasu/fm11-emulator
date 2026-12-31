@@ -98,6 +98,11 @@ calculation in NamedPipe.cpp:
 `19200 * 2^(SW4..8 & 7) / 4^((SW4..8 >> 3) & 3)`.
 The dash is an undocumented combination: the model derives 38400 baud
 at x16, but this is not a claim of actual FM-11 operation at that speed.
+The Settings DIP menu shows each supported switch value with its x16
+rate (for example, `3 (9600bps)` or `4 (19200bps)`), sorted by rate.
+The derived x16 combination is marked as such. Other raw settings
+remain selectable, marked unsupported for async line timing.
+Apply and Reset still use the selected raw SW4..8 value.
 
 The corrected clock applies to virtual `serial.timing=clocked`
 and the physical port's termios speed. An internal USART reset and new

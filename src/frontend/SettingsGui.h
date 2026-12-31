@@ -3,6 +3,7 @@
 #include "MachineConfig.h"
 #include "MainBoard.h"
 #include "PendingMachineSettings.h"
+#include "SerialDipMenu.h"
 #include <SDL.h>
 #include "imgui.h"
 #include "GuiFonts.h"
@@ -502,7 +503,26 @@ private:
         bool sync=edited_.dipSerialMode==MachineConfig::SerialMode::Sync;
         if(ImGui::Checkbox(fm11::i18n::translate("Synchronous serial DIP"),&sync))
             edited_.dipSerialMode=sync?MachineConfig::SerialMode::Sync:MachineConfig::SerialMode::Async;
-        range(fm11::i18n::translate("Serial DIP baud bits (0..31)"),edited_.dipSerialBaudSwitches,0,31);
+        const auto caption=[](unsigned dip) {
+            return fm11::serialDipBaudCaption(dip,
+                fm11::i18n::translate("derived"),
+                fm11::i18n::translate("unsupported"));
+        };
+        const auto current=caption(edited_.dipSerialBaudSwitches);
+        if(ImGui::BeginCombo(fm11::i18n::translate("Serial DIP baud (8251 x16)"),current.c_str())) {
+            bool separated=false;
+            for(const auto dip:fm11::serialDipBaudMenuOrder()) {
+                if(!separated && !Fm11SerialClock::asyncClockHz(dip)) {
+                    ImGui::Separator();
+                    separated=true;
+                }
+                const auto name=caption(dip);
+                if(ImGui::Selectable(name.c_str(),edited_.dipSerialBaudSwitches==dip))
+                    edited_.dipSerialBaudSwitches=dip;
+                if(edited_.dipSerialBaudSwitches==dip)ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
         if(ImGui::RadioButton(fm11::i18n::translate("DIP 200 display lines"),edited_.dipSystemDisplayLines==200))
             edited_.dipSystemDisplayLines=200;
         ImGui::SameLine();

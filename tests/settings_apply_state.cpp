@@ -1,4 +1,5 @@
 #include "PendingMachineSettings.h"
+#include "SerialDipMenu.h"
 #include <stdexcept>
 #include <string>
 
@@ -205,6 +206,32 @@ int main() {
        state.applied().lightPenEnabled || !state.hasPendingReset() ||
        state.applied().bubbleImages[0]!="retained.bub" || state.applied().cmtImage!="retained.t77" ||
        state.applied().printerOutput!="retained.raw")return 53;
+    // The serial DIP menu must use raw switch values, not baud rates or
+    // the indices in the speed-sorted combo. Preserve all 32 settings.
+    const auto& menu=fm11::serialDipBaudMenuOrder();
+    constexpr unsigned documented[]={8,9,0,1,2,3,4,5};
+    constexpr const char* labels[]={"8 (300bps)","9 (600bps)",
+        "0 (1200bps)","1 (2400bps)","2 (4800bps)","3 (9600bps)",
+        "4 (19200bps)","5 (38400bps, derived)"};
+    std::array<bool,32> seen{};
+    for(unsigned i=0;i<menu.size();++i) {
+        const auto dip=menu[i];
+        if(dip>=seen.size() || seen[dip])return 54;
+        seen[dip]=true;
+        const auto caption=fm11::serialDipBaudCaption(dip,"derived","unsupported");
+        if(i<8) {
+            if(dip!=documented[i] || caption!=labels[i])return 55;
+        } else {
+            if(Fm11SerialClock::asyncClockHz(dip) ||
+               caption!=std::to_string(dip)+" (unsupported)")return 56;
+            if(i>8 && dip<menu[i-1])return 57;
+        }
+        editor.dipSerialBaudSwitches=dip;
+        state.apply(editor);
+        if(state.applied().dipSerialBaudSwitches!=dip)return 58;
+        state.discardEdits(editor);
+        if(editor.dipSerialBaudSwitches!=dip)return 59;
+    }
     // Reset-and-run must not inherit an inspection pause from the old CPU.
     for(bool prior:{false,true}) {
         if(guiResetPausedAfter(prior,true))return 25;
