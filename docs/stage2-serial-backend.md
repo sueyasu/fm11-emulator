@@ -158,3 +158,27 @@ ModemManager and other port clients if they claim it, and make sure the
 user has permissions (usually the `dialout` group). Automated PTY tests
 validate host I/O and configuration but cannot prove electrical levels,
 USB cable wiring, or a particular terminal's handshake behavior.
+
+## Receive errors and BREAK (SERIAL-4)
+
+Physical TTY input enables INPCK/PARMRK. A streaming decoder handles
+literal FF (escaped by Linux), and FF 00 X error markers even across
+read boundaries. Ordinary bytes and PTY traffic are unchanged. A
+nonzero marked byte raises both PE and FE because POSIX does not identify
+the subtype; a marked NUL raises FE (BREAK or corrupt NUL). The flags
+travel with the byte to the 8251A holding register, and the command ER bit
+clears the sticky error flags. Host hardware overruns are not supplied by
+PARMRK; the clocked 8251A still models receiver overrun independently.
+
+The guest controls software flow and RTS directly: inherited host IXON,
+IXOFF, IXANY and CRTSCTS are disabled. CTS gating remains the existing
+explicit flow_control setting. The BREAK command drives TIOCSBRK/TIOCCBRK
+on supported physical TTYs; release is attempted when the endpoint closes.
+Unsupported BREAK ioctls are tolerated (PTY does not emulate a physical
+BREAK waveform). TXEMPTY on a physical endpoint is the virtual transport's
+state, not confirmation that the host UART's outgoing wire is idle.
+
+Tests cover per-byte errors in immediate and clocked USART modes, marker
+decoding, literal FF and XON/XOFF transparency over the physical TTY
+path using a PTY slave, and the BREAK ioctl path. Physical signal timing
+and hardware-generated errors require actual serial hardware to verify.

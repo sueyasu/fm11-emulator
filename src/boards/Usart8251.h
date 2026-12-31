@@ -69,7 +69,9 @@ public:
     }
     // The serial frontend provides completed host characters. In clocked
     // mode this is the pre-receiver wire queue, not the read-data register.
-    void receive(BYTE value) { Access access(*this); access.changed=true;input_.push_back(value);}
+    void receive(BYTE value,BYTE errors=0) { Access access(*this); access.changed=true;
+        input_.push_back({value,static_cast<BYTE>(errors&0x38)});
+    }
     bool hostOutputReady() const { Access access(*this);return !output_.empty();}
     std::uint64_t hostControlRevision() const { Access access(*this);return hostControlRevision_;}
     void setHostOutputObserver(std::function<void()> fn) {
@@ -83,7 +85,10 @@ public:
     BYTE status() const { Access access(*this);
         BYTE result=static_cast<BYTE>(errors_ | (dsr_?0x80:0));
         if(txReadyUnlocked())result|=0x01;
-        if(rxReadyUnlocked())result|=0x02;
+        if(rxReadyUnlocked()) {
+            result|=0x02;
+            if(!baudRateUnlocked())result|=input_.front().errors;
+        }
         if(transmitterEmpty())result|=0x04;
         if(syncDetected_)result|=0x40;
         return result;
@@ -94,7 +99,8 @@ public:
             rxHoldingFull_=false;
             return rxHolding_;
         }
-        const BYTE value=input_.front();
+        const BYTE value=input_.front().value;
+        errors_|=input_.front().errors;
         input_.pop_front();
         return value;
     }
@@ -174,6 +180,9 @@ public:
     }
     bool rts() const { Access access(*this);
         return phase_==ControlPhase::Command && (command_&0x20)!=0;
+    }
+    bool sendingBreak() const { Access access(*this);
+        return phase_==ControlPhase::Command && (command_&0x08)!=0;
     }
     void signalReceiveError(bool parity,bool overrun,bool framing) { Access access(*this);
         if(parity)errors_|=0x08;
@@ -327,7 +336,8 @@ private:
         while(true) {
             if(!rxShiftBusy_) {
                 if(input_.empty())return;
-                rxShift_=input_.front();
+                rxShift_=input_.front().value;
+                rxShiftErrors_=input_.front().errors;
                 input_.pop_front();
                 rxShiftBusy_=true;
                 rxTimeLeft_=frameNanoseconds();
@@ -341,6 +351,7 @@ private:
             rxTimeLeft_=0;
             if(rxHoldingFull_)errors_|=0x10; // receive overrun, newest wins
             rxHolding_=rxShift_;
+            errors_|=rxShiftErrors_;
             rxHoldingFull_=true;
             if(!elapsed)return;
         }
@@ -355,9 +366,11 @@ private:
     bool transmitterEmpty() const {
         return baudRateUnlocked() ? (!txShiftBusy_ && !txHoldingFull_) : output_.empty();
     }
-    std::deque<BYTE> input_,output_;
+    struct RxByte {BYTE value,errors;};
+    std::deque<RxByte> input_;
+    std::deque<BYTE> output_;
     BYTE mode_=0,command_=0,sync1_=0,sync2_=0,errors_=0;
-    BYTE txHolding_=0,txShift_=0,rxHolding_=0,rxShift_=0;
+    BYTE txHolding_=0,txShift_=0,rxHolding_=0,rxShift_=0,rxShiftErrors_=0;
     ControlPhase phase_=ControlPhase::Mode;
     bool txIrqEnabled_=true,cts_=true,dsr_=true,dcd_=true;
     bool requireCarrierAndDsr_=false;

@@ -46,11 +46,11 @@ int main() {
     u.writeCommand(0x37); // command + ER pulse
     if((u.status()&0x38)!=0 || (u.command()&0x10)!=0)return 12;
     u.writeCommand(0x2f); // send break
-    if(u.txReady())return 13;
+    if(u.txReady() || !u.sendingBreak())return 13;
     u.writeData('B');
     if(u.takeOutput(ch))return 14;
     u.writeCommand(0x27);
-    if(!u.txReady())return 15;
+    if(!u.txReady() || u.sendingBreak())return 15;
     u.writeCommand(0x40); // internal reset
     if(u.publishedIrqSources()!=0)return 47;
     if(u.dtr() || u.rts())return 27;
@@ -81,5 +81,12 @@ int main() {
     if(!(u.status()&0x40))return 22;
     u.writeCommand(0x80); // enter hunt
     if(u.status()&0x40)return 23;
+    u.reset();u.writeCommand(0x4e);u.writeCommand(0x27);
+    u.receive('a');u.receive('b',0x28);u.receive('c');
+    if((u.status()&0x38) || u.readData()!='a')return 48;
+    if((u.status()&0x38)!=0x28 || u.readData()!='b')return 49;
+    if((u.status()&0x38)!=0x28)return 50;
+    u.writeCommand(0x37);
+    if((u.status()&0x38) || u.readData()!='c' || !u.rts() || !u.dtr())return 51;
     return 0;
 }

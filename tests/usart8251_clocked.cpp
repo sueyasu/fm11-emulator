@@ -115,5 +115,14 @@ int main() {
     if(!immediate.takeOutput(out) || out!='Q')return 13;
     immediate.receive('R');
     if(!immediate.rxReady() || immediate.readData()!='R')return 14;
+    u.writeCommand(0x4e);u.writeCommand(0x05);
+    u.receive('a');u.receive('b',0x20);u.receive('c');
+    u.advanceNanoseconds(10000000);
+    if(!u.rxReady() || (u.status()&0x38) || u.readData()!='a')return 36;
+    u.advanceNanoseconds(10000000);
+    if(!u.rxReady() || (u.status()&0x38)!=0x20 || u.readData()!='b')return 37;
+    u.writeCommand(0x15);
+    u.advanceNanoseconds(10000000);
+    if(!u.rxReady() || (u.status()&0x38) || u.readData()!='c')return 38;
     return 0;
 }

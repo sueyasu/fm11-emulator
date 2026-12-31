@@ -721,7 +721,7 @@ int main(int argc,char** argv) {
                     if(!machine->systemBoard().takeSerialOutput(value))return false;
                     ch=value;return true;
                 },
-                [&](unsigned char ch){machine->systemBoard().queueSerialInput(ch);});
+                [&](unsigned char ch,unsigned char errors){machine->systemBoard().queueSerialInput(ch,errors);});
             serial->endService();
         };
         if(!noGui)SDL_StartTextInput();

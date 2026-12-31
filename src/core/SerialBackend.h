@@ -16,6 +16,32 @@
 #include <sys/stat.h>
 #include <sys/ioctl.h>
 
+// Linux PARMRK stream, including markers split between read() calls.
+// POSIX does not distinguish parity from framing errors; both bits indicate
+// an unspecified bad character. FF 00 00 (BREAK or erroneous NUL) is FE.
+class SerialReceiveMarkDecoder {
+public:
+    template<class Inject>
+    void feed(unsigned char ch,Inject& inject) {
+        if(state_==0) {
+            if(ch==0xff)state_=1;
+            else inject(ch,0);
+        } else if(state_==1) {
+            if(ch==0)state_=2;
+            else {
+                state_=0;
+                inject(0xff,0);
+                if(ch!=0xff)inject(ch,0);
+            }
+        } else {
+            state_=0;
+            inject(ch,ch==0?0x20:0x28);
+        }
+    }
+private:
+    unsigned state_=0;
+};
+
 // Host-side serial transport, owned by the main CPU worker. It deliberately
 // does not advance virtual 8251A bit clocks: Linux UART hardware handles
 // physical bit timing, while PTY retains the prior byte-immediate behavior.
@@ -61,6 +87,7 @@ public:
     SerialBackend& operator=(const SerialBackend&)=delete;
     ~SerialBackend() {
         readiness_.reset(); // join before closing endpoint
+        if(lastBreak_ && fd_>=0)ioctl(fd_,TIOCCBRK);
         if(savedTermios_ && fd_>=0)tcsetattr(fd_,TCSANOW,&original_);
         if(peer_>=0)close(peer_);
         if(fd_>=0)close(fd_);
@@ -153,6 +180,7 @@ public:
            static_cast<int>(uart.mode())!=lastMode_)
             configure(uart.mode());
         synchronizeModem(uart);
+        synchronizeBreak(uart);
     }
     template<class Take,class Inject>
     void service(Take take,Inject inject) {
@@ -173,7 +201,10 @@ public:
         unsigned char bytes[256];
         for(;;) {
             const auto n=read(fd_,bytes,sizeof(bytes));
-            if(n>0)for(ssize_t i=0;i<n;++i)inject(bytes[i]);
+            if(n>0)for(ssize_t i=0;i<n;++i) {
+                if(physical())decoder_.feed(bytes[i],inject);
+                else inject(bytes[i],0);
+            }
             else if(n<0 && errno==EINTR)continue;
             else if(n==0 || (n<0 && endpoint_=="pty" && errno==EIO)) {
                 // A physical nonblocking termios read may also return 0
@@ -191,6 +222,18 @@ private:
     static bool unsupportedModemIoctl(int code) {
         return code==ENOTTY || code==EINVAL || code==ENOSYS ||
                code==EOPNOTSUPP;
+    }
+    void synchronizeBreak(Usart8251& uart) {
+        const bool requested=uart.sendingBreak();
+        if(!breakSupported_ || requested==lastBreak_)return;
+        if(ioctl(fd_,requested?TIOCSBRK:TIOCCBRK)!=0) {
+            if(unsupportedModemIoctl(errno)) {
+                breakSupported_=false;
+                return;
+            }
+            throw std::runtime_error(error("cannot change serial BREAK"));
+        }
+        lastBreak_=requested;
     }
     void synchronizeModem(Usart8251& uart) {
         if(!modemSupported_)return;
@@ -260,8 +303,13 @@ private:
         termios t{};
         if(tcgetattr(fd_,&t)!=0)throw std::runtime_error(error("tcgetattr failed"));
         cfmakeraw(&t);
+        // Keep every valid byte (including FF) and report corrupted
+        // characters/BREAK through in-band POSIX error markers.
+        t.c_iflag|=INPCK|PARMRK;
+        t.c_iflag&=~(IGNPAR|IGNBRK|BRKINT|ISTRIP|IXON|IXOFF|IXANY);
         t.c_cflag=static_cast<tcflag_t>(t.c_cflag&~(CSIZE|PARENB|PARODD|CSTOPB));
         t.c_cflag|=lineFlags;
+        t.c_cflag&=~CRTSCTS;
         t.c_cflag|=CLOCAL|CREAD;
         t.c_cc[VMIN]=0;t.c_cc[VTIME]=0;
         const unsigned lineBaud=Fm11SerialClock::asyncLineBaud(baudDip_,mode);
@@ -277,6 +325,8 @@ private:
     int fd_=-1,peer_=-1,lastMode_=-1;
     bool savedTermios_=false;
     bool modemSupported_=true;
+    bool breakSupported_=true,lastBreak_=false;
+    SerialReceiveMarkDecoder decoder_;
     bool ctsAllowed_=true;
     bool rtscts_=false;
     bool requireCarrierAndDsr_=false;

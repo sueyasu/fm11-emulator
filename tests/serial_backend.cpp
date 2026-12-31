@@ -10,6 +10,12 @@
 #include <mutex>
 
 int main() {
+    SerialReceiveMarkDecoder decoder;
+    std::vector<std::pair<unsigned char,unsigned char>> decoded;
+    auto store=[&](unsigned char ch,unsigned char err){decoded.emplace_back(ch,err);};
+    for(unsigned char ch:{0x41,0xff,0xff,0xff,0x00,0x42,0xff,0x00,0x00,0x43})
+        decoder.feed(ch,store);
+    if(decoded!=decltype(decoded){{0x41,0},{0xff,0},{0x42,0x28},{0,0x20},{0x43,0}})return 58;
     const char* file="fm11-serial-backend-regression.conf";
     struct Cleanup {const char* path;~Cleanup(){std::remove(path);}} cleanup{file};
     for(const std::string endpoint:{"pty","none","/dev/ttyUSB0"}) {
@@ -69,7 +75,7 @@ int main() {
     uart.writeData('A');uart.writeData('B');
     pty.service(
         [&](unsigned char& ch){BYTE b=0;if(!uart.takeOutput(b))return false;ch=b;return true;},
-        [&](unsigned char ch){uart.receive(ch);});
+        [&](unsigned char ch,unsigned char errors){uart.receive(ch,errors);});
     if(!uart.txReady())return 6;
     // Readiness thread never reads the host endpoint itself. A PTY byte
     // wakes the owner, which drains input and rearms the one-shot watch.
@@ -79,7 +85,7 @@ int main() {
     const auto service=[&] {
         pty.beginService();
         pty.service([&](unsigned char& ch){return uart.takeOutput(ch);},
-                    [&](unsigned char ch){uart.receive(ch);});
+                    [&](unsigned char ch,unsigned char errors){uart.receive(ch,errors);});
         pty.endService();
     };
     service();
@@ -272,14 +278,22 @@ int main() {
             if(!guest.takeOutput(value))return false;
             ch=value;return true;
         };
-        auto rx=[&](unsigned char ch) {guest.receive(ch);};
+        auto rx=[&](unsigned char ch,unsigned char errors) {guest.receive(ch,errors);};
         physical.service(tx,rx);
         unsigned char received=0;
         if(read(master,&received,1)!=1 || received!='K')return 17;
-        const unsigned char answer='M';
-        if(write(master,&answer,1)!=1)return 18;
+        const unsigned char answer[]={'M',0xff,0x00,0x11,0x13};
+        if((actual.c_iflag&(INPCK|PARMRK))!=(INPCK|PARMRK) ||
+           (actual.c_iflag&(IGNPAR|IGNBRK|BRKINT|ISTRIP|IXON|IXOFF)))return 59;
+        if(write(master,answer,sizeof(answer))!=sizeof(answer))return 18;
         physical.service(tx,rx);
-        if(!guest.rxReady() || guest.readData()!='M')return 19;
+        for(unsigned char ch:answer)
+            if(!guest.rxReady() || (guest.status()&0x38) || guest.readData()!=ch)return 19;
+        if(guest.rxReady())return 60;
+        guest.writeCommand(0x2f);
+        physical.synchronize(guest);
+        guest.writeCommand(0x27);
+        physical.synchronize(guest);
         close(verify);
     }
     close(master);

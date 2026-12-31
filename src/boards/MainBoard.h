@@ -174,7 +174,7 @@ public:
     Usart8251& usartRef() const noexcept {return *usart_;}
     std::shared_ptr<BeeperDevice> beeperDevice() const {return beeper_;}
     // Serial transport belongs to the system board, not the 6809 CPU.
-    void queueSerialInput(BYTE value) {usart_->receive(value);notifyMainWake();}
+    void queueSerialInput(BYTE value,BYTE errors=0) {usart_->receive(value,errors);notifyMainWake();}
     bool takeSerialOutput(BYTE& value) {return usart_->takeOutput(value);}
     std::shared_ptr<Ptm6840> ptmDevice() const {return ptm_;}
     // Shared display bus: lock each CPU instruction/mailbox transaction
