@@ -45,7 +45,49 @@ static bool continuationTrace(Six09Model model,unsigned md) {
     }
     return true;
 }
+// HD6309 INC/DEC affect NZV, not C (Atkinson 6x09 reference).
+// Cover normal results, wraparound, signed overflow and both incoming
+// carry states, in both emulation and native mode.
+static bool incDec16Flags() {
+    struct Op { unsigned opcode; bool useW; bool increment; };
+    constexpr Op ops[]={{0x4a,false,false},{0x4c,false,true},
+                        {0x5a,true,false},{0x5c,true,true}};
+    constexpr std::uint16_t values[]={0,1,0x7ffe,0x7fff,0x8000,0x8001,0xfffe,0xffff};
+    Ram ram;
+    ram.bytes[0xfffe]=0x10;
+    ram.bytes[0x1000]=0x10;
+    Six09Core cpu(ram,Six09Model::HD6309);
+    for(unsigned md:{0u,1u}) for(const auto& op:ops) {
+        ram.bytes[0x1001]=op.opcode;
+        for(auto value:values) for(unsigned carry:{0u,1u})
+        for(unsigned oldNzv:{0u,0x0eu}) for(unsigned upper:{0u,0xf0u}) {
+            auto r=cpu.registers();
+            r.pc=0x1000;r.s=0x4000;r.md=md;r.cc=upper|oldNzv|carry;
+            const auto d=op.useW?std::uint16_t(0x1234):value;
+            const auto w=op.useW?value:std::uint16_t(0x5678);
+            r.a=d>>8;r.b=d;r.e=w>>8;r.f=w;
+            cpu.setRegisters(r);
+            ram.trace.clear();
+            const auto step=cpu.step();
+            const auto after=cpu.registers();
+            const auto expected=std::uint16_t(op.increment?value+1:value-1);
+            const unsigned cc=upper|carry|(expected&0x8000?8u:0u)|
+                (expected==0?4u:0u)|(value==(op.increment?0x7fff:0x8000)?2u:0u);
+            if(!step.boundary||after.pc!=0x1002||after.md!=md||
+               after.d()!=(op.useW?d:expected)||after.w()!=(op.useW?expected:w)||
+               after.cc!=cc) {
+                std::fprintf(stderr,"INC/DEC16: opcode=10%02X MD=%u value=%04X CC=%02X result=%04X expected=%04X CC=%02X expected=%02X\n",
+                    op.opcode,md,unsigned(value),unsigned(r.cc),
+                    unsigned(op.useW?after.w():after.d()),unsigned(expected),
+                    unsigned(after.cc),cc);
+                return false;
+            }
+        }
+    }
+    return true;
+}
 int main(){
+    if(!incDec16Flags())return 15;
     if(!continuationTrace(Six09Model::MC6809,0) ||
        !continuationTrace(Six09Model::HD6309,0) ||
        !continuationTrace(Six09Model::HD6309,1))return 14;

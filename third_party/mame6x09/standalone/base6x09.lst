@@ -276,7 +276,8 @@ ROL16:
 DEC16:
 	m_temp.b.h = read_operand(0);
 	m_temp.b.l = read_operand(1);
-	m_temp.w = set_flags<uint16_t>(CC_NZVC, m_temp.w, 1, m_temp.w - 1);
+	// HD6309 INC/DEC update N, Z and V, but preserve the incoming carry.
+	m_temp.w = set_flags<uint16_t>(CC_NZV, m_temp.w, 1, m_temp.w - 1);
 	if(!hd6309_native_mode())
 	{
 		@dummy_read_opcode_arg(0);
@@ -289,7 +290,8 @@ DEC16:
 INC16:
 	m_temp.b.h = read_operand(0);
 	m_temp.b.l = read_operand(1);
-	m_temp.w = set_flags<uint16_t>(CC_NZVC, m_temp.w, 1, m_temp.w + 1);
+	// HD6309 INC/DEC update N, Z and V, but preserve the incoming carry.
+	m_temp.w = set_flags<uint16_t>(CC_NZV, m_temp.w, 1, m_temp.w + 1);
 	if(!hd6309_native_mode())
 	{
 		@dummy_read_opcode_arg(0);
