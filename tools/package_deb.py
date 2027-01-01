@@ -16,7 +16,7 @@ ROMS={"boot6809.bin":4096,"boot8088.bin":4096,"display6809.bin":20480,
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--build",type=Path,default=ROOT/"build-release")
-    p.add_argument("--version",required=True,help="upstream release version, e.g. 0.4")
+    p.add_argument("--version",required=True,help="upstream release version, e.g. 0.8")
     p.add_argument("--revision",type=int,default=1,help="positive packaging revision (default: 1)")
     p.add_argument("--output",type=Path,help="output .deb path")
     p.add_argument("--font-sources",type=Path,default=ROOT/"fonts/font-sources.json")
