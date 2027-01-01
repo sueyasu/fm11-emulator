@@ -105,7 +105,7 @@ remain selectable, marked unsupported for async line timing.
 Apply and Reset still use the selected raw SW4..8 value.
 
 The corrected clock applies to virtual `serial.timing=clocked`
-and the physical port's termios speed. An internal USART reset and new
+and the physical port's termios speed and guest transmit pacing. An internal USART reset and new
 mode word can change line speed without changing the DIP switches.
 For existing x16 physical or clocked configurations, use SW4..8=2
 instead of 4 for 4800 baud, or 3 instead of 5 for 9600 baud.

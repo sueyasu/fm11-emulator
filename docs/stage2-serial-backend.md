@@ -27,9 +27,11 @@ adapter and terminal have the CTS/RTS wiring. The guest DTR/RTS commands
 continue to control the host outputs in either mode.
 
 The backend is serviced only by the CPU owner, not by the SDL renderer or
-the PTM thread. Linux UART hardware performs real bit timing, so the
-optional `Usart8251::setBaudRate()` model is **not** also enabled for
-physical TTY. PTY keeps the proven immediate-byte behavior.
+the PTM thread. Linux UART hardware performs real wire timing. For physical
+TTYs, the guest transmitter is paced at the DIP/mode baud rate to prevent
+send-ahead; received host characters are already complete and are delivered
+without a second virtual receive clock. PTY keeps the default immediate-byte
+behavior.
 
 The asynchronous guest's first mode word updates the live physical TTY.
 Synchronous USART modes,
@@ -94,9 +96,9 @@ are retained across instructions; CPU clock changes reset the fractional
 converter. The serial clock is independent of the MC6840 PTM worker,
 avoiding double advancement with real-time PTM scheduling.
 
-`clocked` supports `pty` and `none` for explicit timing/diagnostics;
-a physical TTY uses host UART framing and rejects `clocked` to avoid
-double pacing. Undefined DIP baud or synchronous DIP mode also fail
+`clocked` supports `pty` and `none` for explicit timing/diagnostics.
+A physical TTY always uses guest TX pacing and immediate delivered RX,
+regardless of the timing setting. Undefined DIP baud or synchronous DIP mode fail
 explicitly. The 8251A's asynchronous mode word still determines the
 character length and stop/parity overhead; the external DIP determines
 the input clock (see [DIP switches](stage2-dipsw.md)); the guest mode
@@ -134,7 +136,7 @@ and a shared GND to the terminal. Use a real RS-232 level converter when
 connecting to an RS-232 terminal (never connect TTL UART pins directly).
 Set `[serial] serial0 = /dev/ttyUSB0`, `flow_control = none`, and
 `[DIPSW] serial_baud_sw4_8 = 2` for 4800 baud with an x16 guest mode.
-Keep `timing = immediate` (the physical UART already performs bit timing).
+The default `timing = immediate` is sufficient (physical TX pacing is automatic).
 
 On the terminal select 4800 baud, 8N1, and no hardware/software flow
 control. Start `fm11-sdl --config PATH` or `fm11-headless --config PATH`
@@ -182,3 +184,24 @@ Tests cover per-byte errors in immediate and clocked USART modes, marker
 decoding, literal FF and XON/XOFF transparency over the physical TTY
 path using a PTY slave, and the BREAK ioctl path. Physical signal timing
 and hardware-generated errors require actual serial hardware to verify.
+
+
+## Physical TX pacing and XOFF responsiveness (SERIAL-4 follow-up)
+
+An instantaneous guest transmitter could finish an entire directory listing
+while Linux was still physically transmitting it. A subsequently received
+XOFF correctly stopped new guest writes, but could not recall the bytes
+already queued in the host. Physical TTY mode now always uses the 8251A
+guest TX holding/shift registers and the real-time character clock.
+Host RX remains byte-complete, including PARMRK error flags. When a completed
+TX frame cannot be handed off, TXRDY stays deasserted; the backend takes
+at most one physical byte into its pending write queue per service.
+An outstanding UART/USB/kernel frame or scheduling latency can still mean
+some bytes are visible after XOFF. The guest TXEMPTY is not a wire-drain
+guarantee. No host XON/XOFF interpretation is enabled by this change;
+the OS driver still owns the flow-control policy.
+
+The clocked USART regression verifies physical mode TX timings at 19200
+and 4800 baud, TX queue backpressure, and immediate RX/error delivery.
+Repeat a long listing over a physical TTY with guest software flow enabled
+and send Ctrl-S/Ctrl-Q while output is in progress.

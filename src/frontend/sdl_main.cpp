@@ -513,10 +513,10 @@ int main(int argc,char** argv) {
             config.dipSerialCd==MachineConfig::SerialCd::CdAndDsr);
         machine->systemBoard().floppyDevice()->enableHardwareControl(config.floppyHardwareControl);
         machine->systemBoard().floppyDevice()->enableSeekTiming(config.floppyTimed);
-        if(config.serialClocked) {
-            if(config.serial0!="pty" && config.serial0!="none")
-                throw std::invalid_argument(
-                    "serial.timing=clocked cannot be used with physical TTY");
+        const bool physicalSerial=config.serial0!="pty" && config.serial0!="none";
+        // Physical RX is already clocked by the host UART. Guest TX must
+        // still be paced at the wire rate so remote XOFF can stop output.
+        if(config.serialClocked || physicalSerial) {
             if(config.dipSerialMode!=MachineConfig::SerialMode::Async)
                 throw std::invalid_argument(
                     "serial.timing=clocked requires DIP async mode");
@@ -524,7 +524,7 @@ int main(int argc,char** argv) {
                 config.dipSerialBaudSwitches);
             if(!clock)throw std::invalid_argument(
                 "serial.timing=clocked requires a defined DIP baud rate");
-            machine->systemBoard().usartDevice()->setExternalClockHz(clock);
+            machine->systemBoard().usartDevice()->setExternalClockHz(clock,physicalSerial);
         }
         };
         if(!noGui && runForMs)
@@ -765,7 +765,7 @@ int main(int argc,char** argv) {
         }
         machine->systemBoard().enableCassetteCycleTiming();
         if(machine->boardCount())machine->startRealtimePtm(startPaused);
-        if(config.serialClocked)machine->startRealtimeSerial(startPaused);
+        if(machine->systemBoard().usartDevice()->hasClock())machine->startRealtimeSerial(startPaused);
         // Fast multi-record continuations also need an independent deadline.
         if(machine->boardCount())
             machine->startRealtimeDisks(config.floppySpeed,config.hddSpeed,startPaused);

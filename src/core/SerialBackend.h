@@ -43,8 +43,8 @@ private:
 };
 
 // Host-side serial transport, owned by the main CPU worker. It deliberately
-// does not advance virtual 8251A bit clocks: Linux UART hardware handles
-// physical bit timing, while PTY retains the prior byte-immediate behavior.
+// does not advance virtual 8251A bit clocks: Linux UART handles real wire
+// timing; the separate guest TX clock prevents unbounded send-ahead.
 class SerialBackend {
 public:
     explicit SerialBackend(const std::string& endpoint,unsigned baudDip=0,
@@ -186,7 +186,10 @@ public:
     void service(Take take,Inject inject) {
         if(fd_<0)return;
         unsigned char c=0;
-        while(take(c))pending_.push_back(c);
+        // On a physical endpoint, never build another large queue in
+        // front of the kernel. If write() stalls, leave subsequent completed
+        // frames in the USART so guest TXRDY remains deasserted.
+        while((!physical() || pending_.empty()) && take(c))pending_.push_back(c);
         // Hold queued physical UART bytes while CTS is deasserted.
         // The hardware driver remains responsible for bit timing.
         if(!pending_.empty() && (!physical() || ctsAllowed_)) {

@@ -124,5 +124,34 @@ int main() {
     u.writeCommand(0x15);
     u.advanceNanoseconds(10000000);
     if(!u.rxReady() || (u.status()&0x38) || u.readData()!='c')return 38;
+    // Physical mode: completed RX bytes are immediately available,
+    // while guest TX cannot outrun the actual line rate.
+    Usart8251 physical;
+    physical.setExternalClockHz(asyncClockHz(4),true);
+    physical.writeCommand(0x4e);physical.writeCommand(0x27);
+    physical.receive(0x13);physical.receive('E',0x20);
+    if(!physical.rxReady() || physical.readData()!=0x13 ||
+       (physical.status()&0x38)!=0x20 || physical.readData()!='E')return 39;
+    physical.writeCommand(0x37);
+    physical.writeData('A');physical.writeData('B');
+    if(physical.txReady() || physical.hostOutputReady())return 40;
+    physical.advanceNanoseconds(520833);
+    if(physical.txReady() || physical.hostOutputReady())return 41;
+    physical.advanceNanoseconds(1);
+    // Guest must wait until transport accepts the completed frame.
+    if(physical.txReady() || !physical.hostOutputReady() ||
+       !physical.takeOutput(out) || out!='A' || !physical.txReady())return 42;
+    physical.writeData('C');
+    physical.advanceNanoseconds(2*520834);
+    if(physical.txReady() || (physical.status()&4) ||
+       !physical.takeOutput(out) || out!='B' || physical.txReady() ||
+       !physical.takeOutput(out) || out!='C' ||
+       !physical.txReady() || !(physical.status()&4))return 43;
+    // Changing mode to x64 (4800 bps) changes pacing but not RX semantics.
+    physical.writeCommand(0x40);physical.writeCommand(0x4f);physical.writeCommand(0x27);
+    physical.writeData('D');physical.advanceNanoseconds(2083333);
+    if(physical.hostOutputReady())return 44;
+    physical.advanceNanoseconds(1);
+    if(!physical.takeOutput(out) || out!='D')return 45;
     return 0;
 }

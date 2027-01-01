@@ -42,6 +42,7 @@ public:
     // This is a *line* baud rate after the 8251 mode's x1/x16/x64 division.
     void setBaudRate(unsigned baud) { Access access(*this); access.changed=true;
         clockHz_=0;
+        physicalTxClock_=false;
         baud_=baud;
         clockConfigured_.store(baud!=0,std::memory_order_release);
         last_=Clock::now();
@@ -52,8 +53,12 @@ public:
     }
     // External DIP oscillator is upstream of the programmable 8251
     // x1/x16/x64 divider; unlike setBaudRate this is mode sensitive.
-    void setExternalClockHz(unsigned hz) { Access access(*this); access.changed=true;
+    // Physical TTY receives already completed wire frames. Pace guest TX
+    // separately to prevent a fast guest from filling Linux's output queue
+    // before it can observe a remote XOFF.
+    void setExternalClockHz(unsigned hz,bool physicalTxOnly=false) { Access access(*this); access.changed=true;
         clockHz_=hz;baud_=0;
+        physicalTxClock_=hz!=0 && physicalTxOnly;
         clockConfigured_.store(hz!=0,std::memory_order_release);
         last_=Clock::now();
         txHoldingFull_=txShiftBusy_=rxHoldingFull_=rxShiftBusy_=false;
@@ -87,7 +92,7 @@ public:
         if(txReadyUnlocked())result|=0x01;
         if(rxReadyUnlocked()) {
             result|=0x02;
-            if(!baudRateUnlocked())result|=input_.front().errors;
+            if(!rxClockedUnlocked())result|=input_.front().errors;
         }
         if(transmitterEmpty())result|=0x04;
         if(syncDetected_)result|=0x40;
@@ -95,7 +100,7 @@ public:
     }
     BYTE readData() { Access access(*this);
         if(!rxReadyUnlocked())return 0;
-        if(baudRateUnlocked()) {
+        if(rxClockedUnlocked()) {
             rxHoldingFull_=false;
             return rxHolding_;
         }
@@ -221,7 +226,7 @@ public:
            phase_!=ControlPhase::Command)return Clock::time_point::max();
         auto ns=std::numeric_limits<std::uint64_t>::max();
         if(txShiftBusy_)ns=txTimeLeft_;
-        if(command_&4) {
+        if(rxClockedUnlocked() && (command_&4)) {
             if(rxShiftBusy_)ns=std::min(ns,rxTimeLeft_);
             else if(!input_.empty())ns=std::min(ns,frameNanoseconds());
         }
@@ -237,14 +242,18 @@ private:
         const unsigned divider=(mode_&3)==2?16:(mode_&3)==3?64:1;
         return clockHz_/divider;
     }
+    bool rxClockedUnlocked() const {
+        return !physicalTxClock_ && baudRateUnlocked()!=0;
+    }
     bool txReadyUnlocked() const {
         return phase_==ControlPhase::Command && (command_&0x01) && cts_ &&
-               !(command_&0x08) && (!baudRateUnlocked() || !txHoldingFull_);
+               !(command_&0x08) && (!baudRateUnlocked() || !txHoldingFull_) &&
+               (!physicalTxClock_ || output_.empty());
     }
     bool rxReadyUnlocked() const {
         return phase_==ControlPhase::Command && (command_&0x04) &&
                (!requireCarrierAndDsr_ || (dcd_ && dsr_)) &&
-               (baudRateUnlocked() ? rxHoldingFull_ : !input_.empty());
+               (rxClockedUnlocked() ? rxHoldingFull_ : !input_.empty());
     }
     BYTE irqSourcesUnlocked() const {
         return static_cast<BYTE>(((txIrqEnabled_ && txReadyUnlocked())?0x02:0) |
@@ -286,7 +295,7 @@ private:
     void advanceUnlocked(std::uint64_t nanoseconds) {
         if(!baudRateUnlocked() || phase_!=ControlPhase::Command || !nanoseconds)return;
         advanceTransmit(nanoseconds);
-        advanceReceive(nanoseconds);
+        if(rxClockedUnlocked())advanceReceive(nanoseconds);
     }
     mutable std::recursive_mutex mutex_;
     unsigned depth_=0;
@@ -364,7 +373,8 @@ private:
     std::uint64_t hostControlRevision_=0;
     std::function<void()> hostOutputWake_;
     bool transmitterEmpty() const {
-        return baudRateUnlocked() ? (!txShiftBusy_ && !txHoldingFull_) : output_.empty();
+        return baudRateUnlocked() ? (!txShiftBusy_ && !txHoldingFull_ &&
+               (!physicalTxClock_ || output_.empty())) : output_.empty();
     }
     struct RxByte {BYTE value,errors;};
     std::deque<RxByte> input_;
@@ -377,6 +387,7 @@ private:
     bool syncDetected_=false;
     bool txHoldingFull_=false,txShiftBusy_=false,rxHoldingFull_=false,rxShiftBusy_=false;
     unsigned baud_=0,clockHz_=0;
+    bool physicalTxClock_=false;
     std::atomic<bool> clockConfigured_{false};
     std::atomic<BYTE> publishedIrq_{0};
     std::uint64_t txTimeLeft_=0,rxTimeLeft_=0;

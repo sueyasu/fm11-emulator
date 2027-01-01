@@ -290,6 +290,16 @@ int main() {
         for(unsigned char ch:answer)
             if(!guest.rxReady() || (guest.status()&0x38) || guest.readData()!=ch)return 19;
         if(guest.rxReady())return 60;
+        // A physical service never drains the whole USART into a
+        // second unbounded queue. Subsequent bytes remain available
+        // to the paced guest transmitter until the next service.
+        guest.writeData('1');guest.writeData('2');guest.writeData('3');
+        for(unsigned char expected:{'1','2','3'}) {
+            physical.service(tx,rx);
+            if(read(master,&received,1)!=1 || received!=expected)return 61;
+            if(read(master,&received,1)!=-1 || (errno!=EAGAIN && errno!=EWOULDBLOCK))return 62;
+            if(guest.hostOutputReady()!=(expected!='3'))return 63;
+        }
         guest.writeCommand(0x2f);
         physical.synchronize(guest);
         guest.writeCommand(0x27);
